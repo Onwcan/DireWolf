@@ -2602,8 +2602,18 @@ reason = "NO_MATCHING_RULE"
                 &["approve", "show", "--socket", &approve_text, &request],
             );
             assert_eq!(code, Some(0), "{shown}");
+            // The client wraps a value past its 76 columns onto lines that
+            // begin with its continuation marker, so a 64-hex digest spans
+            // two lines. Joined back, the request's id and its binding hash
+            // are each shown whole, under their own labels.
+            let joined = shown.replace("\n      | ", "");
+            for labelled in [
+                format!("request_id: \"{request}\""),
+                format!("binding_sha256: \"{hash}\""),
+            ] {
+                assert!(joined.contains(&labelled), "{labelled}: {shown}");
+            }
             for needle in [
-                hash.as_str(),
                 "bound.canonical_args.argv",
                 "workload-identity",
                 "7. UNTRUSTED",
