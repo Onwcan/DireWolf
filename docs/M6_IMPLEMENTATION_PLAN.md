@@ -248,7 +248,8 @@ not enabled, and nothing is approvable before M6.3. The closeout is
 | Exit | an A1 class approvable and spent once; every A2 class still `DENY` |
 | Forbidden | any A2 class approvable without a verified factor; a remote channel; a terminal descriptor |
 
-**State (2026-11-28): built locally, not committed; hosted evidence pending.**
+**State (2026-11-28): committed as `acfc9c0`, its production check corrected
+at `481a970`; hosted-verified by CI #231 (run 46252352773), 33 of 33.**
 [ADR-0081](adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) is the record
 (Proposed); [M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md) is the report.
 The approver endpoint answers one bounded `approver.list`, `approver.show` or
@@ -261,6 +262,27 @@ sandboxed `process.exec` under `exact_action` is approvable at A1 and spent
 once; every A2 class still denies. TX065 has its successor; TX069-TX071 hold
 the new production seams. No revocation operation (ADR-0081 OD-4). The
 genuine-identity and real-OCI evidence runs hosted only.
+
+### M6.3.1 -- approval fatigue and revocation hardening
+
+| | |
+|---|---|
+| Scope | APPROVALS.md §8's rate per run and `REPETITION` fault; production revocation (ADR-0081 OD-3, OD-4) |
+| Depends on | M6.3; ADR-0064; its own ADR (ADR-0082) |
+| Reuses | the registry, the worker, `serve_approver`, ADR-0064's gate, the environment's run end, `direwolf approve` |
+| New | the request rate; the run's `REPETITION` fault (store schema 16, `run_fault`); `approver.revoke` by the grantor; `direwolf approve revoke` |
+| Store / protocol | schema 16; approver protocol 1 additively; DWKP and the private protocol unchanged |
+| Tests | the rate across bindings, answered and expired requests, the boundary, the clock moving back, separate handles; denials only committed ones; the fault's order and gate; revocation's state machine and its race with a spend |
+| Real-process and adversarial | 18 new real-process crash cases; four identities refused or judged at the revocation; a second approver refused in production |
+| Mutation | `approval-hardening-mutations`; M6.3's, M6.2's and F-18's campaigns again |
+| Hosted | `approval-hardening-evidence` in `authority boundary`; the revocation identities; the production revocation and fatigue in `sandbox workload` |
+| Exit | fatigue and revocation PASS on hosted evidence; ADR-0081 and ADR-0082 accepted |
+| Forbidden | a revocation by anyone but the grantor; a configurable or disableable rate; a fault outside the ending section; an expiry counted |
+
+**State (2026-11-29): built locally, not committed; hosted evidence pending.**
+[ADR-0082](adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md)
+(Proposed) is the record; [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)
+is the report. M6.3's formal closeout waits for it; M6.4 has not started.
 
 ADR-0078 OD-3 keeps the presence factor out of M6. If a later decision brings
 it in, **M6.3b** is its own checkpoint here: the factor's ADR and dependency

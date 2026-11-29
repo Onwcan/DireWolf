@@ -540,3 +540,29 @@ All are ADR-0081's, and all are Proposed. Each is recommended as built:
 Every item of §27. Then M6.4's own record: standing grants, revalidated
 across a policy change, never created from a prompt, 90 days at most.
 Creating one for an A2 class stays refused. Nothing of M6.4 is started.
+
+## Follow-up, 2026-11-28: the first hosted run
+
+M6.3 was committed as `acfc9c0`. Its first CI run (46155517640) failed in one
+job, `sandbox workload`, at the production test's second case
+(`approver-lists-and-shows-canonical`): the test looked for the 64-hex binding
+hash as one string in `direwolf approve show`'s output, which wraps every
+value past 76 columns onto a continuation line. The client rendered the
+request correctly and in full; the four-identity suite in `authority boundary`
+passed in that run. `481a970` joined the wrapped lines in the test and checked
+the request id and the hash under their labels; the renderer is unchanged.
+CI #231 (run 46252352773) at `481a970`: 33 of 33 jobs, the seven production
+cases among them; Push #47 (CodeQL, run 46252352475) 4 of 4.
+
+## Follow-up, 2026-11-29: M6.3.1
+
+Two of this report's limitations -- fatigue (§15: no run-ending fault, no rate
+across bindings) and revocation (§16 and OD-4: none at the endpoint) -- are
+completed by M6.3.1 under
+[ADR-0082](adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md)
+(Proposed): a per-run request rate, the repetition fault that ends a run on a
+binding's third explicit denial, and the grantor's `approver.revoke` with
+`direwolf approve revoke`. Store schema 16; protocol 1, additively. The
+sections above describe M6.3 as it was committed; M6.3.1's report is
+[M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md), and ADR-0081's
+OD-3 and OD-4 are answered there.

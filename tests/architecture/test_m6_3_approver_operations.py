@@ -304,4 +304,5 @@ def test_adr_0081_is_proposed_indexed_and_counted() -> None:
     manifest = _read(REPO_ROOT / "docs" / "adr" / "accepted.sha256")
     assert "0081-" not in manifest, "a Proposed record has no digest"
     readme = _read(REPO_ROOT / "README.md")
-    assert "82 architecture decision records (0000\u20130081)" in readme
+    # M6.3.1 added ADR-0082 (Proposed) after this record.
+    assert "83 architecture decision records (0000\u20130082)" in readme

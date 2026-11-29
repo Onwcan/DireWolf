@@ -47,7 +47,8 @@
 //!
 //! # What a connection can reach
 //!
-//! The three approver operations, through the worker, and nothing else: no
+//! The approver operations -- list, show, decide and (M6.3.1, ADR-0082,
+//! Proposed) the grantor's revoke -- through the worker, and nothing else: no
 //! DWKP dispatch, no subject, no lease holder, no run, no tool, no broker, no
 //! policy, no ownership, no grant. The approver's identity reaches the
 //! registry as an [`ApproverPrincipal`] made from the kernel's uid -- no
@@ -316,6 +317,7 @@ const fn operation(request: &Request) -> ApproverKind {
         Request::List => ApproverKind::List,
         Request::Show(_) => ApproverKind::Show,
         Request::Decide { .. } => ApproverKind::Decide,
+        Request::Revoke { .. } => ApproverKind::Revoke,
     }
 }
 
@@ -323,7 +325,9 @@ const fn operation(request: &Request) -> ApproverKind {
 fn named(request: &Request) -> Option<[u8; 32]> {
     let id = match request {
         Request::List => return None,
-        Request::Show(id) | Request::Decide { request_id: id, .. } => id.as_str(),
+        Request::Show(id)
+        | Request::Decide { request_id: id, .. }
+        | Request::Revoke { request_id: id, .. } => id.as_str(),
     };
     let mut out = [0u8; 32];
     for (slot, pair) in out.iter_mut().zip(id.as_bytes().chunks(2)) {

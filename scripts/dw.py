@@ -11201,7 +11201,39 @@ APPROVAL_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
     ("endpoint-grant-after-commit", "endpoint-grant", "C", True),
     ("endpoint-deny-before-commit", "endpoint-deny", "B", False),
     ("endpoint-deny-after-commit", "endpoint-deny", "C", True),
+    # M6.3.1 (ADR-0082): the grantor's revocation through the endpoint's
+    # operation, at every window of its transaction and its record -- the
+    # last committed and recorded, its answer lost.
+    ("endpoint-revoke-before-transaction", "endpoint-revoke", "A", False),
+    ("endpoint-revoke-before-end", "endpoint-revoke", "K", False),
+    ("endpoint-revoke-ended-before-commit", "endpoint-revoke", "B", False),
+    ("endpoint-revoke-after-commit", "endpoint-revoke", "C", True),
+    ("endpoint-revoke-mid-audit-record", "endpoint-revoke", "D", True),
+    ("endpoint-revoke-audit-synced-not-marked", "endpoint-revoke", "F", True),
+    ("endpoint-revoke-answer-lost", "endpoint-revoke", "G", True),
+    # M6.3.1: a binding's third denial -- the run's end, its fault, and its
+    # environment's destruction.
+    ("repetition-before-transaction", "repetition", "A", False),
+    ("repetition-denied-before-fault", "repetition", "J", False),
+    ("repetition-faulted-before-commit", "repetition", "B", False),
+    ("repetition-after-commit", "repetition", "C", True),
+    ("repetition-mid-audit-record", "repetition", "D", True),
+    ("repetition-audit-synced-not-marked", "repetition", "F", True),
+    ("repetition-before-cleanup", "repetition", "L", True),
+    ("repetition-cleanup-answered", "repetition", "l", True),
+    ("repetition-cleanup-settled", "repetition", "G", True),
+    # M6.3.1: the request that fills a run's rate window.
+    ("rate-window-last-before-commit", "rate-window", "B", False),
+    ("rate-window-last-after-commit", "rate-window", "C", True),
 )
+
+# The store's schema version (ADR-0082, schema 16): what every recovery
+# reads, but a migration case's left before its commit (14).
+APPROVAL_CRASH_SCHEMA = 16
+
+# A rate-window case's requests before its window: one short of the run's
+# allowance (ADR-0082 §2: 16 in any 60 s).
+APPROVAL_CRASH_RATE_BEFORE = 15
 
 
 def approval_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, object]:
@@ -11220,13 +11252,16 @@ def approval_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, objec
         "migration": (0, 0, 0, 0),
         "endpoint-grant": (1, d, 0, 0),
         "endpoint-deny": (1, 0, 0, 0),
+        "endpoint-revoke": (1, 1, 0, 0),
+        "repetition": (3, 0, 0, 0),
+        "rate-window": (APPROVAL_CRASH_RATE_BEFORE + d, 0, 0, 0),
     }[scenario]
     return {
         "suite": APPROVAL_CRASH_SUITE,
         "case": name,
         "point": point,
         "durable": durable,
-        "version": 15 if scenario != "migration" or durable else 14,
+        "version": APPROVAL_CRASH_SCHEMA if scenario != "migration" or durable else 14,
         "requests": left[0],
         "approvals": left[1],
         "uses": left[2],
@@ -11614,7 +11649,9 @@ APPROVER_UNIT_SUITES: tuple[tuple[str, tuple[str, ...], int], ...] = (
     (
         "approver protocol",
         ("cargo", "test", "--locked", "-p", "dwk-proto", "--lib", "--", "approverp::"),
-        8,
+        # M6.3's eight, and M6.3.1's revocation's spelling and version 1's
+        # unchanged messages (ADR-0082 §9).
+        10,
     ),
     (
         "approver endpoint",
@@ -11624,7 +11661,10 @@ APPROVER_UNIT_SUITES: tuple[tuple[str, tuple[str, ...], int], ...] = (
     (
         "trusted client",
         ("cargo", "test", "--locked", "-p", "direwolf-cli", "--bin", "direwolf", "--", "approve::"),
-        15,
+        # M6.3's fifteen, and M6.3.1's `revoke`: its typed words, a deliberate
+        # revocation, every failure to revoke, an ended approval not offered,
+        # a refused or lost one never reported as one (ADR-0082 §10).
+        20,
     ),
 )
 # The hosted half: four genuine identities -- this runner (the authority), the
@@ -11633,6 +11673,24 @@ APPROVER_UNIT_SUITES: tuple[tuple[str, tuple[str, ...], int], ...] = (
 # client. Every case must be reported contained.
 APPROVER_OPERATIONS_TESTS = (
     "linux::the_approver_protocol_answers_the_approver_alone_across_identities",
+    # M6.3.1 (ADR-0082): `approver.revoke` across the same identities.
+    "linux::a_revocation_reaches_only_an_approver_and_carries_no_identity_of_its_own",
+)
+# M6.3.1 (ADR-0082): the revocation's cases across the four identities -- the
+# runtime, an unrelated uid and the authority refused unread; the approver's
+# revocation judged by the registry under the kernel's uid; no field of it
+# read as identity; the client sending nothing without a terminal; nothing on
+# the DWKP door; an approver removed by a restart refused unread.
+APPROVER_REVOCATION_IDENTITY_CASES = (
+    "cross-uid-runtime-cannot-revoke",
+    "cross-uid-other-cannot-revoke",
+    "cross-uid-authority-cannot-revoke",
+    "cross-uid-runtime-revoke-descriptor-refused",
+    "cross-uid-approver-revoke-reaches-the-registry",
+    "cross-uid-approver-revoke-claims-refused",
+    "cross-uid-client-revoke-needs-a-terminal",
+    "cross-uid-revoke-not-on-dwkp",
+    "cross-uid-removed-approver-cannot-revoke",
 )
 APPROVER_OPERATIONS_IDENTITY_CASES = (
     "cross-uid-runtime-cannot-list",
@@ -11764,6 +11822,30 @@ def task_approver_operations_evidence() -> None:
         *APPROVER_OPERATIONS_TESTS,
     )
     require_suite_count(output, "approver identities", len(APPROVER_OPERATIONS_TESTS))
+    require_contained_cases(
+        output, "approver-operations", APPROVER_OPERATIONS_IDENTITY_CASES, "approver identities"
+    )
+    print(
+        f"approver identities: 1 test, "
+        f"{len(APPROVER_OPERATIONS_IDENTITY_CASES)} cases contained, four identities"
+    )
+    require_contained_cases(
+        output,
+        "approver-revocation",
+        APPROVER_REVOCATION_IDENTITY_CASES,
+        "approver revocation identities",
+    )
+    print(
+        f"approver revocation identities: 1 test, "
+        f"{len(APPROVER_REVOCATION_IDENTITY_CASES)} cases contained, four identities"
+    )
+
+
+def require_contained_cases(
+    output: str, suite: str, inventory: tuple[str, ...], label: str
+) -> None:
+    """Every case of `inventory` reported contained in `suite`, once: a case
+    reported twice, missing or in no inventory fails."""
     reported: set[str] = set()
     for line in output.splitlines():
         at = line.find(EVIDENCE_PREFIX)
@@ -11775,23 +11857,17 @@ def task_approver_operations_evidence() -> None:
             raise TaskError(f"unreadable evidence line: {line[:200]}") from exc
         if (
             isinstance(evidence, dict)
-            and evidence.get("suite") == "approver-operations"
+            and evidence.get("suite") == suite
             and evidence.get("contained") is True
         ):
             case = str(evidence.get("case"))
             if case in reported:
-                raise TaskError(f"approver identities: {case} reported twice")
+                raise TaskError(f"{label}: {case} reported twice")
             reported.add(case)
-    missing = sorted(set(APPROVER_OPERATIONS_IDENTITY_CASES) - reported)
-    unexpected = sorted(reported - set(APPROVER_OPERATIONS_IDENTITY_CASES))
+    missing = sorted(set(inventory) - reported)
+    unexpected = sorted(reported - set(inventory))
     if missing or unexpected:
-        raise TaskError(
-            f"approver identities: not reported {missing}, not in the inventory {unexpected}"
-        )
-    print(
-        f"approver identities: {len(APPROVER_OPERATIONS_TESTS)} test, "
-        f"{len(APPROVER_OPERATIONS_IDENTITY_CASES)} cases contained, four identities"
-    )
+        raise TaskError(f"{label}: not reported {missing}, not in the inventory {unexpected}")
 
 
 # M6.3's production A1 approval (ADR-0081 §19): the released `serve` with the
@@ -11801,7 +11877,26 @@ def task_approver_operations_evidence() -> None:
 # suite's (and so from the M5e gate's), run in the `sandbox workload` job.
 APPROVER_PRODUCTION_TESTS = (
     "linux::m6_3::production_serve_approves_one_sandboxed_launch_once_at_a1",
+    # M6.3.1 (ADR-0082): revocation, the rate and repetition, the same way.
+    "linux::m6_3::production_serve_revokes_for_the_grantor_and_ends_a_repeating_run",
 )
+# M6.3.1's production cases, each at its level: `real-oci-production` where a
+# real environment ran a workload or was destroyed, `real-production` where
+# the released serve, client and identities decided and nothing ran. Never a
+# denied action labelled as an executed container.
+APPROVAL_HARDENING_PRODUCTION_CASES: dict[str, str] = {
+    "revoke-by-another-approver-refused": "real-production",
+    "revoke-by-grantor-through-the-client": "real-production",
+    "revoke-audit-provenance": "real-production",
+    "revoked-approval-not-spent": "real-production",
+    "revoke-after-partial-spend": "real-oci-production",
+    "rate-limit-across-bindings": "real-production",
+    "repetition-ends-the-run": "real-production",
+    "repetition-environment-destroyed": "real-oci-production",
+    "repetition-later-effects-refused": "real-production",
+    "unrelated-run-continues": "real-oci-production",
+    "hardening-audit-chain-intact": "real-production",
+}
 APPROVER_PRODUCTION_CASES: dict[str, str] = dict.fromkeys(
     (
         "require-approval-denied-and-requested",
@@ -11824,8 +11919,9 @@ def task_approver_production_evidence() -> None:
     """
     if not sys.platform.startswith("linux"):
         raise TaskError("NOT EXERCISED: the sandbox is Linux's; run it in WSL2")
-    if not os.environ.get("DW_APPROVER_AS"):
-        raise TaskError("NOT EXERCISED: DW_APPROVER_AS is not set (hosted `sandbox workload`)")
+    for variable in ("DW_APPROVER_AS", "DW_APPROVER2_AS"):
+        if not os.environ.get(variable):
+            raise TaskError(f"NOT EXERCISED: {variable} is not set (hosted `sandbox workload`)")
     client, socket_path, variables, before, images = _workload_setup()
     os.environ.update(variables)
     try:
@@ -11867,6 +11963,139 @@ def task_approver_production_evidence() -> None:
         f"approver production: {len(records)} cases, real OCI, the released serve, broker and "
         "trusted client, two identities"
     )
+    hardening = require_approver_cases(
+        output,
+        prefix=APPROVAL_HARDENING_PREFIX,
+        suite="approval-hardening-production",
+        cases=APPROVAL_HARDENING_PRODUCTION_CASES,
+    )
+    oci = sum(1 for record in hardening if record["level"] == "real-oci-production")
+    print(
+        f"approval hardening production: {len(hardening)} cases ({oci} real OCI, "
+        f"{len(hardening) - oci} real production, nothing run), the released serve, broker and "
+        "trusted client, three identities"
+    )
+
+
+# M6.3.1 (ADR-0082, Proposed): approval fatigue and revocation on the real
+# authority and store. The route tests print one HARDENING-EVIDENCE line per
+# case after its assertions, at its level: `component` (the registry on a real
+# authority and store, real transactions, separate handles for races) or
+# `end-to-end-fake-broker` (through the real approver endpoint and worker on a
+# real socket; the fake broker runs nothing). Each once, at its level.
+APPROVAL_HARDENING_PREFIX = "HARDENING-EVIDENCE "
+APPROVAL_HARDENING_SUITE = "authority-approval-hardening"
+APPROVAL_HARDENING_TESTS = 22
+APPROVAL_HARDENING_CASES: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            # The per-run request rate (ADR-0082 §2).
+            "rate-identical-binding-deduplicated",
+            "rate-distinct-bindings-bounded",
+            "rate-answered-requests-still-count",
+            "rate-refusal-records-nothing",
+            "rate-same-instant-counted",
+            "rate-expired-requests-still-count",
+            "rate-window-boundary-exact",
+            "rate-clock-rollback",
+            "rate-window-reopens-in-time",
+            "rate-independent-runs",
+            "rate-pending-bounds-preserved",
+            "rate-concurrent-handles-bounded",
+            # Repetition (§3-§5).
+            "repetition-two-denials-run-active",
+            "repetition-third-denial-ends-run",
+            "repetition-fault-audited-once",
+            "repetition-environment-ended",
+            "repetition-later-effects-refused",
+            "repetition-unrelated-run-isolated",
+            "repetition-different-bindings-not-counted",
+            "repetition-replay-not-counted",
+            "repetition-non-decisions-not-counted",
+            "repetition-threshold-is-three-denials",
+            "repetition-ending-section-required",
+            "revoke-ending-section-required",
+            "repetition-database-refuses",
+            "repetition-effect-wins",
+            "repetition-ending-wins",
+            "repetition-duplicate-third-denials",
+            "repetition-third-denial-vs-grant",
+            "repetition-third-denial-vs-release",
+            "repetition-third-denial-vs-lease-takeover",
+            "repetition-third-denial-vs-ownership-revocation",
+            "repetition-restart-keeps-the-fault",
+            "repetition-restart-fabricates-nothing",
+            # Revocation (§6-§8).
+            "revoke-open-by-grantor",
+            "revoke-audit-provenance",
+            "revoke-repeat-not-revocable",
+            "revoke-before-use-not-spent",
+            "revoke-grant-replay-refused",
+            "revoke-other-approver-refused",
+            "revoke-removed-approver-refused",
+            "revoke-echo-mismatch-refused",
+            "revoke-refusals-change-nothing",
+            "revoke-exhausted-not-revocable",
+            "revoke-expired-not-revocable",
+            "revoke-after-partial-spend",
+            "revoke-committed-use-preserved",
+            "revoke-fenced-approval",
+            "revoke-restart",
+            "revoke-consumption-wins",
+            "revoke-revocation-wins",
+            "revoke-many-spenders-contended",
+            "revoke-concurrent-revocations-one",
+            "revoke-beside-final-use",
+        ),
+        "component",
+    ),
+    **dict.fromkeys(
+        (
+            "endpoint-revoke-by-grantor",
+            "endpoint-revoke-lost-answer-read-back",
+            "endpoint-third-denial-ends-run",
+        ),
+        "end-to-end-fake-broker",
+    ),
+}
+
+
+def task_approval_hardening_evidence() -> None:
+    """M6.3.1's evidence (ADR-0082, Proposed): the request rate, the
+    repetition fault and the grantor's revocation, each case of the route
+    tests once at its level, and the suite exactly its tests. Linux: the
+    route tests are the Linux unit-test build's. Genuine identities and a real
+    OCI environment are `approver-operations-evidence`'s and
+    `approver-production-evidence`'s hosted halves.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the route tests are Linux's; run it in WSL2")
+    output = run_captured(
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "dwkd-authority",
+        "--lib",
+        "--",
+        "--nocapture",
+        "state::workload_route::tests::hardening::",
+    )
+    require_suite_count(output, "approval hardening", APPROVAL_HARDENING_TESTS)
+    records = require_approver_cases(
+        output,
+        prefix=APPROVAL_HARDENING_PREFIX,
+        suite=APPROVAL_HARDENING_SUITE,
+        cases=APPROVAL_HARDENING_CASES,
+    )
+    levels: dict[str, int] = {}
+    for record in records:
+        level = str(record["level"])
+        levels[level] = levels.get(level, 0) + 1
+    print(
+        f"approval hardening: {len(records)} cases in {APPROVAL_HARDENING_TESTS} tests, each "
+        "once (" + ", ".join(f"{level} {n}" for level, n in sorted(levels.items())) + ")"
+    )
 
 
 # M6.3 (ADR-0081, Proposed): each guard of the approver endpoint's operations
@@ -11886,14 +12115,18 @@ APPROVER_OPERATIONS_MUTATIONS = (
     (
         "M01: the approver not checked again at the operation",
         _M63_REGISTRY,
-        "\n            if !approver_known(work, &approver.subject().storage_key()) {\n",
-        "\n            if false {\n",
+        # M6.3.1 moved the check into `answer_approver`, one level out.
+        "\n    if !approver_known(work, &approver.subject().storage_key()) {\n",
+        "\n    if false {\n",
     ),
     (
         "M02: the echoed binding hash not compared",
         _M63_REGISTRY,
-        "\n    if echoed != hash {\n        return Ok(Err(DecisionRefused::BindingMismatch));\n",
-        "\n    if false {\n        return Ok(Err(DecisionRefused::BindingMismatch));\n",
+        # M6.3.1: a refusal now carries the run's end it left (none).
+        "\n    if echoed != hash {\n        return Ok((Err(DecisionRefused::BindingMismatch), "
+        "Teardown::new()));\n",
+        "\n    if false {\n        return Ok((Err(DecisionRefused::BindingMismatch), "
+        "Teardown::new()));\n",
     ),
     (
         "M03: the echo checked against another request's binding",
@@ -11943,14 +12176,19 @@ APPROVER_OPERATIONS_MUTATIONS = (
     (
         "M10: an expiry counted as a denial",
         _M63_REGISTRY,
-        "AND state = 'DENIED'\",\n        rusqlite::params![run.as_str(), hash],",
-        "AND state IN ('DENIED', 'EXPIRED')\",\n        rusqlite::params![run.as_str(), hash],",
+        "AND state = 'DENIED'\",\n        rusqlite::params![run, hash],",
+        "AND state IN ('DENIED', 'EXPIRED')\",\n        rusqlite::params![run, hash],",
     ),
     (
+        # M6.3 held this property by not recording a fourth request; since
+        # M6.3.1 (ADR-0082 §4) the third denial ends the run, so no fourth
+        # request can exist at all and the old line (`request`'s `Declined`)
+        # is a second line behind it. The mutant follows the property to the
+        # decision that now holds it: the third denial not ending its run.
         "M11: a binding denied three times asked again",
         _M63_REGISTRY,
-        "\n    if denials(work, &considered.run, &hash)? >= MAX_DENIALS_PER_BINDING {\n",
-        "\n    if false {\n",
+        "\n            if prior.saturating_add(1) >= MAX_DENIALS_PER_BINDING {\n",
+        "\n            if false {\n",
     ),
     (
         "M12: a request past its window listed",
@@ -12256,6 +12494,364 @@ def task_approver_operations_mutations() -> None:
     if not sys.platform.startswith("linux"):
         raise TaskError("NOT EXERCISED: the endpoint's tests need Linux; run it in WSL2")
     approver_operations_review()
+
+
+# M6.3.1 (ADR-0082, Proposed): each guard of the request rate, the repetition
+# fault and the grantor's revocation weakened in turn. The detectors are the
+# M6.3.1 route tests (and M6.3's and M6.2's), the registry's and schema's unit
+# tests, the endpoint's, the protocol's, the client's and the record tests;
+# every mutant must be KILLED by a named failing test. Several are killed by
+# the database's own refusal (schema 16) surfacing as a failed operation in a
+# named test -- the defence in depth the ADR names, counted as such.
+_M631_REGISTRY = "crates/dwkd-authority/src/state/approvals.rs"
+_M631_SCHEMA = "crates/dwkd-authority/src/state/schema.rs"
+APPROVAL_HARDENING_MUTATIONS = (
+    # The request rate (§2).
+    (
+        "H01: the rate not checked",
+        _M631_REGISTRY,
+        "    if !within_rate(recent(work, &considered.run, now)?) {\n",
+        "    if false {\n",
+    ),
+    (
+        "H02: the rate's bound raised",
+        _M631_REGISTRY,
+        "pub(crate) const MAX_REQUESTS_PER_WINDOW: i64 = 16;",
+        "pub(crate) const MAX_REQUESTS_PER_WINDOW: i64 = 32;",
+    ),
+    (
+        "H03: the rate counted per binding",
+        _M631_REGISTRY,
+        '         WHERE run_id = ?1 AND requested_ms >= ?2 LIMIT ?3)",',
+        "         WHERE run_id = ?1 AND requested_ms >= ?2 AND binding_sha256 = (SELECT \\\n"
+        "         binding_sha256 FROM approval_request WHERE run_id = ?1 ORDER BY rowid DESC \\\n"
+        '         LIMIT 1) LIMIT ?3)",',
+    ),
+    (
+        "H04: an answered request frees its place in the window",
+        _M631_REGISTRY,
+        '         WHERE run_id = ?1 AND requested_ms >= ?2 LIMIT ?3)",',
+        "         WHERE run_id = ?1 AND requested_ms >= ?2 AND state IN ('PENDING', \\\n"
+        "         'EXPIRED') LIMIT ?3)\",",
+    ),
+    (
+        "H05: an expired request frees its place in the window",
+        _M631_REGISTRY,
+        '         WHERE run_id = ?1 AND requested_ms >= ?2 LIMIT ?3)",',
+        "         WHERE run_id = ?1 AND requested_ms >= ?2 AND state != 'EXPIRED' LIMIT ?3)\",",
+    ),
+    (
+        "H06: the window a minute short",
+        _M631_REGISTRY,
+        "    now.saturating_sub(REQUEST_RATE_WINDOW_MS - 1)\n",
+        "    now.saturating_sub(REQUEST_RATE_WINDOW_MS / 2)\n",
+    ),
+    # Repetition (§3-§5).
+    (
+        "H07: the third denial does not end its run",
+        _M631_REGISTRY,
+        "            if prior.saturating_add(1) >= MAX_DENIALS_PER_BINDING {\n",
+        "            if prior.saturating_add(1) > MAX_DENIALS_PER_BINDING {\n",
+    ),
+    (
+        "H08: another binding's denials counted",
+        _M631_REGISTRY,
+        '        "SELECT count(*) FROM approval_request WHERE run_id = ?1 '
+        "AND binding_sha256 = ?2 \\\n"
+        "         AND state = 'DENIED'\",",
+        '        "SELECT count(*) FROM approval_request WHERE run_id = ?1 AND ?2 = ?2 \\\n'
+        "         AND state = 'DENIED'\",",
+    ),
+    (
+        "H09: the fault ends another run",
+        _M631_REGISTRY,
+        "\"UPDATE run SET state = 'REAPED', ended_ms = ?2 WHERE run_id = ?1 "
+        "AND state = 'ACTIVE'\",",
+        "\"UPDATE run SET state = 'REAPED', ended_ms = ?2 WHERE run_id != ?1 "
+        "AND state = 'ACTIVE'\",",
+    ),
+    (
+        "H10: the fault not recorded",
+        _M631_REGISTRY,
+        "         VALUES (?1, 'REPETITION', ?2, ?3, ?4, ?5)\",",
+        "         SELECT ?1, 'REPETITION', ?2, ?3, ?4, ?5 WHERE 0\",",
+    ),
+    (
+        "H11: the fault recorded without its denial",
+        _M631_REGISTRY,
+        "    deny(work, request, pending, approver, now)?;\n"
+        "    work.shared.crash(CrashPoint::ApprovalBeforeFault)?;\n",
+        "    work.shared.crash(CrashPoint::ApprovalBeforeFault)?;\n",
+    ),
+    (
+        "H12: the fault made without its ending section",
+        _M631_REGISTRY,
+        "                ending_held(ending, \"a binding's last denial outside an "
+        'ending section")?;\n',
+        "                let _ = ending;\n",
+    ),
+    (
+        "H13: a denial enters no ending section",
+        _M631_REGISTRY,
+        "            decision: approverp::Verdict::Deny,\n            ..\n        } | ",
+        "            decision: approverp::Verdict::Approve,\n            ..\n        } | ",
+    ),
+    (
+        "H14: the database lets a third denial leave its run active",
+        _M631_SCHEMA,
+        "AND d.state = 'DENIED') >= 2\n",
+        "AND d.state = 'DENIED') >= 3\n",
+    ),
+    (
+        "H15: the database counts an expiry as a denial",
+        _M631_SCHEMA,
+        "AND d.state = 'DENIED') >= 2\n",
+        "AND d.state IN ('DENIED', 'EXPIRED')) >= 2\n",
+    ),
+    (
+        "H16: the database lets a fault be rewritten",
+        _M631_SCHEMA,
+        "CREATE TRIGGER run_fault_no_update BEFORE UPDATE ON run_fault\n",
+        "CREATE TRIGGER run_fault_no_update BEFORE UPDATE OF run_id ON run_fault\n",
+    ),
+    # Revocation (§6-§10).
+    (
+        "H17: another approver revokes",
+        _M631_REGISTRY,
+        "    if revoker != grantor {\n",
+        "    if false {\n",
+    ),
+    (
+        "H18: the revoker taken to be the grantor",
+        _M631_REGISTRY,
+        "    let revoker = revoker.subject().storage_key();\n",
+        "    let revoker = grantor.clone();\n",
+    ),
+    (
+        "H19: the approval's echo not compared",
+        _M631_REGISTRY,
+        "    if approval_echo != approval {\n",
+        "    if false {\n",
+    ),
+    (
+        "H20: the revocation's binding echo not compared",
+        _M631_REGISTRY,
+        "    if binding_echo != hash {\n        return Ok(Err(RevokeRefused::BindingMismatch));\n",
+        "    if false {\n        return Ok(Err(RevokeRefused::BindingMismatch));\n",
+    ),
+    (
+        "H21: an ended approval revoked again",
+        _M631_REGISTRY,
+        '    if state != "OPEN" {\n',
+        "    if false {\n",
+    ),
+    (
+        "H22: an approval past its life revoked",
+        _M631_REGISTRY,
+        "    if now >= not_after {\n        expire(work, &approval, now)?;\n",
+        "    if false {\n        expire(work, &approval, now)?;\n",
+    ),
+    (
+        "H23: a revocation made without its ending section",
+        _M631_REGISTRY,
+        '    ending_held(ending, "a revocation outside an ending section")?;\n',
+        "    let _ = ending;\n",
+    ),
+    (
+        "H24: a revocation enters no ending section",
+        _M631_REGISTRY,
+        "        } | approverp::Request::Revoke { .. }\n",
+        "        } | approverp::Request::List\n",
+    ),
+    (
+        "H25: a revocation refunds the uses spent",
+        _M631_REGISTRY,
+        "\"UPDATE approval SET ended_reason = 'REVOKED_BY_GRANTOR', state = 'REVOKED', \\\n",
+        "\"UPDATE approval SET uses = 0, ended_reason = 'REVOKED_BY_GRANTOR', "
+        "state = 'REVOKED', \\\n",
+    ),
+    (
+        "H26: the endpoint records a revocation as a decision",
+        "crates/dwkd-authority/src/server/approver.rs",
+        "        Request::Revoke { .. } => ApproverKind::Revoke,\n",
+        "        Request::Revoke { .. } => ApproverKind::Decide,\n",
+    ),
+    (
+        "H27: a revoked answer over its limit accepted",
+        "crates/dwk-proto/src/approverp.rs",
+        "                if revoked.uses.get() > revoked.max_uses.get() {\n",
+        "                if false {\n",
+    ),
+    (
+        "H28: the client revokes on any line",
+        "crates/direwolf-cli/src/approve/mod.rs",
+        '    !code.is_empty() && line == format!("revoke {code}")\n',
+        "    !code.is_empty()\n",
+    ),
+    (
+        "H29: the client offers an ended approval for revocation",
+        "crates/direwolf-cli/src/approve/mod.rs",
+        "    if approval.state != ApprovalState::Open {\n",
+        "    if false {\n",
+    ),
+)
+APPROVAL_HARDENING_EQUIVALENT = (
+    (
+        "E1: the revocation's audit names the grantor as the revoker",
+        "only the grantor can revoke (H17's guard): the revoker the kernel reported and the "
+        "approval's stored approver are the same principal whenever a revocation is recorded, "
+        "so naming either in the record writes the same value",
+    ),
+    (
+        "E2: the rate's and the denials' indexes dropped",
+        "the indexes bound the two fatigue queries' cost, not their answers: every query reads "
+        "the same rows with or without them, so no test can observe the change -- the schema's "
+        "own exact-shape check (verify_exact) is what refuses a store without them",
+    ),
+    (
+        "E3: the rate read on the host's clock rather than the registry's",
+        "the window has no upper bound and the registry's clock is never below the host's: a "
+        "host clock behind the mark moves the window's start earlier and counts more requests, "
+        "never fewer, so the allowance is never enlarged -- only a later request's instant "
+        "and expiry read the floor, and those are guarded by M6.2's clock mutants",
+    ),
+    (
+        "E4: `request`'s Declined check removed",
+        "the denial that is a binding's third ends its run in the same transaction (H07), and a "
+        "launch of an ended run is refused before the registry is asked; the check is a second "
+        "line behind the fault, reachable by no path the store allows",
+    ),
+)
+APPROVAL_HARDENING_EVIDENCE_DIR = ROOT / "target" / "m6-3-1-evidence"
+APPROVAL_HARDENING_RECORD_SCHEMA = "direwolf.m6-3-1.mutation-review"
+APPROVAL_HARDENING_RECORD_TESTS = (
+    "tests/architecture/test_m6_3_1_approval_hardening.py"
+    "::test_a_fault_ends_the_run_before_its_denial_and_records_after_it",
+    "tests/architecture/test_m6_3_1_approval_hardening.py"
+    "::test_serve_approver_enters_the_ending_section_before_its_transaction",
+)
+
+
+def _approval_hardening_record() -> None:
+    """The record tests as a detector (M6.3.1): BLOCKED, never passed, when
+    they cannot run; KILLED when any fails."""
+    result = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--frozen",
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            *APPROVAL_HARDENING_RECORD_TESTS,
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=C3_STAGE_LIMIT,
+        check=False,
+    )
+    if result.returncode == 0:
+        passed = re.search(r"(\d+) passed", result.stdout)
+        if passed is None or int(passed.group(1)) != len(APPROVAL_HARDENING_RECORD_TESTS):
+            raise TaskError("NOT EXERCISED: the record tests did not all run")
+        return
+    failed = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("FAILED ")]
+    if not failed:
+        raise TaskError(f"BLOCKED: the record tests did not run: {result.stdout[-400:]}")
+    raise TaskError(f"record test failed: {', '.join(failed)}")
+
+
+def _approval_hardening_stages() -> tuple[MutationStage, ...]:
+    """The review's detectors, cheapest first: the registry's, schema's and
+    gate's unit tests and the M6.3.1, M6.3 and M6.2 route tests; the
+    endpoint's; the protocol's; the client's; then the record tests."""
+    return (
+        MutationStage(
+            "hardening-authority",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "dwkd-authority",
+                "--lib",
+                "--",
+                "state::approvals::",
+                "state::schema::",
+                "state::gate::",
+                "server::approver::",
+                "state::workload_route::tests::hardening::",
+                "state::workload_route::tests::approver::",
+                "state::workload_route::tests::approval::",
+            ),
+        ),
+        MutationStage(
+            "hardening-protocol",
+            ("cargo", "test", "--locked", "-p", "dwk-proto", "--lib", "--", "approverp::"),
+        ),
+        MutationStage(
+            "hardening-client",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "direwolf-cli",
+                "--bin",
+                "direwolf",
+                "--",
+                "approve::",
+            ),
+        ),
+        MutationStage("hardening-record", evidence=_approval_hardening_record),
+    )
+
+
+def approval_hardening_review(
+    mutations: Sequence[tuple[str, str, str, str]] = APPROVAL_HARDENING_MUTATIONS,
+    *,
+    root: Path | None = None,
+    tests: Callable[..., SuiteRun] = run_tests,
+) -> dict[str, object]:
+    """M6.3.1's mutation review, as M6.3's: see `_finding_review`."""
+    return _finding_review(
+        ("M6.3.1", "0082", "approval-hardening-mutations", APPROVAL_HARDENING_RECORD_SCHEMA),
+        "approval hardening",
+        mutations,
+        stages=_approval_hardening_stages(),
+        build=(
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "dwk-proto",
+            "-p",
+            "dwkd-authority",
+            "-p",
+            "direwolf-cli",
+        ),
+        directory=APPROVAL_HARDENING_EVIDENCE_DIR if root is None else root,
+        tests=tests,
+    )
+
+
+def task_approval_hardening_mutations() -> None:
+    """Weaken each guard of M6.3.1's request rate, repetition fault and
+    grantor's revocation in turn (ADR-0082, Proposed); the tests must catch
+    every one.
+
+    The unmutated baseline must pass first; every file is restored
+    byte-identically whatever happens, and checked; the record is kept in
+    target/m6-3-1-evidence/. Linux, local, and never run beside another build.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the route tests need Linux; run it in WSL2")
+    approval_hardening_review()
 
 
 # M5d.3 (ADR-0052 §7): a sandboxed `process.exec` that consumes a credential.
@@ -18872,6 +19468,8 @@ TASKS = {
     "approver-operations-evidence": task_approver_operations_evidence,
     "approver-production-evidence": task_approver_production_evidence,
     "approver-operations-mutations": task_approver_operations_mutations,
+    "approval-hardening-evidence": task_approval_hardening_evidence,
+    "approval-hardening-mutations": task_approval_hardening_mutations,
     "sandbox-neighbour-mutations": task_sandbox_neighbour_mutations,
     "sandbox-secret-evidence": task_sandbox_secret_evidence,
     "sandbox-secret-mutations": task_sandbox_secret_mutations,

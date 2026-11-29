@@ -572,46 +572,65 @@ fn m6_3_an_endpoint_approval_is_spent_once_by_its_exact_action() {
 
 #[test]
 fn m6_3_three_denials_of_one_binding_are_not_asked_a_fourth_time() {
+    // M6.3 recorded no fourth request after three denials and left the run
+    // active; M6.3.1 (ADR-0082 §4) makes the third denial end the run, so no
+    // fourth request can exist at all -- the same property, held by the
+    // run's end. The run-ending fault itself is the M6.3.1 suite's.
     let mut fx = fixture();
     let run = ready(&mut fx, "r1");
     let mut key = 0;
     let mut next = |fx: &mut Fixture| {
         key += 1;
-        let (_, reason, _) = denied(&fx.answered(&run, &format!("k{key}"), &launch()));
+        fx.answered(&run, &format!("k{key}"), &launch())
+    };
+    let asked = |body: &DwkpBody| {
+        let (_, reason, _) = denied(body);
         assert_eq!(reason, ProcessDecisionReason::ApprovalRequired);
     };
+    let run_state = |fx: &Fixture| {
+        fx.one(&format!(
+            "SELECT state FROM run WHERE run_id = '{}'",
+            run.as_str()
+        ))
+    };
     // An expiry first: not a denial, and not counted.
-    next(&mut fx);
+    asked(&next(&mut fx));
     tick(&mut fx, 10 * 60 * 1000);
-    next(&mut fx);
-    let mut denials = 0;
-    while denials < MAX_DENIALS_PER_BINDING {
+    asked(&next(&mut fx));
+    for denial in 1..=MAX_DENIALS_PER_BINDING {
         let request = newest_request(&fx);
-        assert_eq!(stored(&fx, &request).0, "PENDING");
-        let (_, hash, _) = stored(&fx, &request);
+        let (state, hash, _) = stored(&fx, &request);
+        assert_eq!(state, "PENDING");
         assert!(matches!(
             decide(&mut fx, APPROVER, &request, &hash, Verdict::Deny),
             Response::Decided(_)
         ));
-        denials += 1;
-        next(&mut fx);
+        if denial < MAX_DENIALS_PER_BINDING {
+            // One expiry and two denials: the run holds its authority.
+            assert_eq!(run_state(&fx), "ACTIVE");
+            asked(&next(&mut fx));
+        }
     }
-    // After the third denial the launch is denied as before, and no fourth
-    // request is recorded: no approver is asked again in this run.
+    // The third denial ended the run: no fourth request, no approver asked
+    // again, and the run's next launch refused before anything is decided.
     let requests = fx.count("SELECT count(*) FROM approval_request");
     assert_eq!(requests, 1 + 3, "one expired, three denied, none more");
+    assert_eq!(run_state(&fx), "REAPED");
     assert_eq!(listed(&mut fx).0, 0);
-    next(&mut fx);
+    let after = next(&mut fx);
+    assert!(matches!(after, DwkpBody::ToolRefusedV5(_)), "{after:?}");
     assert_eq!(fx.count("SELECT count(*) FROM approval_request"), requests);
     approver_evidence(
         "fatigue-denials-not-asked-again",
-        "3-denied-then-quiet",
+        "3-denied-then-run-ended",
         "component",
     );
-    // Another binding in the same run is still asked: the bound is per
-    // action, not a punishment of the run.
-    denied(&fx.answered(&run, "other", &call(FIXTURE, &["--other"])));
-    assert_eq!(listed(&mut fx).0, 1);
+    // The fault counts the three denials and not the expiry.
+    assert_eq!(fx.count("SELECT denials FROM run_fault"), 3);
+    assert_eq!(
+        fx.count("SELECT count(*) FROM approval_request WHERE state = 'EXPIRED'"),
+        1
+    );
     approver_evidence("fatigue-expiry-not-counted", "expiry-ignored", "component");
 }
 

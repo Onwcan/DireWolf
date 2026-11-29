@@ -2605,6 +2605,9 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
     # M6.3's route tests (ADR-0081): the test-only attachment's callers.
     "crates/dwkd-authority/src/state/approver_route_tests.rs",
+    # M6.3.1's route tests (ADR-0082): the test-only attachment's callers,
+    # and the raw writes schema 16 must refuse.
+    "crates/dwkd-authority/src/state/hardening_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -2644,6 +2647,9 @@ exempt_paths = [
     # endpoint cases decide as the worker does.
     "crates/dwkd-authority/src/state/approver_route_tests.rs",
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
+    # M6.3.1's route tests (ADR-0082): revocations and denials as the worker
+    # makes them, on separate handles for the races.
+    "crates/dwkd-authority/src/state/hardening_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = ['^(?!\s*(//|#)).*\bserve_approver\b']
@@ -2668,6 +2674,7 @@ exempt_paths = [
     "crates/dwkd-authority/src/server/approver_tests.rs",
     "crates/dwkd-authority/src/state/approver_route_tests.rs",
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
+    "crates/dwkd-authority/src/state/hardening_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = ['^(?!\s*(//|#)).*\b(kernel_reported|ApproverPrincipal\s*\{)']
@@ -2698,6 +2705,96 @@ checked by the parser and the start -- are attached to the registry once, by
 endpoint admits the same set. Attached anywhere else, a set could name a
 runtime, the broker or the authority, or diverge from what the endpoint
 admits. The test-only `attach_approvers` stays test-only (TX068).
+"""
+
+[[text_rules]]
+id = "TX072-only-the-registry-records-a-runs-repetition-fault"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The registry: the third denial's transaction, inside ADR-0064's ending
+    # section.
+    "crates/dwkd-authority/src/state/approvals.rs",
+    # Schema 16's table and its triggers.
+    "crates/dwkd-authority/src/state/schema.rs",
+    # The raw writes the table must refuse, made by M6.3.1's route tests.
+    "crates/dwkd-authority/src/state/hardening_route_tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\b(INSERT\s+(OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+run_fault\b',
+]
+reason = """
+M6.3.1 (ADR-0082, Proposed): a run's `REPETITION` fault is recorded by the
+registry alone, in the transaction that records its binding's third explicit
+denial, under ADR-0064's ending section -- the run ended `REAPED` first, the
+denial, then the fault, the database checking each. A fault written anywhere
+else would be an end of authority no gate serialised, or a record of one that
+never happened; a fault updated or removed would hide one that did.
+"""
+
+[[text_rules]]
+id = "TX073-only-the-approver-protocol-reaches-a-revocation"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The protocol's own type.
+    "crates/dwk-proto/src/approverp.rs",
+    # The registry: the grantor's revocation, under the ending section.
+    "crates/dwkd-authority/src/state/approvals.rs",
+    # The endpoint, which names the operation for its refusal record and
+    # hands it to the worker unread.
+    "crates/dwkd-authority/src/server/approver.rs",
+    # The trusted client, which sends it after a typed confirmation.
+    "crates/direwolf-cli/src/approve",
+    # Their tests: the endpoint's, the route tests, the crash children, the
+    # identities.
+    "crates/dwkd-authority/src/server/approver_tests.rs",
+    "crates/dwkd-authority/src/state/hardening_route_tests.rs",
+    "crates/dwkd-authority/src/state/approval_route_tests.rs",
+    "crates/dwkd-authority/tests/transport_approver.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    # The production revocation and its refusals, past the registry.
+    '^(?!\s*(//|#)).*\b(revoke_granted|RevokeRefused)\b',
+    # The protocol's revocation, made or sent by anything else -- a runtime,
+    # the DWKP dispatch, the broker, another CLI path.
+    '^(?!\s*(//|#)).*\bRequest::Revoke\b',
+    '^(?!\s*(//|#)).*approver\.revoke\b',
+]
+reason = """
+M6.3.1 (ADR-0082, Proposed): a production revocation is the grantor's
+`approver.revoke` at the approver endpoint, judged by the registry's
+`revoke_granted` inside `serve_approver`'s ending section, for the approver
+the kernel reported -- and nothing else reaches it. A revocation made by a
+runtime, sent over DWKP, decided in the server past the registry or issued by
+any program but the trusted client would end authority under an identity no
+endpoint authenticated, outside the gate that orders it against every effect.
+"""
+
+[[text_rules]]
+id = "TX074-the-fatigue-bounds-are-the-registrys-own"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The registry, where the bounds are and are checked.
+    "crates/dwkd-authority/src/state/approvals.rs",
+    # Its tests, which drive the bounds.
+    "crates/dwkd-authority/src/state/hardening_route_tests.rs",
+    "crates/dwkd-authority/src/state/approver_route_tests.rs",
+    "crates/dwkd-authority/src/state/approval_route_tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    # The bounds, named -- redefined, raised or bypassed -- anywhere else.
+    '^(?!\s*(//|#)).*\b(MAX_REQUESTS_PER_WINDOW|REQUEST_RATE_WINDOW_MS|MAX_DENIALS_PER_BINDING)\b',
+    # A switch for them: a variable that would raise, disable or reset one.
+    '^(?!\s*(//|#)).*\bDW_[A-Z0-9_]*(RATE|FATIGUE|REPETITION)[A-Z0-9_]*\b',
+]
+reason = """
+M6.3.1 (ADR-0082, Proposed): the request rate (16 per run in any 60 s) and
+the repetition threshold (3 explicit denials of one binding) are constants of
+the registry, read in the transaction they bound. Named anywhere else they
+could be redefined, raised, disabled or reset by a path that is not the
+registry's; a variable named for them would be an override no ADR decided.
 """
 
 # ===========================================================================

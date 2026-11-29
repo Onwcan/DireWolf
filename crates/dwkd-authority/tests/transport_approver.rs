@@ -1101,4 +1101,198 @@ mod linux {
         );
         assert!(String::from_utf8_lossy(&verified.stdout).contains("chain intact"));
     }
+
+    // ---------------------------------------------------------------------
+    // M6.3.1 (ADR-0082): `approver.revoke` across real identities.
+    // ---------------------------------------------------------------------
+
+    fn revocation_evidence(case: &str) {
+        evidence("approver-revocation", case, "approver-gate", true, true);
+    }
+
+    /// A frame of `text`, exactly as written: a request the protocol's own
+    /// encoder would never send.
+    fn raw_frame(text: &str) -> String {
+        hex(
+            &dwk_proto::frame::encode(dwk_proto::frame::ContentType::Json, text.as_bytes())
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    #[ignore = "needs four OS identities (DW_PEER_AS, DW_APPROVER_AS, DW_OTHER_AS); run by `make approver-operations-evidence`"]
+    fn a_revocation_reaches_only_an_approver_and_carries_no_identity_of_its_own() {
+        let (runtime, runtime_uid) = identity("DW_PEER_AS", &[]);
+        let (approver, approver_uid) = identity("DW_APPROVER_AS", &[runtime_uid]);
+        let (other, other_uid) = identity("DW_OTHER_AS", &[runtime_uid, approver_uid]);
+        let fx = Fixture::new("a-revoke");
+        traversable_only(fx.dir.path());
+        let staging = TempDir::new("a-revoke-client");
+        traversable_only(staging.path());
+        let script = staged_client(&staging);
+        let direwolf = staged_direwolf(&staging);
+        let approver_path = approver_socket(&fx);
+        let start = |approvers: u32| {
+            Server::start(&fx.args_for(
+                &[runtime_uid],
+                &[
+                    "--approver-socket",
+                    &text(&approver_path),
+                    "--approver-uid",
+                    &approvers.to_string(),
+                ],
+            ))
+        };
+        let mut server = start(approver_uid);
+        let approve = text(&approver_path);
+        let dwkp = text(&fx.socket());
+        let id = "0".repeat(64);
+        let revoke = hex(&approverp::Request::Revoke {
+            request_id: approverp::RequestId::new(&id).unwrap(),
+            approval_id: approverp::Digest::new("1".repeat(64)).unwrap(),
+            binding_sha256: approverp::Digest::new("2".repeat(64)).unwrap(),
+        }
+        .encode_frame()
+        .unwrap());
+
+        // 1-2. The runtime and an unrelated uid: refused by the uid the
+        //      kernel reported, the revocation unread.
+        for (who, user, uid) in [
+            ("runtime", &runtime, runtime_uid),
+            ("other", &other, other_uid),
+        ] {
+            let hello = run_as(user, &script, &["hello", &approve, &revoke]);
+            closed_unanswered(&hello, uid);
+            revocation_evidence(&format!("cross-uid-{who}-cannot-revoke"));
+        }
+        // 3. The authority's own uid: never an approver.
+        let mut client = Client::connect(&approver_path);
+        let _ = client.raw(&{
+            let bytes: Vec<u8> = (0..revoke.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&revoke[i..i + 2], 16).unwrap())
+                .collect();
+            bytes
+        });
+        assert!(client.recv(PROMPT).is_closed());
+        revocation_evidence("cross-uid-authority-cannot-revoke");
+        // 4. The runtime passing a descriptor with a revocation: unread.
+        let passed = run_as(&runtime, &script, &["with-fd", &approve, &revoke]);
+        closed_unanswered(&passed, runtime_uid);
+        revocation_evidence("cross-uid-runtime-revoke-descriptor-refused");
+        let refused = await_events(&fx, "approver.peer_refused", 4);
+        assert!(
+            refused
+                .iter()
+                .all(|r| r.text("reason") == Some("uid_not_an_approver")),
+            "{refused:?}"
+        );
+        assert!(
+            fx.events("approver.request_refused").is_empty(),
+            "nothing they sent was read"
+        );
+
+        // 5. The approver: the revocation reaches the registry, judged under
+        //    the uid the kernel reported -- no such request here.
+        let talk = run_as(&approver, &script, &["converse", &approve, &revoke]);
+        assert_eq!(
+            approver_reply(&talk, 0),
+            approverp::Response::Refused(approverp::RefusalCode::UnknownRequest)
+        );
+        let reached = await_events(&fx, "approver.request_refused", 1);
+        assert_eq!(
+            reached[0].text("approver"),
+            Some(format!("uid:{approver_uid}").as_str())
+        );
+        assert_eq!(reached[0].text("operation"), Some("approver.revoke"));
+        assert_eq!(reached[0].text("code"), Some("UNKNOWN_REQUEST"));
+        revocation_evidence("cross-uid-approver-revoke-reaches-the-registry");
+
+        // 6. A revocation that names a revoker, an approver or a level: not
+        //    this protocol's -- refused unparsed as malformed, nothing read
+        //    as identity.
+        for extra in [
+            r#""revoker":"uid:0""#,
+            r#""approver":"uid:0""#,
+            r#""assurance":"A2""#,
+            r#""uid":0"#,
+        ] {
+            let claimed = raw_frame(&format!(
+                r#"{{"approval_id":"{one}","binding_sha256":"{two}","kind":"approver.revoke","protocol":1,"request_id":"{id}",{extra}}}"#,
+                one = "1".repeat(64),
+                two = "2".repeat(64),
+            ));
+            let talk = run_as(&approver, &script, &["converse", &approve, &claimed]);
+            assert_eq!(
+                approver_reply(&talk, 0),
+                approverp::Response::Refused(approverp::RefusalCode::MalformedRequest),
+                "{extra}"
+            );
+        }
+        revocation_evidence("cross-uid-approver-revoke-claims-refused");
+
+        // 7. The released client will not revoke without a terminal: nothing
+        //    is sent, nothing reaches the endpoint.
+        let authenticated = fx.events("approver.peer_authenticated").len();
+        let (code, out) = run_program_as(
+            &approver,
+            &direwolf,
+            &["approve", "revoke", "--socket", &approve, &id],
+        );
+        assert_eq!(code, Some(1), "{out}");
+        assert_eq!(
+            fx.events("approver.peer_authenticated").len(),
+            authenticated,
+            "the client sent nothing"
+        );
+        revocation_evidence("cross-uid-client-revoke-needs-a-terminal");
+
+        // 8. A revocation on the runtime's own door: not DWKP, so not an
+        //    operation there.
+        let talk = run_as(&runtime, &script, &["converse", &dwkp, &revoke]);
+        if let Some(Value::Array(replies)) = talk.get("replies") {
+            for index in 0..replies.len() {
+                let Some(Value::String(hex)) = replies.get(index) else {
+                    continue;
+                };
+                let bytes: Vec<u8> = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                    .collect();
+                assert!(
+                    approverp::Response::decode_frame_body(&bytes[5..]).is_err(),
+                    "the DWKP door answered as the approver endpoint"
+                );
+            }
+        }
+        revocation_evidence("cross-uid-revoke-not-on-dwkp");
+
+        // 9. A restart with the operator's set changed: the approver removed
+        //    is refused unread -- its revocation never reaches the registry.
+        server.kill();
+        let mut server = start(other_uid);
+        let before = fx.events("approver.request_refused").len();
+        let hello = run_as(&approver, &script, &["hello", &approve, &revoke]);
+        closed_unanswered(&hello, approver_uid);
+        let refused = await_events(&fx, "approver.peer_refused", 5);
+        assert_eq!(
+            refused.last().unwrap().int("uid"),
+            Some(u64::from(approver_uid))
+        );
+        assert_eq!(fx.events("approver.request_refused").len(), before);
+        revocation_evidence("cross-uid-removed-approver-cannot-revoke");
+
+        // Nothing was revoked anywhere, and the chain holds every record.
+        assert!(fx.events("approval.revoked").is_empty());
+        server.kill();
+        let verified =
+            super::state_support::output(Command::new(BIN).arg("verify-audit").arg(fx.state()))
+                .expect("verify-audit runs");
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stderr)
+        );
+        assert!(String::from_utf8_lossy(&verified.stdout).contains("chain intact"));
+    }
 }

@@ -1366,6 +1366,15 @@ enum Scenario {
     EndpointGrant,
     /// M6.3: the approver endpoint's denial, the same way.
     EndpointDeny,
+    /// M6.3.1 (ADR-0082): the grantor's `approver.revoke`, as
+    /// `serve_approver` makes it -- the ending section, the echoes, the
+    /// grantor, then the end.
+    EndpointRevoke,
+    /// M6.3.1: a binding's third denial at the endpoint -- the run's end, its
+    /// fault, its environment's destruction.
+    Repetition,
+    /// M6.3.1: the sixteenth request of a run's rate window.
+    RateWindow,
 }
 
 /// One real-process crash case.
@@ -1398,10 +1407,14 @@ const fn crash_case(
 
 const AT_USE: Option<CrashPoint> = Some(CrashPoint::ApprovalBeforeUse);
 const AT_REQUEST: Option<CrashPoint> = Some(CrashPoint::ApprovalBeforeRequest);
+const AT_REVOKE: Option<CrashPoint> = Some(CrashPoint::ApprovalBeforeRevoke);
+const AT_FAULT: Option<CrashPoint> = Some(CrashPoint::ApprovalBeforeFault);
+const AT_CLEANUP: Option<CrashPoint> = Some(CrashPoint::RepetitionAfterIntent);
+const AT_DESTROYED: Option<CrashPoint> = Some(CrashPoint::EnvironmentDestroyAfterBroker);
 
 /// Every real-process crash case. `scripts/dw.py`'s `APPROVAL_CRASH_CASES`
 /// names the same, in the same order, with the same windows.
-const CRASH_CASES: [CrashCase; 38] = [
+const CRASH_CASES: [CrashCase; 56] = [
     crash_case(
         "spend-before-transaction",
         Scenario::Spend,
@@ -1670,6 +1683,140 @@ const CRASH_CASES: [CrashCase; 38] = [
         CrashPoint::AfterCommitBeforeAudit,
         true,
     ),
+    // M6.3.1 (ADR-0082): the grantor's revocation through the endpoint's
+    // operation, at every window of its one transaction and its record --
+    // the last (G) committed and recorded, its answer not yet returned: the
+    // lost answer.
+    crash_case(
+        "endpoint-revoke-before-transaction",
+        Scenario::EndpointRevoke,
+        None,
+        CrashPoint::BeforeTransaction,
+        false,
+    ),
+    crash_case(
+        "endpoint-revoke-before-end",
+        Scenario::EndpointRevoke,
+        None,
+        CrashPoint::ApprovalBeforeRevoke,
+        false,
+    ),
+    crash_case(
+        "endpoint-revoke-ended-before-commit",
+        Scenario::EndpointRevoke,
+        AT_REVOKE,
+        CrashPoint::BeforeCommit,
+        false,
+    ),
+    crash_case(
+        "endpoint-revoke-after-commit",
+        Scenario::EndpointRevoke,
+        AT_REVOKE,
+        CrashPoint::AfterCommitBeforeAudit,
+        true,
+    ),
+    crash_case(
+        "endpoint-revoke-mid-audit-record",
+        Scenario::EndpointRevoke,
+        AT_REVOKE,
+        CrashPoint::MidAuditRecord,
+        true,
+    ),
+    crash_case(
+        "endpoint-revoke-audit-synced-not-marked",
+        Scenario::EndpointRevoke,
+        AT_REVOKE,
+        CrashPoint::AfterAuditSyncBeforeMark,
+        true,
+    ),
+    crash_case(
+        "endpoint-revoke-answer-lost",
+        Scenario::EndpointRevoke,
+        AT_REVOKE,
+        CrashPoint::AfterAuditMark,
+        true,
+    ),
+    // M6.3.1: a binding's third denial at the endpoint -- before its
+    // transaction, inside it before its fault, before its commit, after it,
+    // in its record's windows, and through its environment's destruction.
+    crash_case(
+        "repetition-before-transaction",
+        Scenario::Repetition,
+        None,
+        CrashPoint::BeforeTransaction,
+        false,
+    ),
+    crash_case(
+        "repetition-denied-before-fault",
+        Scenario::Repetition,
+        None,
+        CrashPoint::ApprovalBeforeFault,
+        false,
+    ),
+    crash_case(
+        "repetition-faulted-before-commit",
+        Scenario::Repetition,
+        AT_FAULT,
+        CrashPoint::BeforeCommit,
+        false,
+    ),
+    crash_case(
+        "repetition-after-commit",
+        Scenario::Repetition,
+        AT_FAULT,
+        CrashPoint::AfterCommitBeforeAudit,
+        true,
+    ),
+    crash_case(
+        "repetition-mid-audit-record",
+        Scenario::Repetition,
+        AT_FAULT,
+        CrashPoint::MidAuditRecord,
+        true,
+    ),
+    crash_case(
+        "repetition-audit-synced-not-marked",
+        Scenario::Repetition,
+        AT_FAULT,
+        CrashPoint::AfterAuditSyncBeforeMark,
+        true,
+    ),
+    crash_case(
+        "repetition-before-cleanup",
+        Scenario::Repetition,
+        None,
+        CrashPoint::RepetitionAfterIntent,
+        true,
+    ),
+    crash_case(
+        "repetition-cleanup-answered",
+        Scenario::Repetition,
+        AT_CLEANUP,
+        CrashPoint::EnvironmentDestroyAfterBroker,
+        true,
+    ),
+    crash_case(
+        "repetition-cleanup-settled",
+        Scenario::Repetition,
+        AT_DESTROYED,
+        CrashPoint::AfterAuditMark,
+        true,
+    ),
+    // M6.3.1: the request that fills a run's rate window, committed or not.
+    crash_case(
+        "rate-window-last-before-commit",
+        Scenario::RateWindow,
+        AT_REQUEST,
+        CrashPoint::BeforeCommit,
+        false,
+    ),
+    crash_case(
+        "rate-window-last-after-commit",
+        Scenario::RateWindow,
+        AT_REQUEST,
+        CrashPoint::AfterCommitBeforeAudit,
+        true,
+    ),
 ];
 
 fn crash_case_named(name: &str) -> CrashCase {
@@ -1697,11 +1844,17 @@ fn crash_left(case: CrashCase) -> (i64, i64, i64, i64) {
         Scenario::Request => (d, 0, 0, 0),
         Scenario::Grant | Scenario::EndpointGrant => (1, d, 0, 0),
         Scenario::Deny | Scenario::EndpointDeny | Scenario::EndedRunDecision => (1, 0, 0, 0),
-        Scenario::Revoke => (1, 1, 0, 0),
+        Scenario::Revoke | Scenario::EndpointRevoke => (1, 1, 0, 0),
         Scenario::Expiry => (1 + d, 1, 0, 0),
         Scenario::Migration => (0, 0, 0, 0),
+        Scenario::Repetition => (3, 0, 0, 0),
+        Scenario::RateWindow => (RATE_BEFORE + d, 0, 0, 0),
     }
 }
+
+/// The requests a rate-window case records before its window: one short of
+/// the run's allowance.
+const RATE_BEFORE: i64 = crate::state::approvals::MAX_REQUESTS_PER_WINDOW - 1;
 
 /// The store as the dead process left it, read raw before any new
 /// incarnation writes.
@@ -1773,8 +1926,9 @@ fn m6_2_1_crash_child() {
         drop(fx.authority.take());
         fx.db()
             .execute_batch(
-                "DROP TABLE approval_use; DROP TABLE approval; DROP TABLE approval_request; \
-                 DROP TABLE approval_clock; PRAGMA user_version = 14;",
+                "DROP TABLE run_fault; DROP TABLE approval_use; DROP TABLE approval; \
+                 DROP TABLE approval_request; DROP TABLE approval_clock; \
+                 PRAGMA user_version = 14;",
             )
             .unwrap();
         armed.store(true, Ordering::SeqCst);
@@ -1854,6 +2008,62 @@ fn m6_2_1_crash_child() {
             armed.store(true, Ordering::SeqCst);
             let _ = fx.authority().revoke_approval(&approval);
         }
+        Scenario::EndpointRevoke => {
+            // M6.3.1: the grantor's revocation, as the endpoint's worker
+            // makes it.
+            let approval = fx.requested_and_granted(&run, "k0");
+            let request = fx.one("SELECT request_id FROM approval_request");
+            let hash = fx.one("SELECT binding_sha256 FROM approval_request");
+            armed.store(true, Ordering::SeqCst);
+            let _ = fx.authority().serve_approver(
+                ApproverPrincipal::kernel_reported(APPROVER),
+                &approverp::Request::Revoke {
+                    request_id: approverp::RequestId::new(&request).unwrap(),
+                    approval_id: approverp::Digest::new(&approval).unwrap(),
+                    binding_sha256: approverp::Digest::new(&hash).unwrap(),
+                },
+            );
+        }
+        Scenario::Repetition => {
+            // M6.3.1: two denials of the launch's binding, then its third
+            // request denied at the endpoint -- the run's end.
+            let deny = || ApproverDecision::Deny {
+                approver: AuthenticatedSubject::unix_uid(APPROVER),
+            };
+            for key in ["k1", "k2"] {
+                denied(&fx.answered(&run, key, &launch()));
+                let request = fx.pending().remove(0);
+                assert_eq!(
+                    fx.authority().decide_approval(&request, deny()).unwrap(),
+                    Ok(None)
+                );
+            }
+            denied(&fx.answered(&run, "k3", &launch()));
+            let request = fx.pending().remove(0);
+            let hash =
+                fx.one("SELECT binding_sha256 FROM approval_request WHERE state = 'PENDING'");
+            armed.store(true, Ordering::SeqCst);
+            let _ = fx.authority().serve_approver(
+                ApproverPrincipal::kernel_reported(APPROVER),
+                &approverp::Request::Decide {
+                    request_id: approverp::RequestId::new(&request).unwrap(),
+                    binding_sha256: approverp::Digest::new(&hash).unwrap(),
+                    decision: approverp::Verdict::Deny,
+                },
+            );
+        }
+        Scenario::RateWindow => {
+            // M6.3.1: fifteen distinct requests, then the sixteenth.
+            for n in 0..RATE_BEFORE {
+                denied(&fx.answered(
+                    &run,
+                    &format!("d{n}"),
+                    &call(FIXTURE, &[&format!("--n{n}")]),
+                ));
+            }
+            armed.store(true, Ordering::SeqCst);
+            let _ = fx.exec(&run, "last", &call(FIXTURE, &["--last"]));
+        }
         Scenario::Expiry => {
             fx.requested_and_granted(&run, "k0");
             fx.tick(60_000);
@@ -1879,9 +2089,10 @@ fn m6_2_1_recovery_child() {
     // 1. What the dead process left, before anything writes.
     let left = left_in(&state);
     if case.scenario == Scenario::Migration {
-        // Never a partial schema: the whole of 14, or the whole of 15.
+        // Never a partial schema: the whole of 14, or the whole of the
+        // current one (16 since M6.3.1).
         if case.durable {
-            assert_eq!(left.version, 15, "{}", case.name);
+            assert_eq!(left.version, CURRENT_SCHEMA, "{}", case.name);
             assert!(left.registry_objects > 0, "{}", case.name);
         } else {
             assert_eq!(left.version, 14, "{}", case.name);
@@ -1893,7 +2104,28 @@ fn m6_2_1_recovery_child() {
         }
         assert_eq!(left.runs, 1, "{}: no record lost", case.name);
     } else {
-        assert_eq!(left.version, 15, "{}", case.name);
+        assert_eq!(left.version, CURRENT_SCHEMA, "{}", case.name);
+    }
+    if case.scenario == Scenario::Repetition {
+        // M6.3.1: the third denial, the run's end and the fault are one
+        // transaction -- all of it, or none of it -- in the files the dead
+        // process left.
+        let (run_state, denied, faults) = repetition_left(&state);
+        if case.durable {
+            assert_eq!(
+                (run_state.as_str(), denied, faults),
+                ("REAPED", 3, 1),
+                "{}",
+                case.name
+            );
+        } else {
+            assert_eq!(
+                (run_state.as_str(), denied, faults),
+                ("ACTIVE", 2, 0),
+                "{}",
+                case.name
+            );
+        }
     }
     assert_eq!(
         (left.requests, left.approvals, left.uses, left.intents),
@@ -1922,6 +2154,31 @@ fn m6_2_1_recovery_child() {
     crash_evidence(case, &left, fenced);
 }
 
+/// The store's schema version since M6.3.1 (ADR-0082): 16.
+const CURRENT_SCHEMA: i64 = 16;
+
+/// A repetition case's files, read raw: the run's state, the denials of its
+/// one binding, and its faults.
+fn repetition_left(state: &std::path::Path) -> (String, i64, i64) {
+    let db = rusqlite::Connection::open(state.join("kernel.db")).unwrap();
+    let run: String = db
+        .query_row("SELECT state FROM run ORDER BY run_id LIMIT 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let denied: i64 = db
+        .query_row(
+            "SELECT count(*) FROM approval_request WHERE state = 'DENIED'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let faults: i64 = db
+        .query_row("SELECT count(*) FROM run_fault", [], |row| row.get(0))
+        .unwrap();
+    (run, denied, faults)
+}
+
 fn approval_events_of(fx: &Fixture, event: &str) -> i64 {
     i64::try_from(fx.approval_events().iter().filter(|e| *e == event).count()).unwrap()
 }
@@ -1930,8 +2187,8 @@ fn approval_events_of(fx: &Fixture, event: &str) -> i64 {
 fn recovered(fx: &mut Fixture, case: CrashCase) -> &'static str {
     let (d, name) = (i64::from(case.durable), case.name);
     if case.scenario == Scenario::Migration {
-        // The start verified the exact schema 15; the migration is recorded
-        // once, whichever process committed it.
+        // The start verified the exact current schema; the migration is
+        // recorded once, whichever process committed it.
         assert_eq!(fx.count("SELECT count(*) FROM run"), 1, "{name}");
         let migrated = fx
             .events()
@@ -2120,6 +2377,157 @@ fn recovered(fx: &mut Fixture, case: CrashCase) -> &'static str {
             );
             assert_eq!(fx.approval(&approval).1, state, "{name}: not revived");
             assert_eq!(fx.count("SELECT count(*) FROM approval_use"), 0, "{name}");
+        }
+        Scenario::EndpointRevoke => {
+            // M6.3.1: revoked exactly when committed, by its grantor, once;
+            // never spent; a retry -- an approver whose answer was lost --
+            // revokes it at most once in all.
+            let approval = fx.one("SELECT approval_id FROM approval");
+            let state = if case.durable { "REVOKED" } else { "OPEN" };
+            assert_eq!(fx.approval(&approval), (0, state.to_owned()), "{name}");
+            assert_eq!(approval_events_of(fx, "approval.revoked"), d, "{name}");
+            if case.durable {
+                let records = crate::state::read_audit_log(&fx.state().join("audit.log")).unwrap();
+                let revoked = records
+                    .iter()
+                    .find(|r| r.event() == "approval.revoked")
+                    .unwrap();
+                assert_eq!(revoked.text("revoker"), Some("uid:2001"), "{name}");
+                assert_eq!(revoked.text("approver"), Some("uid:2001"), "{name}");
+            }
+            assert_eq!(
+                refused(&fx.answered(&run, "k1", &launch())),
+                R::UnknownRun,
+                "{name}"
+            );
+            let request = fx.one("SELECT request_id FROM approval_request");
+            let hash = fx.one("SELECT binding_sha256 FROM approval_request");
+            let retried = fx
+                .authority()
+                .serve_approver(
+                    ApproverPrincipal::kernel_reported(APPROVER),
+                    &approverp::Request::Revoke {
+                        request_id: approverp::RequestId::new(&request).unwrap(),
+                        approval_id: approverp::Digest::new(&approval).unwrap(),
+                        binding_sha256: approverp::Digest::new(&hash).unwrap(),
+                    },
+                )
+                .unwrap();
+            if case.durable {
+                assert_eq!(
+                    retried,
+                    approverp::Response::Refused(approverp::RefusalCode::NotRevocable),
+                    "{name}"
+                );
+            } else {
+                assert!(
+                    matches!(retried, approverp::Response::Revoked(_)),
+                    "{name}: {retried:?}"
+                );
+            }
+            assert_eq!(
+                approval_events_of(fx, "approval.revoked"),
+                1,
+                "{name}: once"
+            );
+            assert_eq!(fx.approval(&approval), (0, "REVOKED".to_owned()), "{name}");
+            assert_eq!(fx.count("SELECT count(*) FROM approval_use"), 0, "{name}");
+        }
+        Scenario::Repetition => {
+            // M6.3.1: the fault exactly when committed, once; a restart --
+            // which reaps the run either way -- fabricates none; the
+            // denial retried changes nothing; the environment is ended and
+            // nothing is redispatched.
+            let faults = fx.count("SELECT count(*) FROM run_fault");
+            assert_eq!(faults, d, "{name}");
+            assert_eq!(
+                fx.one("SELECT state FROM run ORDER BY run_id LIMIT 1"),
+                "REAPED"
+            );
+            let faulted = fx.events().iter().filter(|e| *e == "run.faulted").count();
+            assert_eq!(i64::try_from(faulted).unwrap(), d, "{name}: audited once");
+            assert_eq!(approval_events_of(fx, "approval.denied"), 2 + d, "{name}");
+            let third = fx.one(
+                "SELECT request_id FROM approval_request ORDER BY requested_ms DESC, rowid DESC \
+                 LIMIT 1",
+            );
+            let hash = fx.one("SELECT binding_sha256 FROM approval_request LIMIT 1");
+            let retried = fx
+                .authority()
+                .serve_approver(
+                    ApproverPrincipal::kernel_reported(APPROVER),
+                    &approverp::Request::Decide {
+                        request_id: approverp::RequestId::new(&third).unwrap(),
+                        binding_sha256: approverp::Digest::new(&hash).unwrap(),
+                        decision: approverp::Verdict::Deny,
+                    },
+                )
+                .unwrap();
+            let code = if case.durable {
+                approverp::RefusalCode::NotPending
+            } else {
+                approverp::RefusalCode::RunEnded
+            };
+            assert_eq!(retried, approverp::Response::Refused(code), "{name}");
+            assert_eq!(
+                fx.count("SELECT count(*) FROM run_fault"),
+                d,
+                "{name}: none fabricated"
+            );
+            assert_eq!(
+                fx.count("SELECT count(*) FROM environment WHERE state IN ('READY', 'PREPARING')"),
+                0,
+                "{name}: the environment ended"
+            );
+            if case.durable {
+                assert_eq!(
+                    fx.count("SELECT count(*) FROM environment WHERE failure = 'REPETITION'"),
+                    1,
+                    "{name}: ended by its fault"
+                );
+            }
+            assert_eq!(
+                refused(&fx.answered(&run, "k4", &launch())),
+                R::UnknownRun,
+                "{name}"
+            );
+            assert!(
+                fx.fake.asked_for("workload.start").is_empty(),
+                "{name}: redispatched"
+            );
+        }
+        Scenario::RateWindow => {
+            // M6.3.1: the window's requests are the store's own rows, kept
+            // exactly; the clock's floor is not below them; the old run is
+            // fenced and asks nothing; a new run has its own allowance.
+            let high = fx.count("SELECT high_water_ms FROM approval_clock");
+            let latest = fx.count("SELECT max(requested_ms) FROM approval_request");
+            assert!(high >= latest, "{name}: the clock's floor");
+            assert_eq!(
+                approval_events_of(fx, "approval.requested"),
+                RATE_BEFORE + d,
+                "{name}"
+            );
+            assert_eq!(
+                refused(&fx.answered(&run, "again", &call(FIXTURE, &["--again"]))),
+                R::UnknownRun,
+                "{name}"
+            );
+            assert_eq!(
+                fx.count("SELECT count(*) FROM approval_request"),
+                RATE_BEFORE + d,
+                "{name}: the stale run asked nothing"
+            );
+            let fresh = ready_run(fx, "r2");
+            denied(&fx.answered(&fresh, "new", &call(FIXTURE, &["--new"])));
+            assert_eq!(
+                fx.count(&format!(
+                    "SELECT count(*) FROM approval_request WHERE run_id = '{}'",
+                    fresh.as_str()
+                )),
+                1,
+                "{name}: a new run's own allowance"
+            );
         }
         Scenario::Migration => unreachable!("handled above"),
     }

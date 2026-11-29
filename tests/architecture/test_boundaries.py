@@ -924,7 +924,9 @@ def test_only_the_approver_endpoint_names_an_approver(violation_rules: list[str]
     rule = "TX070-only-the-approver-endpoint-names-an-approver"
     assert rule in violation_rules
     assert {(path, line) for path, line, _ in _findings(rule)} == {
-        ("crates/dwkd-authority/src/server/approver_shortcut.rs", 6)
+        ("crates/dwkd-authority/src/server/approver_shortcut.rs", 6),
+        # M6.3.1 (ADR-0082): a revoker taken from a field of a request.
+        ("crates/dwkd-authority/src/server/revoke_shortcut.rs", 5),
     }
 
 
@@ -991,6 +993,8 @@ def test_only_the_registry_writes_approvals_and_nothing_reaches_its_decision(
     assert _paths(rule) == {
         "crates/direwolf-cli/src/approve.rs",
         "runtime/src/direwolf/approval_reset.py",
+        # M6.3.1 (ADR-0082): the server ending an approval itself.
+        "crates/dwkd-authority/src/server/revoke_shortcut.rs",
     }
     assert {(path, line) for path, line, _ in _findings(rule)} == {
         ("crates/direwolf-cli/src/approve.rs", 4),
@@ -998,6 +1002,42 @@ def test_only_the_registry_writes_approvals_and_nothing_reaches_its_decision(
         ("crates/direwolf-cli/src/approve.rs", 6),
         ("runtime/src/direwolf/approval_reset.py", 3),
         ("runtime/src/direwolf/approval_reset.py", 4),
+        ("crates/dwkd-authority/src/server/revoke_shortcut.rs", 6),
+    }
+
+
+def test_only_the_registry_records_a_runs_repetition_fault(violation_rules: list[str]) -> None:
+    """M6.3.1 (ADR-0082): a fault recorded, or erased, outside the registry's
+    gated third denial is caught on every line; the comment naming the write
+    is not."""
+    rule = "TX072-only-the-registry-records-a-runs-repetition-fault"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/fault_shortcut.rs", 5),
+        ("crates/dwkd-authority/src/state/fault_shortcut.rs", 6),
+    }
+
+
+def test_only_the_approver_protocol_reaches_a_revocation(violation_rules: list[str]) -> None:
+    """M6.3.1 (ADR-0082): the server reaching the production revocation past
+    the registry, and the runtime making an `approver.revoke` of its own, are
+    caught; the comments naming them are not."""
+    rule = "TX073-only-the-approver-protocol-reaches-a-revocation"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/server/revoke_shortcut.rs", 5),
+        ("runtime/src/direwolf/revoke_request.py", 3),
+    }
+
+
+def test_the_fatigue_bounds_are_the_registrys_own(violation_rules: list[str]) -> None:
+    """M6.3.1 (ADR-0082): a fatigue bound redefined outside the registry, and
+    a variable named to switch one, are caught; the comment is not."""
+    rule = "TX074-the-fatigue-bounds-are-the-registrys-own"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/server/rate_override.rs", 4),
+        ("crates/dwkd-authority/src/server/rate_override.rs", 5),
     }
 
 
@@ -1260,6 +1300,9 @@ def test_the_required_boundary_rules_are_all_declared() -> None:
         "TX069-only-the-worker-reaches-the-approver-operations",
         "TX070-only-the-approver-endpoint-names-an-approver",
         "TX071-only-the-start-up-attaches-the-operators-approvers",
+        "TX072-only-the-registry-records-a-runs-repetition-fault",
+        "TX073-only-the-approver-protocol-reaches-a-revocation",
+        "TX074-the-fatigue-bounds-are-the-registrys-own",
         "DEP001-no-agent-framework-dependency",
         "DEP002-runtime-has-no-transport-dependency",
         "RS001-authority-depends-on-nothing-in-tree",

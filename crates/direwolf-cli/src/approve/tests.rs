@@ -49,6 +49,20 @@ fn the_command_line_has_no_way_to_approve_without_asking() {
     );
     assert!(parse("list", &["--socket", socket, ID]).is_err());
     assert!(parse("approve", &["--socket", socket, ID]).is_err());
+    // M6.3.1: `revoke` names one request, and has no option either.
+    assert!(matches!(
+        parse("revoke", &["--socket", socket, ID]).unwrap().command,
+        Command::Revoke(_)
+    ));
+    for flag in ["--yes", "--force", "--all", "--as", "--revoker"] {
+        let error = parse("revoke", &["--socket", socket, flag, ID]).unwrap_err();
+        assert!(error.contains("unknown option"), "{flag}: {error}");
+    }
+    assert!(parse("revoke", &["--socket", socket]).is_err(), "no id");
+    assert!(
+        parse("revoke", &["--socket", socket, ID, ID]).is_err(),
+        "two ids"
+    );
     assert!(parse("list", &["--socket", socket, "--socket", socket]).is_err());
     // A hostile argument is shown escaped, never raw.
     let error = parse("show", &["--socket", socket, "\u{1b}[2J"]).unwrap_err();
@@ -90,6 +104,36 @@ fn only_the_exact_typed_words_decide() {
     }
 }
 
+#[test]
+fn only_the_exact_typed_words_revoke_and_a_decisions_words_never_do() {
+    // M6.3.1 (ADR-0082 §10): `revoke <code>` with the approval's code, and
+    // nothing else -- not a decision's words, not the binding's code.
+    let code = "b7c1d2e3";
+    assert!(interpret_revocation("revoke b7c1d2e3\n", code));
+    assert!(interpret_revocation("revoke b7c1d2e3\r\n", code));
+    for nothing in [
+        "",
+        "\n",
+        "y",
+        "yes",
+        "revoke",
+        "revoke\n",
+        "REVOKE b7c1d2e3",
+        "revoke B7C1D2E3",
+        "revoke b7c1d2e4",
+        "revoke b7c1d2e3 now",
+        "revoke  b7c1d2e3",
+        "approve b7c1d2e3",
+        "deny",
+        "revoke b7c1d2e3\u{0}",
+    ] {
+        assert!(!interpret_revocation(nothing, code), "{nothing:?}");
+    }
+    assert!(!interpret_revocation("revoke \n", ""), "an empty code");
+    // And a revocation's words decide nothing.
+    assert_eq!(interpret("revoke b7c1d2e3\n", code), None);
+}
+
 #[cfg(unix)]
 mod endpoint {
     use std::io::{Read as _, Write as _};
@@ -106,7 +150,7 @@ mod endpoint {
     use dwk_proto::wire::id::{RunId, SessionId};
     use sha2::Digest as _;
 
-    use super::super::{EXIT_NOTHING, EXIT_OK, EXIT_UNKNOWN, Typed, review, show};
+    use super::super::{EXIT_NOTHING, EXIT_OK, EXIT_UNKNOWN, Typed, review, revoke, show};
 
     /// What the scripted endpoint does with one connection.
     #[derive(Clone)]
@@ -116,12 +160,34 @@ mod endpoint {
     }
 
     /// A scripted approver endpoint: each connection gets the next script
-    /// step; every request it read is kept.
+    /// step; every request it read is kept. Past its script it keeps
+    /// listening, and records -- unanswered -- every connection made before
+    /// the test reads what it saw: a request the client was never meant to
+    /// send is then always seen, never lost to a closed socket (M6.3.1: the
+    /// mutation review found M29's kill depended on that race).
     struct Endpoint {
         dir: std::path::PathBuf,
         socket: std::path::PathBuf,
         seen: Arc<Mutex<Vec<Request>>>,
+        done: Arc<std::sync::atomic::AtomicBool>,
         thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    /// The one request on `stream`, read within ten seconds.
+    fn read_one(stream: &mut std::os::unix::net::UnixStream) -> Request {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut decoder = dwk_proto::frame::FrameDecoder::bounded(1024);
+        let mut chunk = [0u8; 2048];
+        let body = loop {
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0, "the client sent no request");
+            if let (_, Some(frame)) = decoder.feed(&chunk[..n]).unwrap() {
+                break frame.body;
+            }
+        };
+        Request::decode_frame_body(&body).unwrap()
     }
 
     impl Endpoint {
@@ -139,26 +205,34 @@ mod endpoint {
             let listener = UnixListener::bind(&socket).unwrap();
             let seen = Arc::new(Mutex::new(Vec::new()));
             let kept = Arc::clone(&seen);
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop = Arc::clone(&done);
             let thread = std::thread::spawn(move || {
                 for step in script {
                     let (mut stream, _) = listener.accept().unwrap();
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(10)))
-                        .unwrap();
-                    let mut decoder = dwk_proto::frame::FrameDecoder::bounded(1024);
-                    let mut chunk = [0u8; 2048];
-                    let body = loop {
-                        let n = stream.read(&mut chunk).unwrap();
-                        assert!(n > 0, "the client sent no request");
-                        if let (_, Some(frame)) = decoder.feed(&chunk[..n]).unwrap() {
-                            break frame.body;
-                        }
-                    };
-                    kept.lock()
-                        .unwrap()
-                        .push(Request::decode_frame_body(&body).unwrap());
+                    let request = read_one(&mut stream);
+                    kept.lock().unwrap().push(request);
                     if let Script::Answer(response) = step {
                         stream.write_all(&response.encode_frame().unwrap()).unwrap();
+                    }
+                }
+                // Past the script: every connection is still accepted and its
+                // request kept, until the test asks what was seen.
+                listener.set_nonblocking(true).unwrap();
+                loop {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream.set_nonblocking(false).unwrap();
+                            let request = read_one(&mut stream);
+                            kept.lock().unwrap().push(request);
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("the scripted endpoint: {error}"),
                     }
                 }
             });
@@ -166,11 +240,13 @@ mod endpoint {
                 dir,
                 socket,
                 seen,
+                done,
                 thread: Some(thread),
             }
         }
 
         fn seen(&mut self) -> Vec<Request> {
+            self.done.store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(thread) = self.thread.take() {
                 thread.join().unwrap();
             }
@@ -180,6 +256,7 @@ mod endpoint {
 
     impl Drop for Endpoint {
         fn drop(&mut self) {
+            self.done.store(true, std::sync::atomic::Ordering::SeqCst);
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
@@ -447,6 +524,182 @@ mod endpoint {
             "{text}"
         );
         assert!(text.contains("(escaped)"));
+    }
+
+    // -----------------------------------------------------------------
+    // M6.3.1 (ADR-0082 §10): `revoke`.
+    // -----------------------------------------------------------------
+
+    fn granted_detail() -> RequestDetail {
+        detail(&binding_with(r#""git","status""#), RequestState::Granted)
+    }
+
+    /// Revoke with the person typing `typed`; the exit code, what was
+    /// printed, and what the endpoint received.
+    fn revoking(
+        shown: RequestDetail,
+        then: Vec<Script>,
+        typed: Typed,
+    ) -> (u8, String, Vec<Request>) {
+        let mut script = vec![Script::Answer(Response::shown(shown))];
+        script.extend(then);
+        let mut endpoint = Endpoint::new(script);
+        let mut out = Vec::new();
+        let exit = revoke(&endpoint.socket, &id(), &mut out, |_| typed);
+        let text = String::from_utf8(out).unwrap();
+        (exit, text, endpoint.seen())
+    }
+
+    fn approval_code(detail: &RequestDetail) -> String {
+        detail.approval.as_ref().unwrap().approval_id.as_str()[..8].to_owned()
+    }
+
+    #[test]
+    fn a_deliberate_revocation_sends_the_shown_approval_and_binding_and_nothing_else() {
+        let shown = granted_detail();
+        let line = format!("revoke {}\n", approval_code(&shown));
+        let approval = shown.approval.clone().unwrap().approval_id;
+        let hash = shown.binding_sha256.clone();
+        let answer = Response::revoked(
+            id(),
+            approval.clone(),
+            Uses::new(0).unwrap(),
+            Uses::new(1).unwrap(),
+        );
+        let (exit, text, seen) = revoking(shown, vec![Script::Answer(answer)], Typed::Line(line));
+        assert_eq!(exit, EXIT_OK, "{text}");
+        assert_eq!(
+            seen,
+            [
+                Request::Show(id()),
+                Request::Revoke {
+                    request_id: id(),
+                    approval_id: approval,
+                    binding_sha256: hash,
+                }
+            ]
+        );
+        assert!(text.contains("== 8. REVOCATION =="), "{text}");
+        assert!(text.contains("can never be spent again"), "{text}");
+        assert!(text.contains("0 of 1 uses were spent"), "{text}");
+    }
+
+    #[test]
+    fn every_failure_to_revoke_deliberately_sends_nothing() {
+        let code = approval_code(&granted_detail());
+        let binding_code = granted_detail().binding_sha256.as_str()[..8].to_owned();
+        for (name, typed) in [
+            ("empty input", Typed::Line("\n".to_owned())),
+            ("end of input", Typed::Closed),
+            ("timed out", Typed::TimedOut),
+            ("a yes", Typed::Line("yes\n".to_owned())),
+            ("a bare revoke", Typed::Line("revoke\n".to_owned())),
+            (
+                "the wrong code",
+                Typed::Line("revoke 00000000\n".to_owned()),
+            ),
+            (
+                "the binding's code",
+                Typed::Line(format!("revoke {binding_code}\n")),
+            ),
+            (
+                "an approval's words",
+                Typed::Line(format!("approve {code}\n")),
+            ),
+            ("a denial's word", Typed::Line("deny\n".to_owned())),
+        ] {
+            let (exit, text, seen) = revoking(granted_detail(), Vec::new(), typed);
+            assert_eq!(exit, EXIT_NOTHING, "{name}: {text}");
+            assert_eq!(seen, [Request::Show(id())], "{name} sent a revocation");
+            assert!(text.contains("nothing was revoked"), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn an_ended_or_ungranted_approval_is_not_offered_for_revocation() {
+        let mut ended = Vec::new();
+        for state in [
+            ApprovalState::Exhausted,
+            ApprovalState::Expired,
+            ApprovalState::Revoked,
+        ] {
+            let mut shown = granted_detail();
+            shown.approval.as_mut().unwrap().state = state;
+            ended.push((state.as_str(), shown));
+        }
+        ended.push((
+            "pending",
+            detail(&binding_with(r#""git""#), RequestState::Pending),
+        ));
+        ended.push((
+            "denied",
+            detail(&binding_with(r#""git""#), RequestState::Denied),
+        ));
+        for (name, shown) in ended {
+            let line = shown
+                .approval
+                .as_ref()
+                .map(|a| format!("revoke {}\n", &a.approval_id.as_str()[..8]))
+                .unwrap_or_default();
+            let (exit, text, seen) = revoking(shown, Vec::new(), Typed::Line(line));
+            assert_eq!(exit, EXIT_NOTHING, "{name}: {text}");
+            assert_eq!(seen.len(), 1, "{name}: no revocation sent");
+            assert!(!text.contains("To revoke it"), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_refused_or_lost_revocation_is_never_reported_as_one() {
+        let shown = granted_detail();
+        let line = format!("revoke {}\n", approval_code(&shown));
+        for (code, words) in [
+            (RefusalCode::NotGrantor, "only the approver who granted"),
+            (RefusalCode::NotRevocable, "ends once"),
+            (RefusalCode::NotGranted, "never granted"),
+            (RefusalCode::ApprovalMismatch, "nothing was revoked"),
+            (RefusalCode::BindingMismatch, "nothing was decided"),
+            (
+                RefusalCode::MalformedRequest,
+                "older than `approver.revoke`",
+            ),
+            (
+                RefusalCode::UnknownApprover,
+                "not one of the operator's approvers",
+            ),
+        ] {
+            let (exit, text, _) = revoking(
+                shown.clone(),
+                vec![Script::Answer(Response::Refused(code))],
+                Typed::Line(line.clone()),
+            );
+            assert_eq!(exit, EXIT_NOTHING, "{code:?}");
+            assert!(text.contains(words), "{code:?}: {text}");
+            assert!(!text.contains("Revoked:"), "{code:?}: {text}");
+        }
+        // An answer naming another approval is not this revocation's.
+        let other = Response::revoked(
+            id(),
+            Digest::new("c".repeat(64)).unwrap(),
+            Uses::new(0).unwrap(),
+            Uses::new(1).unwrap(),
+        );
+        let (exit, text, _) = revoking(
+            shown.clone(),
+            vec![Script::Answer(other)],
+            Typed::Line(line.clone()),
+        );
+        assert_eq!(exit, EXIT_UNKNOWN, "{text}");
+        assert!(!text.contains("Revoked:"), "{text}");
+        // Sent, and the endpoint closed with no answer: unknown, and the
+        // client says how to read it back.
+        let (exit, text, seen) = revoking(shown, vec![Script::Close], Typed::Line(line));
+        assert_eq!(exit, EXIT_UNKNOWN, "{text}");
+        assert_eq!(seen.len(), 2, "the revocation was sent once");
+        assert!(
+            text.contains("may be recorded") && text.contains("approve show"),
+            "{text}"
+        );
+        assert!(!text.contains("Revoked:"), "{text}");
     }
 
     #[test]

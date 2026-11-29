@@ -26,6 +26,7 @@ DW := $(PY) scripts/dw.py
         approval-registry-mutations approval-registry-evidence \
         approval-registry-crash-evidence approval-registry-separation \
         approver-operations-evidence approver-production-evidence approver-operations-mutations \
+        approval-hardening-evidence approval-hardening-mutations \
         sandbox-workload-evidence \
         net-http-evidence net-http-mutations sandbox-workload-mutations sandbox-secret-evidence \
         sandbox-secret-mutations sandbox-workspace-evidence sandbox-workspace-mutations \
@@ -180,6 +181,12 @@ approver-production-evidence: ## M6.3: the first production A1 approval -- the r
 
 approver-operations-mutations: ## M6.3 mutation review (ADR-0081, Proposed): each guard of the approver operations and the trusted client weakened in turn must fail a named test (Linux)
 	@$(DW) approver-operations-mutations
+
+approval-hardening-evidence: ## M6.3.1 (ADR-0082, Proposed): approval fatigue and revocation on the real authority and store -- the per-run request rate, the repetition fault that ends a run on a binding's third explicit denial, the grantor's revocation, their races at ADR-0064's gate -- each case once at its level (Linux)
+	@$(DW) approval-hardening-evidence
+
+approval-hardening-mutations: ## M6.3.1 mutation review (ADR-0082, Proposed): each guard of the request rate, the repetition fault and the grantor's revocation -- in the registry, the schema, the endpoint, the protocol and the trusted client -- weakened in turn must fail a named test (Linux)
+	@$(DW) approval-hardening-mutations
 
 sandbox-workload-evidence: ## M5d.1-M5d.2 workloads in real OCI environments: identity, bounds, wall clock, process trees ended, digests, drift, escapes, an agent-shaped workload, the authority's gates, ledger and crash windows; the public process.exec over real DWKP, serve --sandbox-config, the hygiene launcher with real git/Python/pytest; M5e.2 cross-run isolation
 	@$(DW) sandbox-workload-evidence

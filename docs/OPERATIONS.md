@@ -223,8 +223,29 @@ binding hash) or `deny`. Anything else decides nothing; the request then ends
 `process.exec` under an `exact_action` rule only; every A2 class -- the host
 environment, a credential, `fs.delete`, a standing grant -- still denies. If
 `review` reports an unknown outcome, `show` reads back what was recorded. The
-set changes only with a restart; there is no revocation command yet
-(ADR-0081 OD-4).
+set changes only with a restart.
+
+Since M6.3.1 ([ADR-0082](adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md),
+Proposed; [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)):
+
+```sh
+direwolf approve revoke --socket /run/dw-approve/approver.sock <REQUEST_ID>
+```
+
+`revoke` also needs a terminal. It shows the granted request and its
+approval, and revokes only on the typed line `revoke <code>` (the first eight
+characters of the **approval id** it prints). Only the approver who granted
+the approval can revoke it -- another approver is refused -- and only while it
+is open; the uses already spent stand, and a workload already started is not
+stopped. To stop another approver's approval, end its run (`ReleaseRun`),
+revoke the requester's ownership, or restart the authority.
+
+Two fatigue bounds hold without configuration: a run records at most 16
+approval requests a minute, whatever they bind (the next launches are denied
+as before, with no new request), and **a binding an approver denies three
+times in a run ends that run** -- its environment is destroyed, its later
+launches are refused, and `run.faulted` is recorded. An unanswered request
+that expires counts as nothing and ends nothing.
 
 ## 5. What the daemons say
 

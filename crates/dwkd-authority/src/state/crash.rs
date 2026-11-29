@@ -148,6 +148,18 @@ pub enum CrashPoint {
     MigrationBeforeCommit,
     /// M6.2.1: the migration committed; its record only in `kernel.db`.
     MigrationAfterCommit,
+    /// M6.3.1 (ADR-0082): inside the decision transaction of a binding's
+    /// third denial, its run ended and the denial written, before the fault
+    /// is recorded -- nothing committed.
+    ApprovalBeforeFault,
+    /// M6.3.1: inside a revocation's transaction, every check held, before
+    /// the approval is ended -- nothing committed.
+    ApprovalBeforeRevoke,
+    /// Repetition W14 (M6.3.1): a run's repetition fault -- the run
+    /// `REAPED`, its third denial, its fault and the destruction of its live
+    /// environment -- is durable, in one transaction; the broker has been
+    /// told nothing.
+    RepetitionAfterIntent,
 }
 
 impl CrashPoint {
@@ -207,6 +219,9 @@ impl CrashPoint {
             Self::MigrationAfterSchema => 'z',
             Self::MigrationBeforeCommit => 'H',
             Self::MigrationAfterCommit => 'I',
+            Self::ApprovalBeforeFault => 'J',
+            Self::ApprovalBeforeRevoke => 'K',
+            Self::RepetitionAfterIntent => 'L',
         }
     }
 }
@@ -275,8 +290,15 @@ impl CrashPoint {
 
     /// The registry's points (M6.2): inside an approved launch's intent
     /// transaction, after the intent and before the use; inside a denied
-    /// launch's, before its request. A stop at either leaves nothing of it.
-    pub const APPROVAL: [Self; 2] = [Self::ApprovalBeforeUse, Self::ApprovalBeforeRequest];
+    /// launch's, before its request; and (M6.3.1, ADR-0082) inside a third
+    /// denial's, before its fault, and inside a revocation's, before its
+    /// end. A stop at any leaves nothing of it.
+    pub const APPROVAL: [Self; 4] = [
+        Self::ApprovalBeforeUse,
+        Self::ApprovalBeforeRequest,
+        Self::ApprovalBeforeFault,
+        Self::ApprovalBeforeRevoke,
+    ];
 
     /// The points of a start that migrates an older store (M6.2.1), in
     /// order. The migration is one transaction: a stop at the first three

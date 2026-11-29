@@ -232,6 +232,11 @@ jobs:
           DW_PEER_AS: nobody
           DW_APPROVER_AS: dwapprover
           DW_OTHER_AS: dwother
+      # M6.3.1 (ADR-0082, Proposed): approval fatigue and revocation on the
+      # real authority and store -- the request rate, the repetition fault,
+      # the grantor's revocation and their races at ADR-0064's gate; every
+      # case required, each at its level.
+      - run: make approval-hardening-evidence
       - run: make authority-write-probe
         env:
           DW_PROBE_AS: nobody
@@ -513,9 +518,14 @@ jobs:
       # workload suite alone; every case required.
       - name: The approver's own identity (M6.3)
         run: sudo useradd --system --no-create-home --shell /usr/sbin/nologin dwapprover
+      # M6.3.1 (ADR-0082, Proposed): a second approver, whom the grantor-only
+      # revocation must refuse for another's approval.
+      - name: A second approver's identity (M6.3.1)
+        run: sudo useradd --system --no-create-home --shell /usr/sbin/nologin dwapprover2
       - run: make approver-production-evidence
         env:
           DW_APPROVER_AS: dwapprover
+          DW_APPROVER2_AS: dwapprover2
 
   # M5d.3 (ADR-0052 §7): secret modes B and C INSIDE the sandbox -- the
   # authority's pipeline against a fake broker with real kernel-keyring

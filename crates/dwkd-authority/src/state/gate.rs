@@ -226,6 +226,16 @@ impl Gate {
     }
 }
 
+impl Section {
+    /// Whether this is an ending section (M6.3.1, ADR-0082 §5): the witness
+    /// an end of authority recorded inside a transaction -- a run's
+    /// repetition fault, a revocation -- asks for. Only [`Gate::ending`]
+    /// makes one.
+    pub(crate) fn is_ending(&self) -> bool {
+        self.kind == Kind::Ending
+    }
+}
+
 impl Drop for Section {
     fn drop(&mut self) {
         let mut rooms = self.gate.rooms();
@@ -260,6 +270,19 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "never happened");
             std::thread::yield_now();
         }
+    }
+
+    #[test]
+    fn only_an_ending_section_is_an_ending_witness() {
+        // M6.3.1 (ADR-0082 §5): a repetition fault or a revocation asks for
+        // the ending section it was entered under; an effect section is not
+        // one.
+        let gate = gate(10_000);
+        let effect = gate.effect().unwrap();
+        assert!(!effect.is_ending());
+        drop(effect);
+        let ending = gate.ending().unwrap();
+        assert!(ending.is_ending());
     }
 
     #[test]

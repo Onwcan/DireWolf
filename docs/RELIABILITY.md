@@ -195,7 +195,7 @@ Every expiry in the system is a wall-clock timestamp — `Approval.not_after`, `
 
 | Test class | Method |
 |---|---|
-| Crash injection | `SIGKILL` at ~40 enumerated points (before/after intent, mid-write, mid-stream, during migration, during compaction, during approval) |
+| Crash injection | `SIGKILL` at ~40 enumerated points (before/after intent, mid-write, mid-stream, during migration, during compaction, during approval). **Built for the approval registry (M6.2.1, M6.3, M6.3.1):** `make approval-registry-crash-evidence` kills a real child process at each of 56 windows -- a spend, a request, a decision, a revocation through the approver endpoint, a binding's third denial through its run's end and environment destruction, the request that fills a rate window, a migrating start -- and recovers the files it left in another; a process kill, not a power loss |
 | Chaos | Random kernel restarts, socket drops, database locks, provider failures during long runs |
 | Idempotency | Every `RETRY_SAFE` and `RETRY_WITH_KEY` tool: run twice, assert one effect |
 | Duplicate delivery | Same webhook/message delivered 3× — assert one run |

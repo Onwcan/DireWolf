@@ -93,7 +93,7 @@ def test_the_crash_tables_agree_between_the_children_and_the_supervisor() -> Non
     size = re.search(r"const CRASH_CASES: \[CrashCase; (\d+)\] = \[", tests)
     assert size is not None
     rows = re.findall(
-        r'crash_case\(\s*"([a-z0-9-]+)",\s*Scenario::(\w+),\s*(None|AT_USE|AT_REQUEST),'
+        r'crash_case\(\s*"([a-z0-9-]+)",\s*Scenario::(\w+),\s*(None|AT_[A-Z]+),'
         r"\s*CrashPoint::(\w+),\s*(true|false),?\s*\)",
         tests,
     )
@@ -111,7 +111,7 @@ def test_the_matrix_covers_every_window_it_claims() -> None:
     for name, scenario, point, durable in dw.APPROVAL_CRASH_CASES:
         by.setdefault(scenario, set()).add(point)
         assert name.startswith(scenario + "-"), name
-        assert durable == (point not in "AwBxyzH"), name
+        assert durable == (point not in "AwBxyzHJK"), name
     assert by["spend"] == set("AwBCDEFGqtrs")
     assert by["migration"] == set("yzHI")
     assert by["request"] >= set("xBC")
@@ -123,8 +123,16 @@ def test_the_matrix_covers_every_window_it_claims() -> None:
         "expiry",
         "endpoint-grant",
         "endpoint-deny",
+        "endpoint-revoke",
+        "repetition",
+        "rate-window",
     ):
         assert {"B", "C"} <= by[scenario], scenario
+    # M6.3.1 (ADR-0082): the authenticated revocation at every window of its
+    # transaction and its record, and the repetition fault through its
+    # environment's destruction.
+    assert by["endpoint-revoke"] == set("AKBCDFG")
+    assert by["repetition"] == set("AJBCDFLlG")
     assert set(by) == {
         "spend",
         "request",
@@ -137,6 +145,10 @@ def test_the_matrix_covers_every_window_it_claims() -> None:
         # M6.3 (ADR-0081): the approver endpoint's decision.
         "endpoint-grant",
         "endpoint-deny",
+        # M6.3.1 (ADR-0082): revocation, repetition, the rate window.
+        "endpoint-revoke",
+        "repetition",
+        "rate-window",
     }
 
 
@@ -261,16 +273,26 @@ def _recovery_output(
 def test_the_expectations_follow_the_case() -> None:
     spend = dw.approval_crash_expected(CASE)
     assert (spend["requests"], spend["approvals"], spend["uses"], spend["intents"]) == (1, 1, 1, 1)
-    assert spend["version"] == 15 and spend["fenced"] == "refused" and spend["durable"] is True
+    # Schema 16 since M6.3.1 (ADR-0082): every recovery reads it.
+    assert spend["version"] == 16 and spend["fenced"] == "refused" and spend["durable"] is True
     undone = dw.approval_crash_expected(dw.APPROVAL_CRASH_CASES[2])  # use before commit
     assert (undone["uses"], undone["intents"]) == (0, 0)
     by_name = {case[0]: case for case in dw.APPROVAL_CRASH_CASES}
     before = dw.approval_crash_expected(by_name["migration-before-commit"])
     after = dw.approval_crash_expected(by_name["migration-after-commit"])
-    assert (before["version"], after["version"]) == (14, 15)
+    assert (before["version"], after["version"]) == (14, 16)
     assert before["fenced"] == after["fenced"] == "migrated"
     expiry = dw.approval_crash_expected(by_name["expiry-after-commit"])
     assert (expiry["requests"], expiry["approvals"]) == (2, 1)
+    # M6.3.1: a repetition leaves its three requests whether or not its fault
+    # committed; the rate window, its fifteen and the last if committed.
+    fault = dw.approval_crash_expected(by_name["repetition-after-commit"])
+    assert (fault["requests"], fault["approvals"]) == (3, 0)
+    rate = [
+        dw.approval_crash_expected(by_name[name])["requests"]
+        for name in ("rate-window-last-before-commit", "rate-window-last-after-commit")
+    ]
+    assert rate == [15, 16]
 
 
 def test_a_recovery_counts_only_with_one_test_and_its_exact_line() -> None:

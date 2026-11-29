@@ -2043,6 +2043,12 @@ mod approval;
 #[path = "approver_route_tests.rs"]
 mod approver;
 
+/// M6.3.1: approval fatigue and revocation -- the per-run request rate, the
+/// repetition fault and the grantor's revocation -- on the real registry,
+/// and through the real endpoint and worker.
+#[path = "hardening_route_tests.rs"]
+mod hardening;
+
 /// F-18: a revocation's two phases.
 #[path = "ownership_route_tests.rs"]
 mod ownership;

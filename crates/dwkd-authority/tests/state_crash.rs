@@ -138,8 +138,9 @@ fn assert_recovered(state: &Path, point: CrashPoint, report: &StartReport) {
         // Crossed only between the phases of a tool invocation (M4b), a
         // secret use (M4e), an environment's lifecycle (M5a), a `net.http`
         // hop (M5c), a workload (M5d), a run's release (M5d.6) or an
-        // approval's use (M6.2) or a migrating start (M6.2.1), never by an
-        // admission: `CrashPoint::ALL` does not contain them.
+        // approval's use (M6.2), a migrating start (M6.2.1), a repetition
+        // fault or a revocation (M6.3.1), never by an admission:
+        // `CrashPoint::ALL` does not contain them.
         CrashPoint::ToolAfterIntent
         | CrashPoint::ToolAfterOpen
         | CrashPoint::ToolAfterBroker
@@ -173,7 +174,10 @@ fn assert_recovered(state: &Path, point: CrashPoint, report: &StartReport) {
         | CrashPoint::MigrationBeforeTransaction
         | CrashPoint::MigrationAfterSchema
         | CrashPoint::MigrationBeforeCommit
-        | CrashPoint::MigrationAfterCommit => {
+        | CrashPoint::MigrationAfterCommit
+        | CrashPoint::ApprovalBeforeFault
+        | CrashPoint::ApprovalBeforeRevoke
+        | CrashPoint::RepetitionAfterIntent => {
             unreachable!("{point} is not a transaction crash point")
         }
     }

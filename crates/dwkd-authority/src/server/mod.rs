@@ -925,6 +925,12 @@ pub(crate) mod testing {
 
     impl Drop for Endpoint {
         fn drop(&mut self) {
+            // Settle first: a connection records its refusal on the worker's
+            // queue before it answers, and a worker asked to stop returns
+            // after the job in hand, leaving the rest queued. One job behind
+            // everything already sent means a test that read its answer then
+            // reads its record.
+            let _ = self.handle.operate(|_| ());
             self.shutdown.request_stop();
             let _ = UnixStream::connect(&self.path);
             let _ = self.handle.operate(|_| ());

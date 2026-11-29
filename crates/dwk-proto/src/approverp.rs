@@ -9,9 +9,10 @@
 //!                                          SO_PEERCRED: an operator-declared
 //!                                          approver? (else: close, nothing read)
 //!    approver.list | approver.show | ─────▶ one frame, its length checked from
-//!    approver.decide                       its header (MAX_REQUEST_BODY)
+//!    approver.decide | approver.revoke     its header (MAX_REQUEST_BODY)
 //!                                          the registry, in one transaction
-//!    ◀──── approver.listed | approver.request | approver.decided | approver.refused
+//!    ◀──── approver.listed | approver.request | approver.decided |
+//!          approver.revoked | approver.refused
 //!    close                                 close
 //! ```
 //!
@@ -22,7 +23,7 @@
 //! asks the kernel who connected before it reads a byte, and no runtime is an
 //! approver.
 //!
-//! # Three operations, and no other
+//! # Four operations, and no other
 //!
 //! * `approver.list` -- the requests that wait for a decision, oldest first,
 //!   at most [`MAX_LISTED`] of them, and how many wait in all.
@@ -32,12 +33,26 @@
 //! * `approver.decide` -- approve or deny one request, naming its id and
 //!   echoing its binding hash. The request id is the challenge: unique to
 //!   one request and decided once (APPROVALS.md §5, ADR-0080 §3).
+//! * `approver.revoke` (M6.3.1, ADR-0082, Proposed) -- end the approval a
+//!   request's grant recorded, naming the request and echoing the
+//!   approval's id and the binding hash: only its grantor, once, and only
+//!   while it is open. An attenuation: it removes authority and never makes
+//!   any.
 //!
-//! There is no field for an approver, an assurance level, a scope, a life, a
-//! use count, a grant, a policy or anything else a decision could be widened
-//! by: the approver is the uid the kernel reported, the level is the one the
-//! authority records (A1), and the rest is the request's. A member this
-//! module does not declare is refused.
+//! There is no field for an approver, a revoker, an assurance level, a
+//! scope, a life, a use count, a grant, a policy or anything else a decision
+//! could be widened by: the approver is the uid the kernel reported, the
+//! level is the one the authority records (A1), and the rest is the
+//! request's. A member this module does not declare is refused.
+//!
+//! # Compatibility
+//!
+//! `approver.revoke` joined version 1 additively: every message version 1
+//! had keeps its bytes and its meaning, an authority that predates it
+//! refuses it `MALFORMED_REQUEST` and revokes nothing, and only a
+//! revocation is answered `approver.revoked` or with the four codes added
+//! for it (`NOT_GRANTED`, `APPROVAL_MISMATCH`, `NOT_GRANTOR`,
+//! `NOT_REVOCABLE`), so a client that predates it never receives one.
 //!
 //! This module is wire types and nothing else: no socket, no file, no
 //! decision. The authority and the client do the I/O.
@@ -93,12 +108,16 @@ wire_enum! {
         Show = "approver.show",
         /// Decide one request.
         Decide = "approver.decide",
+        /// Revoke the approval a request's grant recorded (M6.3.1).
+        Revoke = "approver.revoke",
         /// The waiting requests.
         Listed = "approver.listed",
         /// One request, as stored.
         Shown = "approver.request",
         /// A decision, recorded.
         Decided = "approver.decided",
+        /// A revocation, recorded (M6.3.1).
+        Revoked = "approver.revoked",
         /// A request refused, with why.
         Refused = "approver.refused",
     }
@@ -305,6 +324,17 @@ wire_enum! {
         AssuranceUnavailable = "ASSURANCE_UNAVAILABLE",
         /// The authority could not answer truthfully; nothing was decided.
         Unavailable = "UNAVAILABLE",
+        /// M6.3.1: the request was not granted, so it has no approval to
+        /// revoke.
+        NotGranted = "NOT_GRANTED",
+        /// M6.3.1: the echoed approval id is not the request's approval.
+        ApprovalMismatch = "APPROVAL_MISMATCH",
+        /// M6.3.1: the approval was granted by another approver; only its
+        /// grantor revokes it.
+        NotGrantor = "NOT_GRANTOR",
+        /// M6.3.1: the approval has already ended -- exhausted, expired or
+        /// revoked; it ends once.
+        NotRevocable = "NOT_REVOCABLE",
     }
 }
 
@@ -344,6 +374,24 @@ wire_struct! {
         required binding_sha256: Digest,
         /// Approve, or deny.
         required decision: Verdict,
+    }
+}
+
+wire_struct! {
+    /// Revoke the approval a request's grant recorded (M6.3.1, ADR-0082):
+    /// the request, and the approval's id and the binding hash the client
+    /// showed, echoed. Nothing else -- no revoker, no level, no reason.
+    RevokeRequest: reject {
+        /// Always `approver.revoke`.
+        required kind: ApproverKind,
+        /// The protocol version.
+        required protocol: ApproverProtocol,
+        /// The request whose approval is revoked.
+        required request_id: RequestId,
+        /// Its approval's id, as shown.
+        required approval_id: Digest,
+        /// Its binding hash, as shown.
+        required binding_sha256: Digest,
     }
 }
 
@@ -489,6 +537,25 @@ wire_struct! {
 }
 
 wire_struct! {
+    /// An approval revoked (M6.3.1): it can never be spent again; the uses
+    /// already spent stand.
+    Revoked: reject {
+        /// Always `approver.revoked`.
+        required kind: ApproverKind,
+        /// The protocol version.
+        required protocol: ApproverProtocol,
+        /// The request whose approval it was.
+        required request_id: RequestId,
+        /// The approval revoked.
+        required approval_id: Digest,
+        /// Uses spent before the revocation: they stand.
+        required uses: Uses,
+        /// Its use limit.
+        required max_uses: Uses,
+    }
+}
+
+wire_struct! {
     /// A request refused, and why. Nothing was decided.
     Refused: reject {
         /// Always `approver.refused`.
@@ -516,6 +583,15 @@ pub enum Request {
         /// Approve, or deny.
         decision: Verdict,
     },
+    /// `approver.revoke` (M6.3.1).
+    Revoke {
+        /// The request whose approval is revoked.
+        request_id: RequestId,
+        /// Its approval's id, echoed.
+        approval_id: Digest,
+        /// Its binding hash, echoed.
+        binding_sha256: Digest,
+    },
 }
 
 /// A response the authority sends.
@@ -527,6 +603,8 @@ pub enum Response {
     Shown(Box<RequestDetail>),
     /// `approver.decided`.
     Decided(Decided),
+    /// `approver.revoked` (M6.3.1).
+    Revoked(Revoked),
     /// `approver.refused`.
     Refused(RefusalCode),
 }
@@ -636,6 +714,14 @@ impl Request {
                     decision: decide.decision,
                 })
             }
+            ApproverKind::Revoke => {
+                let revoke = RevokeRequest::decode(value, cx).map_err(Malformed::Refused)?;
+                Ok(Self::Revoke {
+                    request_id: revoke.request_id,
+                    approval_id: revoke.approval_id,
+                    binding_sha256: revoke.binding_sha256,
+                })
+            }
             other => Err(wrong_kind(other)),
         }
     }
@@ -669,6 +755,18 @@ impl Request {
                 request_id: request_id.clone(),
                 binding_sha256: binding_sha256.clone(),
                 decision: *decision,
+            }
+            .encode()?,
+            Self::Revoke {
+                request_id,
+                approval_id,
+                binding_sha256,
+            } => RevokeRequest {
+                kind: ApproverKind::Revoke,
+                protocol: protocol(),
+                request_id: request_id.clone(),
+                approval_id: approval_id.clone(),
+                binding_sha256: binding_sha256.clone(),
             }
             .encode()?,
         };
@@ -719,6 +817,19 @@ impl Response {
         })
     }
 
+    /// A revocation, recorded (M6.3.1).
+    #[must_use]
+    pub fn revoked(request_id: RequestId, approval_id: Digest, uses: Uses, max_uses: Uses) -> Self {
+        Self::Revoked(Revoked {
+            kind: ApproverKind::Revoked,
+            protocol: protocol(),
+            request_id,
+            approval_id,
+            uses,
+            max_uses,
+        })
+    }
+
     /// Decode one response body, strictly, refusing anything over
     /// [`MAX_RESPONSE_BODY`], any other protocol version, any undeclared
     /// member and any request. A `Decided` must say an approval exactly when
@@ -765,6 +876,13 @@ impl Response {
                 }
                 Ok(Self::Decided(decided))
             }
+            ApproverKind::Revoked => {
+                let revoked = Revoked::decode(value, cx).map_err(Malformed::Refused)?;
+                if revoked.uses.get() > revoked.max_uses.get() {
+                    return Err(inconsistent("a revoked approval spent more than its limit"));
+                }
+                Ok(Self::Revoked(revoked))
+            }
             ApproverKind::Refused => {
                 let refused = Refused::decode(value, cx).map_err(Malformed::Refused)?;
                 Ok(Self::Refused(refused.code))
@@ -792,6 +910,7 @@ impl Response {
             }
             .encode()?,
             Self::Decided(decided) => decided.encode()?,
+            Self::Revoked(revoked) => revoked.encode()?,
             Self::Refused(code) => Refused {
                 kind: ApproverKind::Refused,
                 protocol: protocol(),
@@ -882,6 +1001,133 @@ mod tests {
     }
 
     #[test]
+    fn a_revocation_has_one_canonical_spelling_and_claims_nothing() {
+        // M6.3.1 (ADR-0082 §9): the target -- the request, its approval and
+        // its binding, each as shown -- and nothing a revocation could be
+        // widened or misattributed by: no revoker, approver, level, reason,
+        // use count, scope or standing grant.
+        let revoke = Request::Revoke {
+            request_id: RequestId::new(ID).unwrap(),
+            approval_id: Digest::new(HASH).unwrap(),
+            binding_sha256: Digest::new(ID).unwrap(),
+        };
+        let golden = format!(
+            r#"{{"approval_id":"{HASH}","binding_sha256":"{ID}","kind":"approver.revoke","protocol":1,"request_id":"{ID}"}}"#
+        );
+        let frame = revoke.encode_frame().unwrap();
+        assert_eq!(body(&frame), golden.as_bytes());
+        assert_eq!(Request::decode_frame_body(golden.as_bytes()), Ok(revoke));
+        for extra in [
+            r#""revoker":"uid:2002""#,
+            r#""approver":"uid:2001""#,
+            r#""assurance":"A2""#,
+            r#""uid":2001"#,
+            r#""reason":"x""#,
+            r#""uses":0"#,
+            r#""max_uses":9"#,
+            r#""scope":"path_subtree""#,
+            r#""standing_grant":true"#,
+            r#""force":true"#,
+        ] {
+            let text = format!(
+                r#"{{"approval_id":"{HASH}","binding_sha256":"{ID}","kind":"approver.revoke","protocol":1,"request_id":"{ID}",{extra}}}"#
+            );
+            assert!(
+                matches!(request(&text), Err(Malformed::Refused(_))),
+                "{extra} decoded"
+            );
+        }
+        // Its answer: the approval, and the uses that stand -- never more
+        // than its limit.
+        let revoked = Response::revoked(
+            RequestId::new(ID).unwrap(),
+            Digest::new(HASH).unwrap(),
+            Uses::new(1).unwrap(),
+            Uses::new(2).unwrap(),
+        );
+        let frame = revoked.encode_frame().unwrap();
+        assert_eq!(
+            body(&frame),
+            format!(
+                r#"{{"approval_id":"{HASH}","kind":"approver.revoked","max_uses":2,"protocol":1,"request_id":"{ID}","uses":1}}"#
+            )
+            .as_bytes()
+        );
+        assert_eq!(Response::decode_frame_body(body(&frame)), Ok(revoked));
+        let overspent = format!(
+            r#"{{"approval_id":"{HASH}","kind":"approver.revoked","max_uses":1,"protocol":1,"request_id":"{ID}","uses":2}}"#
+        );
+        assert!(Response::decode_frame_body(overspent.as_bytes()).is_err());
+        // A revocation is never read as a response, nor its answer as a
+        // request.
+        assert!(Response::decode_frame_body(golden.as_bytes()).is_err());
+        assert!(Request::decode_frame_body(body(&frame)).is_err());
+    }
+
+    #[test]
+    fn version_one_keeps_every_message_it_had_beside_the_revocation() {
+        // M6.3.1 (ADR-0082 §9): `approver.revoke` was added to version 1
+        // additively. Every message M6.3 defined keeps its exact bytes, the
+        // version is still the one value, and the refusal codes a client of
+        // M6.3 can receive -- every one but the four only a revocation is
+        // answered with -- keep their spelling.
+        assert_eq!(PROTOCOL, 1);
+        for (request, golden) in [
+            (
+                Request::List,
+                r#"{"kind":"approver.list","protocol":1}"#.to_owned(),
+            ),
+            (
+                Request::Show(RequestId::new(ID).unwrap()),
+                format!(r#"{{"kind":"approver.show","protocol":1,"request_id":"{ID}"}}"#),
+            ),
+            (
+                Request::Decide {
+                    request_id: RequestId::new(ID).unwrap(),
+                    binding_sha256: Digest::new(HASH).unwrap(),
+                    decision: Verdict::Deny,
+                },
+                format!(
+                    r#"{{"binding_sha256":"{HASH}","decision":"DENY","kind":"approver.decide","protocol":1,"request_id":"{ID}"}}"#
+                ),
+            ),
+        ] {
+            assert_eq!(body(&request.encode_frame().unwrap()), golden.as_bytes());
+        }
+        let m6_3 = [
+            "MALFORMED_REQUEST",
+            "UNSUPPORTED_PROTOCOL",
+            "UNKNOWN_REQUEST",
+            "NOT_PENDING",
+            "EXPIRED",
+            "RUN_ENDED",
+            "BINDING_MISMATCH",
+            "UNKNOWN_APPROVER",
+            "SELF_APPROVAL",
+            "ASSURANCE_UNAVAILABLE",
+            "UNAVAILABLE",
+        ];
+        let revocation = [
+            "NOT_GRANTED",
+            "APPROVAL_MISMATCH",
+            "NOT_GRANTOR",
+            "NOT_REVOCABLE",
+        ];
+        for code in m6_3.iter().chain(revocation.iter()) {
+            let text = format!(r#"{{"code":"{code}","kind":"approver.refused","protocol":1}}"#);
+            match Response::decode_frame_body(text.as_bytes()) {
+                Ok(Response::Refused(decoded)) => assert_eq!(decoded.as_str(), *code),
+                other => panic!("{code}: {other:?}"),
+            }
+        }
+        assert_eq!(
+            RefusalCode::ALL.len(),
+            m6_3.len() + revocation.len(),
+            "a code no revocation decision named"
+        );
+    }
+
+    #[test]
     fn every_malformed_request_is_refused_and_says_so() {
         let malformed = [
             // Not an object, not JSON, not UTF-8.
@@ -898,9 +1144,19 @@ mod tests {
             ),
             // A duplicate member.
             r#"{"kind":"approver.list","kind":"approver.list","protocol":1}"#.to_owned(),
-            // An unknown operation, and a response sent as a request.
+            // An unknown operation, a revocation naming nothing or only part
+            // of its target, and a response sent as a request.
+            r#"{"kind":"approver.grant","protocol":1}"#.to_owned(),
             r#"{"kind":"approver.revoke","protocol":1}"#.to_owned(),
+            format!(
+                r#"{{"binding_sha256":"{HASH}","kind":"approver.revoke","protocol":1,"request_id":"{ID}"}}"#
+            ),
+            format!(
+                r#"{{"approval_id":"{}","binding_sha256":"{HASH}","kind":"approver.revoke","protocol":1,"request_id":"{ID}"}}"#,
+                HASH.to_uppercase()
+            ),
             r#"{"kind":"approver.refused","protocol":1,"code":"EXPIRED"}"#.to_owned(),
+            r#"{"kind":"approver.revoked","protocol":1}"#.to_owned(),
             // An id that is not one: upper case, short, long, with a NUL.
             format!(
                 r#"{{"kind":"approver.show","protocol":1,"request_id":"{}"}}"#,
@@ -1050,6 +1306,14 @@ mod tests {
             ),
             Response::decided(RequestId::new(ID).unwrap(), Outcome::Denied, None),
             Response::Refused(RefusalCode::BindingMismatch),
+            Response::revoked(
+                RequestId::new(ID).unwrap(),
+                Digest::new(HASH).unwrap(),
+                Uses::new(0).unwrap(),
+                Uses::new(1).unwrap(),
+            ),
+            Response::Refused(RefusalCode::NotGrantor),
+            Response::Refused(RefusalCode::NotRevocable),
         ];
         for response in responses {
             let frame = response.encode_frame().unwrap();

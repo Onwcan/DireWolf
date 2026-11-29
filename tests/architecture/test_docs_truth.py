@@ -538,7 +538,7 @@ def test_the_usage_texts_are_read_from_source_and_agree_with_dispatch() -> None:
     for flag in ("--authority-uid", "--require-lsm", "--allow-evidence-trust"):
         assert flag in shape.flags["dwkd-broker"], flag
     assert "--library" in shape.flags["direwolf models"]
-    assert shape.commands["direwolf approve"] == {"list", "show", "review"}
+    assert shape.commands["direwolf approve"] == {"list", "show", "review", "revoke"}
     assert "--socket" in shape.flags["direwolf approve"]
 
 

@@ -2339,10 +2339,15 @@ reason = "NO_MATCHING_RULE"
         /// The approver: a user `sudo -n -u` can switch to, proven a distinct,
         /// non-root uid by number.
         fn approver() -> (String, u32) {
-            let user = std::env::var("DW_APPROVER_AS").unwrap_or_default();
+            approver_from("DW_APPROVER_AS", &[])
+        }
+
+        /// The approver named by `variable`, distinct from `others` too.
+        fn approver_from(variable: &str, others: &[u32]) -> (String, u32) {
+            let user = std::env::var(variable).unwrap_or_default();
             assert!(
                 !user.is_empty(),
-                "NOT EXERCISED: set DW_APPROVER_AS to a user `sudo -n -u` can switch to"
+                "NOT EXERCISED: set {variable} to a user `sudo -n -u` can switch to"
             );
             let probe = output(Command::new("sudo").args(["-n", "-u", &user, "id", "-u"]))
                 .expect("sudo runs");
@@ -2356,6 +2361,10 @@ reason = "NO_MATCHING_RULE"
                 .unwrap();
             assert_ne!(uid, own_uid(), "the approver is not the runtime's uid");
             assert_ne!(uid, 0, "root is outside the threat model");
+            assert!(
+                !others.contains(&uid),
+                "{variable}={user} is another identity's uid"
+            );
             (user, uid)
         }
 
@@ -2364,6 +2373,11 @@ reason = "NO_MATCHING_RULE"
         /// environment can be prepared; nothing on the host. **Not** a
         /// shipped pack.
         fn approval_policy(fixture: &str) -> String {
+            approval_policy_with(fixture, 1)
+        }
+
+        /// [`approval_policy`] with `max_uses` uses (M6.3.1's partial spend).
+        fn approval_policy_with(fixture: &str, max_uses: u32) -> String {
             format!(
                 r#"schema_version = 1
 
@@ -2380,7 +2394,7 @@ when.executable_in = ["{FIXTURE}@{fixture}"]
 obligations = ["max_output_bytes=65536"]
 approval.scope = "exact_action"
 approval.ttl = "10m"
-approval.max_uses = 1
+approval.max_uses = {max_uses}
 
 [[rule]]
 id = "prepare-with-true"
@@ -2729,6 +2743,507 @@ reason = "NO_MATCHING_RULE"
                 String::from_utf8_lossy(&verified.stderr)
             );
             approver_evidence("audit-chain-intact", "chain-intact");
+        }
+
+        // -----------------------------------------------------------------
+        // M6.3.1 (ADR-0082, Proposed): the grantor's revocation, the request
+        // rate and the repetition fault through the released `serve`,
+        // broker and trusted client, with real OCI environments.
+        // -----------------------------------------------------------------
+
+        /// One line of M6.3.1's production evidence, after its assertions, at
+        /// its level: `real-oci-production` where a real environment ran a
+        /// workload or was destroyed, `real-production` where the released
+        /// serve, client and identities decided and nothing ran.
+        fn hardening_evidence(case: &str, outcome: &str, level: &str) {
+            use dwk_proto::json::{Number, Object, Value, to_canonical_string};
+            let mut fields = Object::new();
+            for (key, value) in [
+                ("suite", "approval-hardening-production"),
+                ("case", case),
+                ("outcome", outcome),
+                ("level", level),
+            ] {
+                fields
+                    .insert(key.to_owned(), Value::String(value.to_owned()))
+                    .unwrap();
+            }
+            fields
+                .insert("count".to_owned(), Value::Number(Number::Int(1)))
+                .unwrap();
+            println!(
+                "HARDENING-EVIDENCE {}",
+                to_canonical_string(&Value::Object(fields))
+            );
+        }
+
+        const OCI: &str = "real-oci-production";
+        const PRODUCTION: &str = "real-production";
+
+        fn one(state: &Path, sql: &str) -> String {
+            crate::state_support::raw(state)
+                .query_row(sql, [], |row| row.get(0))
+                .unwrap()
+        }
+
+        #[test]
+        #[ignore = "needs a real OCI runtime and two approver identities: make approver-production-evidence"]
+        fn production_serve_revokes_for_the_grantor_and_ends_a_repeating_run() {
+            let (approver, approver_uid) = approver();
+            let (second, second_uid) = approver_from("DW_APPROVER2_AS", &[approver_uid]);
+            let mut lab = Lab::new("m631-harden", WorkloadBudget::default());
+            let fixture = var("DW_SANDBOX_FIXTURE_SHA256");
+            let probe = var("DW_SANDBOX_PROBE_SHA256");
+            for n in 1..=3 {
+                crate::state_support::bind_owned(
+                    lab.authority(),
+                    own_uid(),
+                    &session(n),
+                    &WorkspaceId::new("ws").unwrap(),
+                );
+            }
+            lab.authority = None;
+            let config = lab.dir.path().join("sandbox.toml");
+            std::fs::write(
+                &config,
+                format!(
+                    "schema_version = 1\nruntime = \"{runtime}\"\nsocket = \"{socket}\"\n\
+                     image = \"{image}\"\nprobe_sha256 = \"{probe}\"\nnetwork = \"NO_NETWORK\"\n\
+                     [executables]\n\"{FIXTURE}\" = \"{fixture}\"\n\"{TRUE}\" = \"{fixture}\"\n\
+                     [workspace]\nunverified_evidence = true\n",
+                    runtime = var("DW_SANDBOX_RUNTIME"),
+                    socket = var("DW_SANDBOX_SOCKET"),
+                    image = var("DW_SANDBOX_WORKLOAD_IMAGE"),
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let policy_file = lab.dir.path().join("m63.toml");
+            // Two uses, so that a revocation can find one spent and one left.
+            std::fs::write(&policy_file, approval_policy_with(&fixture, 2)).unwrap();
+            let socket = lab.dir.path().join("ipc").join("kernel.sock");
+            let door = TempDir::new("m631-door");
+            traversable(door.path());
+            let (client, driver) = staged(&door);
+            let approve = door.path().join("approve").join("approver.sock");
+            let approve_text = approve.to_str().unwrap().to_owned();
+            let mut args: Vec<String> = [
+                "serve",
+                "--state-dir",
+                lab.dir.state().to_str().unwrap(),
+                "--socket",
+                socket.to_str().unwrap(),
+                "--policy-file",
+                policy_file.to_str().unwrap(),
+                "--policy-profile",
+                "m63",
+                "--mode",
+                "balanced",
+                "--allow-uid",
+                &own_uid().to_string(),
+                "--allow-authority-uid",
+                "--broker-socket",
+                lab.broker_socket.to_str().unwrap(),
+                "--broker-uid",
+                &own_uid().to_string(),
+                "--allow-shared-broker-uid",
+                "--sandbox-config",
+                config.to_str().unwrap(),
+                "--approver-socket",
+                &approve_text,
+                "--approver-uid",
+                &approver_uid.to_string(),
+                "--approver-uid",
+                &second_uid.to_string(),
+            ]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect();
+            for capability in crate::state_support::ceiling()
+                .into_iter()
+                .chain(["process.exec:*".to_owned()])
+            {
+                args.push("--ceiling".to_owned());
+                args.push(capability);
+            }
+            let mut server = Server::start(&args);
+            assert!(
+                server.stderr().contains("approver endpoint at"),
+                "{}",
+                server.stderr()
+            );
+            let state = lab.dir.state();
+            let client_text = client.to_str().unwrap();
+            let driver_text = driver.to_str().unwrap();
+            // `user` types `typed` at the released client's prompt for
+            // `command` on `request`: the driver's report.
+            let typing = |user: &str, typed: &str, command: &str, request: &str| {
+                as_user(
+                    user,
+                    "/usr/bin/python3",
+                    &[
+                        driver_text,
+                        client_text,
+                        typed,
+                        "approve",
+                        command,
+                        "--socket",
+                        &approve_text,
+                        request,
+                    ],
+                )
+            };
+            let pending = |state: &Path, run: &dwk_proto::wire::id::RunId| {
+                one(
+                    state,
+                    &format!(
+                        "SELECT request_id FROM approval_request WHERE state = 'PENDING' \
+                         AND run_id = '{}' ORDER BY requested_ms DESC, rowid DESC LIMIT 1",
+                        run.as_str()
+                    ),
+                )
+            };
+            let hash_of = |state: &Path, request: &str| {
+                one(
+                    state,
+                    &format!(
+                        "SELECT binding_sha256 FROM approval_request WHERE request_id = '{request}'"
+                    ),
+                )
+            };
+            let approval_of = |state: &Path, request: &str| {
+                one(
+                    state,
+                    &format!("SELECT approval_id FROM approval WHERE request_id = '{request}'"),
+                )
+            };
+            let bind = |_: dwk_proto::wire::id::SessionId| {};
+            // Run A: its environment prepared by an allowed launch, whose
+            // output brings the run's taint to its plateau first.
+            let mut a = Peer::admit(&socket, 1, &["process.exec:*"], bind);
+            let prepared = a.exec("a-prepare", &call(TRUE, &["workload-identity"]));
+            let environment = sandboxed(&prepared).environment_id.clone();
+            let container: String = one(
+                &state,
+                &format!(
+                    "SELECT container FROM environment WHERE environment_id = '{}'",
+                    environment.as_str()
+                ),
+            );
+            lab.reap_later(&container);
+
+            // 1-3. Revocation before the first use: requested, approved by
+            //      the approver at the released client, refused to another
+            //      approver, revoked by its grantor -- never spent.
+            let action = call(FIXTURE, &["workload-identity"]);
+            denied_for_approval(&a.exec("r-1", &action));
+            let request = pending(&state, &a.run);
+            let hash = hash_of(&state, &request);
+            let (code, driven) = typing(
+                &approver,
+                &format!("approve {}", &hash[..8]),
+                "review",
+                &request,
+            );
+            assert_eq!(code, Some(0), "{driven}");
+            assert!(driven.contains("Approved, at A1"), "{driven}");
+            let approval = approval_of(&state, &request);
+            let typed = format!("revoke {}", &approval[..8]);
+            let (code, driven) = typing(&second, &typed, "revoke", &request);
+            assert_eq!(code, Some(0), "{driven}");
+            assert!(
+                driven.contains("\"exit\": 1")
+                    && driven.contains("only the approver who granted this approval"),
+                "{driven}"
+            );
+            assert_eq!(
+                one(
+                    &state,
+                    &format!("SELECT state FROM approval WHERE approval_id = '{approval}'")
+                ),
+                "OPEN"
+            );
+            hardening_evidence(
+                "revoke-by-another-approver-refused",
+                "NOT_GRANTOR",
+                PRODUCTION,
+            );
+            let (code, driven) = typing(&approver, &typed, "revoke", &request);
+            assert_eq!(code, Some(0), "{driven}");
+            assert!(
+                driven.contains("\"exit\": 0") && driven.contains("Revoked:"),
+                "{driven}"
+            );
+            let (revoked, reason): (String, String) = crate::state_support::raw(&state)
+                .query_row(
+                    "SELECT state, ended_reason FROM approval WHERE approval_id = ?1",
+                    [approval.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                (revoked.as_str(), reason.as_str()),
+                ("REVOKED", "REVOKED_BY_GRANTOR")
+            );
+            hardening_evidence(
+                "revoke-by-grantor-through-the-client",
+                "REVOKED",
+                PRODUCTION,
+            );
+            let records = dwkd_authority::state::read_audit_log(&state.join("audit.log")).unwrap();
+            let audited: Vec<_> = records
+                .iter()
+                .filter(|r| r.event() == "approval.revoked")
+                .collect();
+            assert_eq!(audited.len(), 1);
+            let revoker = format!("uid:{approver_uid}");
+            assert_eq!(audited[0].text("revoker"), Some(revoker.as_str()));
+            assert_eq!(audited[0].text("approver"), Some(revoker.as_str()));
+            assert_eq!(audited[0].text("binding_sha256"), Some(hash.as_str()));
+            hardening_evidence("revoke-audit-provenance", "both-identities", PRODUCTION);
+            denied_for_approval(&a.exec("r-2", &action));
+            assert_eq!(
+                count(
+                    &state,
+                    "SELECT count(*) FROM workload WHERE idempotency_key = 'r-2'"
+                ),
+                0,
+                "nothing ran"
+            );
+            assert_eq!(count(&state, "SELECT count(*) FROM approval_use"), 0);
+            hardening_evidence(
+                "revoked-approval-not-spent",
+                "APPROVAL_REQUIRED",
+                PRODUCTION,
+            );
+
+            // 4-6. Revocation after a partial spend: one of two uses run in
+            //      the real environment; the rest revoked; the use stands.
+            let partial = call(FIXTURE, &["workload-identity", "partial"]);
+            denied_for_approval(&a.exec("p-0", &partial));
+            let request = pending(&state, &a.run);
+            let hash = hash_of(&state, &request);
+            let (code, driven) = typing(
+                &approver,
+                &format!("approve {}", &hash[..8]),
+                "review",
+                &request,
+            );
+            assert_eq!(code, Some(0), "{driven}");
+            let approval = approval_of(&state, &request);
+            let ran = a.exec("p-1", &partial);
+            let stdout = String::from_utf8(sandboxed(&ran).stdout.content.to_bytes()).unwrap();
+            assert!(stdout.contains("uid=10001"), "{stdout}");
+            let (code, driven) = typing(
+                &approver,
+                &format!("revoke {}", &approval[..8]),
+                "revoke",
+                &request,
+            );
+            assert_eq!(code, Some(0), "{driven}");
+            assert!(driven.contains("1 of 2 uses"), "{driven}");
+            denied_for_approval(&a.exec("p-2", &partial));
+            let (uses, word): (i64, String) = crate::state_support::raw(&state)
+                .query_row(
+                    "SELECT uses, state FROM approval WHERE approval_id = ?1",
+                    [approval.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((uses, word.as_str()), (1, "REVOKED"));
+            assert_eq!(
+                count(
+                    &state,
+                    &format!(
+                        "SELECT count(*) FROM approval_use u JOIN workload w ON w.invocation_id \
+                         = u.invocation_id AND w.idempotency_key = 'p-1' \
+                         WHERE u.approval_id = '{approval}'"
+                    )
+                ),
+                1,
+                "the spent use names its intent"
+            );
+            assert_eq!(
+                count(
+                    &state,
+                    "SELECT count(*) FROM workload WHERE idempotency_key = 'p-2'"
+                ),
+                0
+            );
+            hardening_evidence("revoke-after-partial-spend", "1-of-2-then-REVOKED", OCI);
+
+            // 7. The request rate, run B: sixteen distinct actions asked and
+            //    each denied at the released client at once -- nothing
+            //    waits, so only the rate can refuse -- then the seventeenth
+            //    in the same minute: denied, nothing recorded.
+            let mut b = Peer::admit(&socket, 2, &["process.exec:*"], bind);
+            let b_run = b.run.as_str().to_owned();
+            let prepared = b.exec("b-prepare", &call(TRUE, &["workload-identity"]));
+            let environment = sandboxed(&prepared).environment_id.clone();
+            lab.reap_later(&one(
+                &state,
+                &format!(
+                    "SELECT container FROM environment WHERE environment_id = '{}'",
+                    environment.as_str()
+                ),
+            ));
+            let of_b = |state: &Path, extra: &str| {
+                count(
+                    state,
+                    &format!(
+                        "SELECT count(*) FROM approval_request WHERE run_id = '{b_run}'{extra}"
+                    ),
+                )
+            };
+            for n in 0..16 {
+                let distinct = call(FIXTURE, &["workload-identity", &format!("n{n}")]);
+                denied_for_approval(&b.exec(&format!("b-{n}"), &distinct));
+                let request = one(
+                    &state,
+                    &format!(
+                        "SELECT request_id FROM approval_request WHERE state = 'PENDING' \
+                         AND run_id = '{b_run}'"
+                    ),
+                );
+                let (code, driven) = typing(&approver, "deny", "review", &request);
+                assert_eq!(code, Some(0), "{driven}");
+            }
+            assert_eq!(of_b(&state, " AND state = 'PENDING'"), 0, "none waits");
+            denied_for_approval(&b.exec("b-16", &call(FIXTURE, &["workload-identity", "n16"])));
+            // The registry's clock at the seventeenth, and the first's
+            // instant: inside one window, or this case proves nothing.
+            let first: i64 = count(
+                &state,
+                &format!("SELECT min(requested_ms) FROM approval_request WHERE run_id = '{b_run}'"),
+            );
+            let last: i64 = count(&state, "SELECT high_water_ms FROM approval_clock");
+            assert!(
+                last - first < 60_000,
+                "the rate case took {} ms, past its window",
+                last - first
+            );
+            assert_eq!(of_b(&state, ""), 16, "sixteen in the window, none more");
+            assert_eq!(
+                one(
+                    &state,
+                    &format!("SELECT state FROM run WHERE run_id = '{b_run}'")
+                ),
+                "ACTIVE",
+                "one denial per binding faults nothing"
+            );
+            assert_eq!(
+                count(
+                    &state,
+                    &format!("SELECT count(*) FROM workload WHERE run_id = '{b_run}'")
+                ),
+                1,
+                "only the preparation ran"
+            );
+            hardening_evidence(
+                "rate-limit-across-bindings",
+                "16-denied-then-refused",
+                PRODUCTION,
+            );
+
+            // 8-10. Repetition, run C: its binding denied three times at the
+            //       released client; the third ends the run, and the real
+            //       environment is destroyed.
+            let mut c = Peer::admit(&socket, 3, &["process.exec:*"], bind);
+            let prepared = c.exec("c-prepare", &call(TRUE, &["workload-identity"]));
+            let environment_c = sandboxed(&prepared).environment_id.clone();
+            let container_c = one(
+                &state,
+                &format!(
+                    "SELECT container FROM environment WHERE environment_id = '{}'",
+                    environment_c.as_str()
+                ),
+            );
+            lab.reap_later(&container_c);
+            let again = call(FIXTURE, &["workload-identity", "again"]);
+            for n in 1..=3 {
+                denied_for_approval(&c.exec(&format!("c-{n}"), &again));
+                let request = pending(&state, &c.run);
+                let (code, driven) = typing(&approver, "deny", "review", &request);
+                assert_eq!(code, Some(0), "{driven}");
+                assert!(driven.contains("Denied."), "{driven}");
+                let expected = if n < 3 { "ACTIVE" } else { "REAPED" };
+                assert_eq!(
+                    one(
+                        &state,
+                        &format!("SELECT state FROM run WHERE run_id = '{}'", c.run.as_str())
+                    ),
+                    expected,
+                    "after denial {n}"
+                );
+            }
+            let (fault, denials): (String, i64) = crate::state_support::raw(&state)
+                .query_row(
+                    "SELECT fault, denials FROM run_fault WHERE run_id = ?1",
+                    [c.run.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((fault.as_str(), denials), ("REPETITION", 3));
+            let records = dwkd_authority::state::read_audit_log(&state.join("audit.log")).unwrap();
+            assert_eq!(
+                records
+                    .iter()
+                    .filter(|r| r.event() == "run.faulted")
+                    .count(),
+                1
+            );
+            hardening_evidence("repetition-ends-the-run", "REAPED+REPETITION", PRODUCTION);
+            let destroyed = one(
+                &state,
+                &format!(
+                    "SELECT state FROM environment WHERE environment_id = '{}'",
+                    environment_c.as_str()
+                ),
+            );
+            assert_eq!(destroyed, "DESTROYED", "the real container removed");
+            assert!(
+                !lab.runtime.exists(&container_c),
+                "the container is gone from the runtime"
+            );
+            hardening_evidence("repetition-environment-destroyed", "DESTROYED", OCI);
+            let after = c.exec("c-4", &again);
+            assert!(matches!(after, DwkpBody::ToolRefusedV5(_)), "{after:?}");
+            assert_eq!(
+                count(
+                    &state,
+                    &format!(
+                        "SELECT count(*) FROM approval_request WHERE run_id = '{}'",
+                        c.run.as_str()
+                    )
+                ),
+                3,
+                "no fourth request"
+            );
+            hardening_evidence("repetition-later-effects-refused", "refused", PRODUCTION);
+
+            // 11. The unrelated run goes on: A runs an allowed workload in its
+            //     own real environment.
+            let ran = a.exec("a-after", &call(TRUE, &["workload-identity"]));
+            let stdout = String::from_utf8(sandboxed(&ran).stdout.content.to_bytes()).unwrap();
+            assert!(stdout.contains("uid=10001"), "{stdout}");
+            assert_eq!(
+                one(
+                    &state,
+                    &format!("SELECT state FROM run WHERE run_id = '{}'", a.run.as_str())
+                ),
+                "ACTIVE"
+            );
+            hardening_evidence("unrelated-run-continues", "ran", OCI);
+
+            server.kill();
+            let verified = output(Command::new(BIN).arg("verify-audit").arg(&state))
+                .expect("verify-audit runs");
+            assert!(
+                verified.status.success(),
+                "{}",
+                String::from_utf8_lossy(&verified.stderr)
+            );
+            hardening_evidence("hardening-audit-chain-intact", "chain-intact", PRODUCTION);
         }
     }
 

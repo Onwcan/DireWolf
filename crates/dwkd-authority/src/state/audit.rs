@@ -126,6 +126,9 @@ pub enum AuditEvent {
     RunReleased,
     /// A run's authority ended because its lease did.
     RunReaped,
+    /// M6.3.1 (ADR-0082): a run's authority ended on a binding's third
+    /// explicit denial -- the `REPETITION` fault.
+    RunFaulted,
     /// A `ReleaseRun` was refused (`STALE_EPOCH`).
     RunReleaseRefused,
     /// Both gates decided a proposed action.
@@ -320,7 +323,7 @@ pub enum AuditEvent {
 
 impl AuditEvent {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 83] = [
+    pub const ALL: [Self; 84] = [
         Self::StoreCreated,
         Self::StoreOpened,
         Self::PolicyInstalled,
@@ -337,6 +340,7 @@ impl AuditEvent {
         Self::RunAdmitRefused,
         Self::RunReleased,
         Self::RunReaped,
+        Self::RunFaulted,
         Self::RunReleaseRefused,
         Self::AuthorityDecision,
         Self::QueryRefused,
@@ -426,6 +430,7 @@ impl AuditEvent {
             Self::RunAdmitRefused => "run.admit_refused",
             Self::RunReleased => "run.released",
             Self::RunReaped => "run.reaped",
+            Self::RunFaulted => "run.faulted",
             Self::RunReleaseRefused => "run.release_refused",
             Self::AuthorityDecision => "authority.decision",
             Self::QueryRefused => "authority.query_refused",

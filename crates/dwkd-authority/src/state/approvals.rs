@@ -3,7 +3,9 @@
 //! the transaction that records its effect's intent. M6.3 ([ADR-0081],
 //! Proposed): the approver endpoint's three operations -- list, show,
 //! decide -- answered here, the decision's binding echo checked in the
-//! decision's own transaction.
+//! decision's own transaction. M6.3.1 ([ADR-0082], Proposed): a per-run
+//! request rate, the repetition fault that ends a run on a binding's third
+//! explicit denial, and the grantor's revocation at the endpoint.
 //!
 //! # What a registry row is, and is not
 //!
@@ -20,12 +22,13 @@
 //!
 //! | write | by | when |
 //! |---|---|---|
-//! | a request | [`request`] | a sandboxed launch denied `REQUIRE_APPROVAL`, at A1, exact action, with a `READY` environment, unless an approver has already denied its binding [`MAX_DENIALS_PER_BINDING`] times in its run |
+//! | a request | [`request`] | a sandboxed launch denied `REQUIRE_APPROVAL`, at A1, exact action, with a `READY` environment, unless an approver has already denied its binding [`MAX_DENIALS_PER_BINDING`] times in its run, or the run has recorded [`MAX_REQUESTS_PER_WINDOW`] requests in the last [`REQUEST_RATE_WINDOW_MS`] (M6.3.1) |
 //! | an approval or a denial | [`decide`] | M6.3: the approver endpoint's `approver.decide`, through [`decide_echoed`], from an approver the endpoint authenticated by the kernel's report; tests drive the state machine directly too |
+//! | a run's end, its `REPETITION` fault | [`fault`] | M6.3.1: the denial that is its binding's third in the run, in the same transaction, under ADR-0064's ending section |
 //! | a use | [`consume`] | the launch's intent transaction, after the intent |
-//! | an end | [`expire`], [`revoke`], the use that exhausts it | an expiry observed; a revocation (tests: no production caller, ADR-0081 OD-4); the last use |
+//! | an end | [`expire`], [`revoke_granted`], [`revoke`], the use that exhausts it | an expiry observed; M6.3.1: its grantor's `approver.revoke`, under the ending section (the test seam [`revoke`] too); the last use |
 //!
-//! No DWKP operation reaches [`decide`] or [`revoke`]. The approver set they
+//! No DWKP operation reaches [`decide`] or a revocation. The approver set they
 //! check against is attached once, at start, by the server's start-up from
 //! the operator's `--approver-uid` ([`Authority::attach_approver_set`]), or
 //! by a test ([`Authority::attach_approvers`], test builds only); without
@@ -45,6 +48,25 @@
 //! decision is not an effect: nothing runs until a later launch spends the
 //! approval under every guard of [`consider`].
 //!
+//! # Fatigue and revocation (M6.3.1)
+//!
+//! Two bounds, kept apart. **The rate**: a run records at most
+//! [`MAX_REQUESTS_PER_WINDOW`] requests in any rolling
+//! [`REQUEST_RATE_WINDOW_MS`] of the registry's clock, every recorded request
+//! counted whatever became of it -- checked in the request's own transaction,
+//! so concurrent launches never pass it together. **Repetition**: the
+//! decision that records a binding's [`MAX_DENIALS_PER_BINDING`]th explicit
+//! denial in a run ends the run in the same transaction ([`fault`]) -- run
+//! `REAPED`, a `run_fault` record, its environment's destruction begun.
+//! Only a committed denial counts; an expiry never does.
+//!
+//! **Revocation** ([`revoke_granted`]) ends an `OPEN` approval at its
+//! grantor's request -- the approver the kernel reported for the
+//! connection, still in the set -- once; its uses stand. A fault and a
+//! revocation are each an end of authority: [`Authority::serve_approver`]
+//! enters ADR-0064's ending section before their transaction, and each asks
+//! for that section ([`gate::Section::is_ending`]) or writes nothing.
+//!
 //! # Assurance (ADR-0078)
 //!
 //! [`required`] classifies the canonical action: the host environment,
@@ -58,6 +80,7 @@
 //! [ADR-0080]: ../../../../../docs/adr/0080-the-approval-registry-durable-requests-and-atomic-consumption.md
 //! [ADR-0079]: ../../../../../docs/adr/0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md
 //! [ADR-0081]: ../../../../../docs/adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md
+//! [ADR-0082]: ../../../../../docs/adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md
 
 #[cfg(unix)]
 use dwk_proto::approverp;
@@ -76,9 +99,11 @@ use super::binding::{
     BoundResource, BoundScope, RunContext,
 };
 use super::digest::{self, DomainHash, Sha256Hash};
+use super::environment;
 use super::error::AuthorityError;
+use super::gate;
 use super::identity::AuthenticatedSubject;
-use super::lease::to_sql;
+use super::lease::{Teardown, to_sql};
 use super::policy_state::ActiveAuthority;
 use super::{Authority, CrashPoint, Work};
 
@@ -93,11 +118,24 @@ pub(crate) const MAX_PENDING: i64 = 1024;
 /// than this. No decision in the window is no execution (APPROVALS.md §8).
 pub(crate) const MAX_REQUEST_WINDOW_MS: u64 = 10 * 60 * 1000;
 
-/// How many explicit denials of one binding a run may draw before it is not
-/// asked again (M6.3, ADR-0081 §14, APPROVALS.md §8): its launch is denied
-/// as before, and no approver sees the same request a fourth time. Only a
-/// denial counts -- an expiry, a run's end, an unattended window never do.
+/// How many explicit denials of one binding a run may draw (M6.3, ADR-0081
+/// §14; M6.3.1, ADR-0082 §4, APPROVALS.md §8): the decision that records
+/// the last of them ends the run -- the `REPETITION` fault -- so no approver
+/// sees the same request a fourth time. Only a committed denial counts -- an
+/// expiry, a run's end, an unattended window never do. Schema 16's
+/// `run_fault` states the same number.
 pub(crate) const MAX_DENIALS_PER_BINDING: i64 = 3;
+
+/// The most requests one run records in any [`REQUEST_RATE_WINDOW_MS`]
+/// (M6.3.1, ADR-0082 §2), whatever they bind and whatever became of them: an
+/// answer or an expiry frees nothing. A constant of the authority: nothing
+/// configures, raises, disables or resets it.
+pub(crate) const MAX_REQUESTS_PER_WINDOW: i64 = 16;
+
+/// The rolling window [`MAX_REQUESTS_PER_WINDOW`] counts in, on the
+/// registry's clock: a request recorded at `t` counts at every `now` with
+/// `t <= now < t + REQUEST_RATE_WINDOW_MS`.
+pub(crate) const REQUEST_RATE_WINDOW_MS: u64 = 60 * 1000;
 
 /// The most approvers one authority attaches: the operator's set
 /// (`--approver-uid`, at most [`crate::server::MAX_APPROVER_UIDS`]).
@@ -580,19 +618,56 @@ pub(super) enum Requested {
     Exhausted,
     /// An approver has denied this binding in this run
     /// [`MAX_DENIALS_PER_BINDING`] times: it is not asked again (M6.3,
-    /// ADR-0081 §14). The launch is denied as before.
+    /// ADR-0081 §14). The launch is denied as before. Since M6.3.1 the
+    /// denial that reached the bound ended the run, so this is a second line
+    /// behind the fault.
     Declined,
+    /// M6.3.1 (ADR-0082 §2): the run has recorded
+    /// [`MAX_REQUESTS_PER_WINDOW`] requests in the last
+    /// [`REQUEST_RATE_WINDOW_MS`]. Nothing is recorded; the launch is denied
+    /// as before.
+    Limited,
 }
 
-/// How many times an approver has explicitly denied `hash` in `run`. An
-/// expired request is not a denial and is never counted.
-fn denials(work: &Work<'_>, run: &RunId, hash: &str) -> Result<i64, AuthorityError> {
+/// How many times an approver has explicitly denied `hash` in `run`: its
+/// committed `DENIED` requests. An expired request is not a denial and is
+/// never counted.
+fn denials(work: &Work<'_>, run: &str, hash: &str) -> Result<i64, AuthorityError> {
     work.db(work.tx.query_row(
         "SELECT count(*) FROM approval_request WHERE run_id = ?1 AND binding_sha256 = ?2 \
          AND state = 'DENIED'",
-        rusqlite::params![run.as_str(), hash],
+        rusqlite::params![run, hash],
         |row| row.get(0),
     ))
+}
+
+/// The first instant of the rate window that ends at `now`: a request
+/// recorded at or after it counts. Near zero the window starts at zero --
+/// saturating, never wrapped.
+const fn window_start(now: u64) -> u64 {
+    now.saturating_sub(REQUEST_RATE_WINDOW_MS - 1)
+}
+
+/// How many requests `run` recorded in the rate window that ends at `now`,
+/// counted to [`MAX_REQUESTS_PER_WINDOW`] at most: one index range, never
+/// the run's history.
+fn recent(work: &Work<'_>, run: &RunId, now: u64) -> Result<i64, AuthorityError> {
+    work.db(work.tx.query_row(
+        "SELECT count(*) FROM (SELECT 1 FROM approval_request \
+         WHERE run_id = ?1 AND requested_ms >= ?2 LIMIT ?3)",
+        rusqlite::params![
+            run.as_str(),
+            to_sql(window_start(now))?,
+            MAX_REQUESTS_PER_WINDOW
+        ],
+        |row| row.get(0),
+    ))
+}
+
+/// Whether a run that recorded `recent` requests in the window may record
+/// one more.
+const fn within_rate(recent: i64) -> bool {
+    recent < MAX_REQUESTS_PER_WINDOW
 }
 
 /// When a request asked at `now` stops waiting: its rule's TTL, never more
@@ -639,7 +714,10 @@ fn waiting(work: &Work<'_>, run: Option<&RunId>, now: u64) -> Result<i64, Author
 }
 
 /// Record a pending request for a launch denied `REQUIRE_APPROVAL`, unless
-/// its run already waits on this binding, or holds as many as it may.
+/// its run already waits on this binding, has asked as often as its rate
+/// allows (M6.3.1), or holds as many as it may. Every check and the insert
+/// are this one transaction's: `BEGIN IMMEDIATE` serialises every writer, so
+/// two launches never both pass a bound for the same last place.
 ///
 /// # Errors
 ///
@@ -663,8 +741,13 @@ pub(super) fn request(
     if pending.is_some() {
         return Ok(Requested::Pending);
     }
-    if denials(work, &considered.run, &hash)? >= MAX_DENIALS_PER_BINDING {
+    if denials(work, considered.run.as_str(), &hash)? >= MAX_DENIALS_PER_BINDING {
         return Ok(Requested::Declined);
+    }
+    // M6.3.1 (ADR-0082 §2): across every binding of the run, on the clock
+    // `advance` just recorded -- never below any request it counts.
+    if !within_rate(recent(work, &considered.run, now)?) {
+        return Ok(Requested::Limited);
     }
     let in_run = waiting(work, Some(&considered.run), now)?;
     let in_store = waiting(work, None, now)?;
@@ -899,55 +982,142 @@ fn pending(work: &Work<'_>, request: &str) -> Result<Option<Pending>, AuthorityE
     }))
 }
 
+/// What a decision recorded: the approval a grant made, nothing for a
+/// denial, or why nothing was recorded.
+pub(super) type Decided = Result<Option<String>, DecisionRefused>;
+
+/// The held ending section, if `ending` is one: an end of authority inside
+/// a transaction asks for it (ADR-0082 §5), and without it writes nothing.
+fn ending_held(ending: Option<&gate::Section>, what: &'static str) -> Result<(), AuthorityError> {
+    if ending.is_some_and(gate::Section::is_ending) {
+        Ok(())
+    } else {
+        Err(AuthorityError::Invariant(what))
+    }
+}
+
 /// Record an approver's decision on a pending request: an approval, with
-/// its life and use limit from the request, or a denial. M6.3's seam; no
-/// production caller in M6.2.
+/// its life and use limit from the request, or a denial -- and, for the
+/// denial that is its binding's [`MAX_DENIALS_PER_BINDING`]th in its run,
+/// the run's end ([`fault`], M6.3.1), for which `ending` must be the ending
+/// section the caller entered before this transaction. What the run's end
+/// left to the broker is returned, to be performed after the commit.
 ///
 /// # Errors
 ///
-/// [`AuthorityError`] for a store that cannot be written.
+/// [`AuthorityError`] for a store that cannot be written, or a fault with
+/// no ending section held -- nothing is written.
 pub(super) fn decide(
     work: &mut Work<'_>,
     request: &str,
     decision: ApproverDecision,
-) -> Result<Result<Option<String>, DecisionRefused>, AuthorityError> {
+    ending: Option<&gate::Section>,
+) -> Result<(Decided, Teardown), AuthorityError> {
+    let refused = |why: DecisionRefused| -> Result<(Decided, Teardown), AuthorityError> {
+        Ok((Err(why), Teardown::new()))
+    };
     let now = advance(work)?;
     let Some(pending) = pending(work, request)? else {
-        return Ok(Err(DecisionRefused::UnknownRequest));
+        return refused(DecisionRefused::UnknownRequest);
     };
     if pending.state != "PENDING" {
-        return Ok(Err(DecisionRefused::NotPending));
+        return refused(DecisionRefused::NotPending);
     }
     if now >= pending.not_after {
         expire_request(work, request, &pending.run, now, "WINDOW")?;
-        return Ok(Err(DecisionRefused::Expired));
+        return refused(DecisionRefused::Expired);
     }
     if !run_active(work, &pending.run)? {
         expire_request(work, request, &pending.run, now, "RUN_ENDED")?;
-        return Ok(Err(DecisionRefused::RunEnded));
+        return refused(DecisionRefused::RunEnded);
     }
     let approver = match decision {
         ApproverDecision::Grant { approver, .. } | ApproverDecision::Deny { approver } => approver,
     };
     let approver = approver.storage_key();
     if !approver_known(work, &approver) {
-        return Ok(Err(DecisionRefused::UnknownApprover));
+        return refused(DecisionRefused::UnknownApprover);
     }
     if approver == pending.requester {
-        return Ok(Err(DecisionRefused::SelfApproval));
+        return refused(DecisionRefused::SelfApproval);
     }
     match decision {
         ApproverDecision::Deny { .. } => {
+            // The committed denials of this binding in this run, read in
+            // this transaction: this one is the next.
+            let prior = denials(work, &pending.run, &pending.binding_sha256)?;
+            if prior.saturating_add(1) >= MAX_DENIALS_PER_BINDING {
+                ending_held(ending, "a binding's last denial outside an ending section")?;
+                let teardown = fault(work, request, &pending, &approver, now, prior + 1)?;
+                return Ok((Ok(None), teardown));
+            }
             deny(work, request, &pending, &approver, now)?;
-            Ok(Ok(None))
+            Ok((Ok(None), Teardown::new()))
         }
         ApproverDecision::Grant { assurance, .. } => {
             if assurance != Assurance::A1 || pending.needed != Assurance::A1.as_str() {
-                return Ok(Err(DecisionRefused::AssuranceUnavailable));
+                return refused(DecisionRefused::AssuranceUnavailable);
             }
-            grant(work, request, &pending, &approver, now).map(|id| Ok(Some(id)))
+            let id = grant(work, request, &pending, &approver, now)?;
+            Ok((Ok(Some(id)), Teardown::new()))
         }
     }
+}
+
+/// The `REPETITION` fault (M6.3.1, ADR-0082 §4): the denial of `request` is
+/// its binding's `denials`th in its run, so the run ends, in this
+/// transaction and in this order -- the run `REAPED` at `now`; the request
+/// `DENIED` (schema 16 refuses a third denial while its run is `ACTIVE`);
+/// its `run_fault` record (schema 16 refuses one without its denials and its
+/// ended run); `run.faulted`; and the destruction of the run's live
+/// environment begun, as a release begins it. What that left to the broker
+/// is returned. Only the run: no lease, session, principal or other run.
+///
+/// # Errors
+///
+/// [`AuthorityError`] for a store that cannot be written; nothing of it is
+/// committed.
+fn fault(
+    work: &mut Work<'_>,
+    request: &str,
+    pending: &Pending,
+    approver: &str,
+    now: u64,
+    denials: i64,
+) -> Result<Teardown, AuthorityError> {
+    let run = RunId::parse(&pending.run).ok_or(AuthorityError::Invariant(
+        "a stored request's run is malformed",
+    ))?;
+    let at = to_sql(now)?;
+    let ended = work.db(work.tx.execute(
+        "UPDATE run SET state = 'REAPED', ended_ms = ?2 WHERE run_id = ?1 AND state = 'ACTIVE'",
+        rusqlite::params![run.as_str(), at],
+    ))?;
+    if ended != 1 {
+        return Err(AuthorityError::Invariant(
+            "a repetition fault found its run already ended",
+        ));
+    }
+    deny(work, request, pending, approver, now)?;
+    work.shared.crash(CrashPoint::ApprovalBeforeFault)?;
+    work.db(work.tx.execute(
+        "INSERT INTO run_fault (run_id, fault, binding_sha256, denials, request_id, faulted_ms) \
+         VALUES (?1, 'REPETITION', ?2, ?3, ?4, ?5)",
+        rusqlite::params![run.as_str(), pending.binding_sha256, denials, request, at],
+    ))?;
+    let fields = Fields::new()
+        .text("run_id", run.as_str())
+        .text("subject", pending.requester.as_str())
+        .text("fault", "REPETITION")
+        .text("binding_sha256", pending.binding_sha256.as_str())
+        .int("denials", u64::try_from(denials).unwrap_or(0))
+        .text("request_id", request)
+        .text("approver", approver)
+        .text("channel", CHANNEL)
+        .text("rule_id", pending.rule_id.as_str())
+        .text("policy_revision", pending.policy_revision.as_str());
+    work.audit(AuditEvent::RunFaulted, fields)?;
+    environment::begin_run_end(work, &run, "REPETITION")
 }
 
 /// End a pending request `DENIED`, audited.
@@ -1058,6 +1228,166 @@ pub(super) fn revoke(
     Ok(true)
 }
 
+/// Why a revocation was not recorded (M6.3.1, ADR-0082 §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "the approver endpoint, its one production caller, is Unix-only"
+    )
+)]
+pub(crate) enum RevokeRefused {
+    /// No such request.
+    UnknownRequest,
+    /// The binding hash echoed is not the request's.
+    BindingMismatch,
+    /// The request was never granted: it has no approval.
+    NotGranted,
+    /// The approval id echoed is not the request's approval's.
+    ApprovalMismatch,
+    /// Another approver granted it: only its grantor revokes it.
+    NotGrantor,
+    /// It has ended already -- exhausted, expired, revoked -- or was found
+    /// past its life now and ended `EXPIRED`. An approval ends once.
+    NotRevocable,
+}
+
+/// What a revocation recorded: the uses spent before it, which stand, and
+/// the approval's limit.
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "the approver endpoint, its one production caller, is Unix-only"
+    )
+)]
+pub(crate) type RevokedUses = (i64, i64);
+
+/// The production revocation (M6.3.1, ADR-0082 §6-§7): end the approval
+/// `request`'s grant recorded, at its grantor's request, once. `revoker` is
+/// the approver the kernel reported for the connection -- already checked
+/// still in the set by [`Authority::serve_approver`] -- and `ending` the
+/// ending section entered before this transaction. In this transaction: the
+/// request known and its stored binding hashing to its digest; the echoed
+/// binding hash and approval id its own; the revoker its grantor; the
+/// approval `OPEN` and inside its life (one found past it is ended
+/// `EXPIRED`); then `REVOKED`, `REVOKED_BY_GRANTOR`, audited with both
+/// identities. Uses, the limit, the life and the binding never change.
+///
+/// # Errors
+///
+/// [`AuthorityError`] for a store that cannot be read or written, a stored
+/// binding that does not hash to its digest, or no ending section held --
+/// nothing is written.
+#[cfg(unix)]
+pub(super) fn revoke_granted(
+    work: &mut Work<'_>,
+    revoker: ApproverPrincipal,
+    request: &str,
+    approval_echo: &str,
+    binding_echo: &str,
+    ending: Option<&gate::Section>,
+) -> Result<Result<RevokedUses, RevokeRefused>, AuthorityError> {
+    ending_held(ending, "a revocation outside an ending section")?;
+    let now = advance(work)?;
+    let stored: Option<(String, Vec<u8>, String, String, String, String)> = work.db(work
+        .tx
+        .query_row(
+            "SELECT binding_sha256, binding, run_id, requester, rule_id, policy_revision \
+             FROM approval_request WHERE request_id = ?1",
+            [request],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .optional())?;
+    let Some((hash, bytes, run, requester, rule, revision)) = stored else {
+        return Ok(Err(RevokeRefused::UnknownRequest));
+    };
+    if digest::plain(&bytes).to_hex() != hash {
+        return Err(AuthorityError::Invariant(
+            "a stored request's binding does not hash to its digest",
+        ));
+    }
+    if binding_echo != hash {
+        return Ok(Err(RevokeRefused::BindingMismatch));
+    }
+    let granted: Option<(String, String, String, String, i64, i64, i64)> = work.db(work
+        .tx
+        .query_row(
+            "SELECT approval_id, approver, assurance, state, uses, max_uses, not_after_ms \
+             FROM approval WHERE request_id = ?1",
+            [request],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            },
+        )
+        .optional())?;
+    let Some((approval, grantor, level, state, uses, max_uses, not_after)) = granted else {
+        return Ok(Err(RevokeRefused::NotGranted));
+    };
+    if approval_echo != approval {
+        return Ok(Err(RevokeRefused::ApprovalMismatch));
+    }
+    let revoker = revoker.subject().storage_key();
+    if revoker != grantor {
+        return Ok(Err(RevokeRefused::NotGrantor));
+    }
+    if state != "OPEN" {
+        return Ok(Err(RevokeRefused::NotRevocable));
+    }
+    let not_after = u64::try_from(not_after)
+        .map_err(|_| AuthorityError::Invariant("a stored approval is malformed"))?;
+    if now >= not_after {
+        expire(work, &approval, now)?;
+        return Ok(Err(RevokeRefused::NotRevocable));
+    }
+    work.shared.crash(CrashPoint::ApprovalBeforeRevoke)?;
+    let ended = work.db(work.tx.execute(
+        "UPDATE approval SET ended_reason = 'REVOKED_BY_GRANTOR', state = 'REVOKED', \
+         ended_ms = ?2 WHERE approval_id = ?1 AND state = 'OPEN'",
+        rusqlite::params![approval, to_sql(now)?],
+    ))?;
+    if ended != 1 {
+        return Err(AuthorityError::Invariant(
+            "an open approval was not revoked in its own transaction",
+        ));
+    }
+    let fields = Fields::new()
+        .text("approval_id", approval.as_str())
+        .text("request_id", request)
+        .text("run_id", run.as_str())
+        .text("binding_sha256", hash.as_str())
+        .text("requester", requester.as_str())
+        .text("approver", grantor.as_str())
+        .text("revoker", revoker.as_str())
+        .text("channel", CHANNEL)
+        .text("assurance", level.as_str())
+        .text("rule_id", rule.as_str())
+        .text("policy_revision", revision.as_str())
+        .int("uses", u64::try_from(uses).unwrap_or(0))
+        .int("max_uses", u64::try_from(max_uses).unwrap_or(0))
+        .text("reason", "REVOKED_BY_GRANTOR");
+    work.audit(AuditEvent::ApprovalRevoked, fields)?;
+    Ok(Ok((uses, max_uses)))
+}
+
 // ---------------------------------------------------------------------------
 // M6.3 (ADR-0081, Proposed): the approver endpoint's operations.
 // ---------------------------------------------------------------------------
@@ -1146,6 +1476,21 @@ const fn refusal(refused: DecisionRefused) -> approverp::RefusalCode {
         DecisionRefused::SelfApproval => Code::SelfApproval,
         DecisionRefused::AssuranceUnavailable => Code::AssuranceUnavailable,
         DecisionRefused::BindingMismatch => Code::BindingMismatch,
+    }
+}
+
+/// The refusal a revocation the registry did not record is answered with
+/// (M6.3.1). The four codes only a revocation is answered with are these.
+#[cfg(unix)]
+const fn revocation_refusal(refused: RevokeRefused) -> approverp::RefusalCode {
+    use approverp::RefusalCode as Code;
+    match refused {
+        RevokeRefused::UnknownRequest => Code::UnknownRequest,
+        RevokeRefused::BindingMismatch => Code::BindingMismatch,
+        RevokeRefused::NotGranted => Code::NotGranted,
+        RevokeRefused::ApprovalMismatch => Code::ApprovalMismatch,
+        RevokeRefused::NotGrantor => Code::NotGrantor,
+        RevokeRefused::NotRevocable => Code::NotRevocable,
     }
 }
 
@@ -1430,7 +1775,8 @@ fn decide_echoed(
     request: &str,
     echoed: &str,
     verdict: approverp::Verdict,
-) -> Result<Result<Option<String>, DecisionRefused>, AuthorityError> {
+    ending: Option<&gate::Section>,
+) -> Result<(Decided, Teardown), AuthorityError> {
     let stored: Option<(String, Vec<u8>)> = work.db(work
         .tx
         .query_row(
@@ -1440,7 +1786,7 @@ fn decide_echoed(
         )
         .optional())?;
     let Some((hash, bytes)) = stored else {
-        return Ok(Err(DecisionRefused::UnknownRequest));
+        return Ok((Err(DecisionRefused::UnknownRequest), Teardown::new()));
     };
     if digest::plain(&bytes).to_hex() != hash {
         return Err(AuthorityError::Invariant(
@@ -1448,7 +1794,7 @@ fn decide_echoed(
         ));
     }
     if echoed != hash {
-        return Ok(Err(DecisionRefused::BindingMismatch));
+        return Ok((Err(DecisionRefused::BindingMismatch), Teardown::new()));
     }
     let approver = approver.subject();
     let decision = match verdict {
@@ -1458,7 +1804,100 @@ fn decide_echoed(
         },
         approverp::Verdict::Deny => ApproverDecision::Deny { approver },
     };
-    decide(work, request, decision)
+    decide(work, request, decision, ending)
+}
+
+/// One approver-protocol request, answered in the caller's transaction:
+/// the approver checked still in the set, then the operation. `ending` is
+/// the section [`Authority::serve_approver`] entered for an operation that
+/// can end authority, and `None` for any other.
+#[cfg(unix)]
+fn answer_approver(
+    work: &mut Work<'_>,
+    approver: ApproverPrincipal,
+    request: &approverp::Request,
+    ending: Option<&gate::Section>,
+) -> Result<(approverp::Response, Teardown), AuthorityError> {
+    use approverp::{Outcome, RefusalCode, Request, Response};
+    if !approver_known(work, &approver.subject().storage_key()) {
+        return Ok((
+            Response::Refused(RefusalCode::UnknownApprover),
+            Teardown::new(),
+        ));
+    }
+    match request {
+        Request::List => Ok((listing(work)?, Teardown::new())),
+        Request::Show(id) => Ok((
+            match showing(work, id.as_str())? {
+                Some(detail) => Response::shown(detail),
+                None => Response::Refused(RefusalCode::UnknownRequest),
+            },
+            Teardown::new(),
+        )),
+        Request::Decide {
+            request_id,
+            binding_sha256,
+            decision,
+        } => {
+            let (decided, teardown) = decide_echoed(
+                work,
+                approver,
+                request_id.as_str(),
+                binding_sha256.as_str(),
+                *decision,
+                ending,
+            )?;
+            let response = match decided {
+                Ok(Some(approval)) => Response::decided(
+                    request_id.clone(),
+                    Outcome::Granted,
+                    Some(approverp::Digest::new(approval).ok_or_else(unshowable)?),
+                ),
+                Ok(None) => Response::decided(request_id.clone(), Outcome::Denied, None),
+                Err(refused) => Response::Refused(refusal(refused)),
+            };
+            Ok((response, teardown))
+        }
+        Request::Revoke {
+            request_id,
+            approval_id,
+            binding_sha256,
+        } => {
+            let revoked = revoke_granted(
+                work,
+                approver,
+                request_id.as_str(),
+                approval_id.as_str(),
+                binding_sha256.as_str(),
+                ending,
+            )?;
+            let response = match revoked {
+                Ok((spent, limit)) => Response::revoked(
+                    request_id.clone(),
+                    approval_id.clone(),
+                    uses(spent)?,
+                    uses(limit)?,
+                ),
+                Err(refused) => Response::Refused(revocation_refusal(refused)),
+            };
+            Ok((response, Teardown::new()))
+        }
+    }
+}
+
+/// Whether answering `request` can end authority (ADR-0082 §5): a denial,
+/// which may be its binding's last and end its run, and a revocation. Each
+/// enters ADR-0064's ending section before its transaction; a grant, a
+/// listing and a showing end nothing and enter none.
+#[cfg(unix)]
+const fn ends_authority(request: &approverp::Request) -> bool {
+    matches!(
+        request,
+        approverp::Request::Decide {
+            decision: approverp::Verdict::Deny,
+            ..
+        } | approverp::Request::Revoke { .. }
+    )
 }
 
 impl Authority {
@@ -1484,13 +1923,18 @@ impl Authority {
             .is_ok()
     }
 
-    /// Answer one approver-protocol request for `approver` (M6.3, ADR-0081):
-    /// in one transaction, the approver is checked still one of the
-    /// operator's -- the second statement of the endpoint's own check -- and
-    /// the request listed, shown or decided. Listing and showing write
-    /// nothing; a decision writes only what [`decide`] records. The only
-    /// production caller is the server's worker, for a connection the
-    /// approver endpoint authenticated (TX065).
+    /// Answer one approver-protocol request for `approver` (M6.3, ADR-0081;
+    /// M6.3.1, ADR-0082): in one transaction, the approver is checked still
+    /// one of the operator's -- the second statement of the endpoint's own
+    /// check -- and the request listed, shown, decided or revoked. Listing
+    /// and showing write nothing; a decision writes only what [`decide`]
+    /// records, a revocation only what [`revoke_granted`] does. A denial and
+    /// a revocation can each end authority -- a binding's last denial ends
+    /// its run -- so each enters ADR-0064's ending section **before** the
+    /// transaction, never inside it, and what a run's end left to the broker
+    /// is performed after the commit, as a release's is. The only production
+    /// caller is the server's worker, for a connection the approver endpoint
+    /// authenticated (TX065).
     ///
     /// # Errors
     ///
@@ -1502,47 +1946,24 @@ impl Authority {
         approver: ApproverPrincipal,
         request: &approverp::Request,
     ) -> Result<approverp::Response, AuthorityError> {
-        use approverp::{Outcome, RefusalCode, Request, Response};
-        self.transact(|work| {
-            if !approver_known(work, &approver.subject().storage_key()) {
-                return Ok(Response::Refused(RefusalCode::UnknownApprover));
-            }
-            match request {
-                Request::List => listing(work),
-                Request::Show(id) => Ok(match showing(work, id.as_str())? {
-                    Some(detail) => Response::shown(detail),
-                    None => Response::Refused(RefusalCode::UnknownRequest),
-                }),
-                Request::Decide {
-                    request_id,
-                    binding_sha256,
-                    decision,
-                } => {
-                    let decided = decide_echoed(
-                        work,
-                        approver,
-                        request_id.as_str(),
-                        binding_sha256.as_str(),
-                        *decision,
-                    )?;
-                    Ok(match decided {
-                        Ok(Some(approval)) => Response::decided(
-                            request_id.clone(),
-                            Outcome::Granted,
-                            Some(approverp::Digest::new(approval).ok_or_else(unshowable)?),
-                        ),
-                        Ok(None) => Response::decided(request_id.clone(), Outcome::Denied, None),
-                        Err(refused) => Response::Refused(refusal(refused)),
-                    })
-                }
-            }
-        })
+        let ending = if ends_authority(request) {
+            Some(self.shared.gate.ending()?)
+        } else {
+            None
+        };
+        let (response, teardown) =
+            self.transact(|work| answer_approver(work, approver, request, ending.as_ref()))?;
+        drop(ending);
+        self.end_runs(teardown, CrashPoint::RepetitionAfterIntent)?;
+        Ok(response)
     }
 
     /// Record an approver's decision on a pending request ([`decide`]), in
     /// one transaction: the state machine, driven directly by tests. The
     /// production path is [`Authority::serve_approver`], which checks the
-    /// decision's echoed binding first ([`decide_echoed`]).
+    /// decision's echoed binding first ([`decide_echoed`]). A denial enters
+    /// the ending section first, as the production path does: it may be its
+    /// binding's last.
     ///
     /// # Errors
     ///
@@ -1558,13 +1979,24 @@ impl Authority {
         &mut self,
         request: &str,
         decision: ApproverDecision,
-    ) -> Result<Result<Option<String>, DecisionRefused>, AuthorityError> {
-        self.transact(|work| decide(work, request, decision))
+    ) -> Result<Decided, AuthorityError> {
+        let ending = match decision {
+            ApproverDecision::Deny { .. } => Some(self.shared.gate.ending()?),
+            ApproverDecision::Grant { .. } => None,
+        };
+        let (decided, teardown) =
+            self.transact(|work| decide(work, request, decision, ending.as_ref()))?;
+        drop(ending);
+        self.end_runs(teardown, CrashPoint::RepetitionAfterIntent)?;
+        Ok(decided)
     }
 
     /// Revoke an open approval ([`revoke`]): an end of authority, serialised
     /// with every effect already decided (ADR-0064's gate). A use already
-    /// committed stands, and its effect goes on; no use begins after.
+    /// committed stands, and its effect goes on; no use begins after. The
+    /// registry's internal state machine, driven by tests; the production
+    /// revocation is the grantor's `approver.revoke` through
+    /// [`Authority::serve_approver`] (M6.3.1).
     ///
     /// # Errors
     ///
@@ -1574,7 +2006,7 @@ impl Authority {
         not(all(test, target_os = "linux")),
         expect(
             dead_code,
-            reason = "no production revocation operation before ADR-0081 OD-4 is decided"
+            reason = "the test seam; the grantor revokes through serve_approver"
         )
     )]
     pub(crate) fn revoke_approval(&mut self, approval: &str) -> Result<bool, AuthorityError> {
@@ -1593,8 +2025,9 @@ mod tests {
     use dwk_proto::wire::scalar::Epoch;
 
     use super::{
-        Assurance, MAX_PENDING, MAX_PENDING_PER_RUN, MAX_REQUEST_WINDOW_MS, Open, Tenure,
-        approval_deadline, passes, request_deadline, required, room,
+        Assurance, MAX_PENDING, MAX_PENDING_PER_RUN, MAX_REQUEST_WINDOW_MS,
+        MAX_REQUESTS_PER_WINDOW, Open, REQUEST_RATE_WINDOW_MS, Tenure, approval_deadline, passes,
+        request_deadline, required, room, window_start, within_rate,
     };
     use crate::policy::testing::{
         executable_capability, on_host, path_capability, sandboxed, syntactic_capability,
@@ -1660,6 +2093,26 @@ mod tests {
         assert!(!room(MAX_PENDING_PER_RUN, 0), "the run's bound");
         assert!(!room(0, MAX_PENDING), "the store's bound");
         assert_eq!((MAX_PENDING_PER_RUN, MAX_PENDING), (16, 1024));
+    }
+
+    #[test]
+    fn the_rate_window_counts_sixteen_requests_in_sixty_seconds_never_wrapped() {
+        // M6.3.1 (ADR-0082 §2): a request recorded at `t` counts at every
+        // `now` with `t <= now < t + 60 000`; the window's start saturates at
+        // zero and never wraps near the clock's end.
+        assert_eq!(
+            (MAX_REQUESTS_PER_WINDOW, REQUEST_RATE_WINDOW_MS),
+            (16, 60_000)
+        );
+        assert_eq!(window_start(100_000), 40_001, "t = 40 001 still counts");
+        assert!(40_000 < window_start(100_000), "t = 40 000 no longer does");
+        assert_eq!(window_start(60_000), 1);
+        assert_eq!(window_start(59_999), 0);
+        assert_eq!(window_start(0), 0);
+        assert_eq!(window_start(u64::MAX), u64::MAX - 59_999);
+        assert!(within_rate(0) && within_rate(MAX_REQUESTS_PER_WINDOW - 1));
+        assert!(!within_rate(MAX_REQUESTS_PER_WINDOW));
+        assert!(!within_rate(MAX_REQUESTS_PER_WINDOW + 1));
     }
 
     const REVISION: &str = "1111111111111111111111111111111111111111111111111111111111111111";

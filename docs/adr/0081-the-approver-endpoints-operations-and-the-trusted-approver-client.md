@@ -1,6 +1,6 @@
 # ADR-0081: The approver endpoint's operations -- list, show, decide, one request per connection, the request id as the challenge -- and the trusted approver client, at A1
 
-**Status:** Proposed · **Date:** 2026-11-28 (proposed for M6.3; built and reviewed locally 2026-11-28, not committed; hosted evidence pending; nothing here is accepted) · **Builds on:** [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 (the contract M6 builds on this endpoint, and the record that replaces TX065), [ADR-0077](0077-the-approval-channel-is-the-approver-endpoint-and-an-approver-uid-is-a-principal-not-a-person.md) (one local channel; an approver uid is a principal), [ADR-0078](0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md) (A1 and A2, as written), [ADR-0079](0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md) (the binding the client shows), [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (the registry, its decision seam and its bounds), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (the gate a spend still passes) · **Would amend (on acceptance):** [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §3 (what the endpoint does after its identity check: one approver-protocol request, not a close) and TX065 (replaced by its successor, §17) · **Would refine (on acceptance):** [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) §3 (a binding denied three times in a run is not asked again, §14) and §4 (the decision seam's production caller) · **Leaves unchanged:** DWKP, the private broker protocol (12), store schema 15, the binding, ADR-0078's classes, every accepted decision
+**Status:** Proposed · **Date:** 2026-11-28 (proposed for M6.3; built and reviewed locally 2026-11-28; committed as `acfc9c0`, its production check corrected at `481a970`, hosted-verified by CI #231 (run 46252352773), 33 of 33 jobs; OD-3 and OD-4 answered by [ADR-0082](0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md) (M6.3.1, Proposed), 2026-11-29; nothing here is accepted) · **Builds on:** [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 (the contract M6 builds on this endpoint, and the record that replaces TX065), [ADR-0077](0077-the-approval-channel-is-the-approver-endpoint-and-an-approver-uid-is-a-principal-not-a-person.md) (one local channel; an approver uid is a principal), [ADR-0078](0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md) (A1 and A2, as written), [ADR-0079](0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md) (the binding the client shows), [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (the registry, its decision seam and its bounds), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (the gate a spend still passes) · **Would amend (on acceptance):** [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §3 (what the endpoint does after its identity check: one approver-protocol request, not a close) and TX065 (replaced by its successor, §17) · **Would refine (on acceptance):** [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) §3 (a binding denied three times in a run is not asked again, §14) and §4 (the decision seam's production caller) · **Leaves unchanged:** DWKP, the private broker protocol (12), store schema 15, the binding, ADR-0078's classes, every accepted decision
 
 > **An approver lists, shows and decides at the approver endpoint, and
 > nowhere else; a decision names its request and echoes the binding it was
@@ -232,6 +232,13 @@ approvals that exist are bounded by their rule's life, a single use by
 default, the policy revision, the run's tenure, its end, ownership and taint
 (every ADR-0080 §8 end). OD-4 asks whether, and how, to add one.
 
+> **M6.3.1, 2026-11-29 ([ADR-0082](0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md), Proposed).**
+> OD-4 is answered with the first of its alternatives: `approver.revoke`
+> on this endpoint, by the approver who granted the approval, under
+> ADR-0064's ending section, protocol version 1 additively -- the vocabulary
+> amended by one attenuating operation. The paragraph above is M6.3's state,
+> kept as history.
+
 ### 14. Approval fatigue and bounds
 
 ADR-0080's bounds stand: 16 waiting requests per run, 1024 per store, a
@@ -246,6 +253,14 @@ it is a new end of authority, with its own ordering under ADR-0064, and an
 owner decision (OD-3). Listing, showing and deciding are bounded by the
 four-connection limit and the per-connection deadline; every refusal is a
 record in a rate-limited class.
+
+> **M6.3.1, 2026-11-29 ([ADR-0082](0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md), Proposed).**
+> OD-3 is answered with the punitive half: the decision that records a
+> binding's third explicit denial ends its run in the same transaction (the
+> `REPETITION` fault, a `run_fault` record, schema 16), under ADR-0064's
+> ending section; and a run records at most 16 requests in any 60 s across
+> all its bindings. An expiry still never counts. The paragraph above is
+> M6.3's state, kept as history.
 
 ### 15. Audit and privacy
 
@@ -343,7 +358,8 @@ concurrency exclusions.
 - **Narrow terminals** soft-wrap lines the renderer wrapped at 76 columns;
   the client cannot learn the width without a terminal query it does not
   make.
-- **No revocation operation** (OD-4); **no `REPETITION` fault** (OD-3).
+- **No revocation operation** (OD-4); **no `REPETITION` fault** (OD-3) --
+  M6.3's residuals, both answered by ADR-0082 (M6.3.1, Proposed).
 - **List is bounded**, not paginated: the oldest 64 of at most 1024.
 - **Hosted only**: genuine three-identity and real-OCI evidence cannot run on
   a one-user machine.
@@ -374,12 +390,14 @@ concurrency exclusions.
   unchanged.
 - **OD-3** Fatigue as §14: three explicit denials of one binding in a run and
   it is not asked again; expiry never counts; no `REPETITION` fault or run
-  termination in M6.3 -- a later decision if wanted.
+  termination in M6.3 -- a later decision if wanted. **Answered by ADR-0082
+  (OD-1 to OD-3 there): not to be accepted as written.**
 - **OD-4** Revocation (§13): none on this endpoint in M6.3. Choose later
   between `approver.revoke {approval_id}` on this endpoint (amending ADR-0067
   §7's vocabulary, under ADR-0064's gate as `revoke_approval` already is), an
   operator command against a stopped authority, or leaving revocation to
-  M6.4's grant records.
+  M6.4's grant records. **Answered by ADR-0082 (OD-4 and OD-5 there): the
+  first alternative, by the grantor; not to be accepted as written.**
 - **OD-5** The client's confirmation as §12: a terminal, `approve <code>`,
   `deny`, nothing else; no option that approves without asking.
 - **OD-6** TX065's successor and TX068's narrowed callers as §17; the
@@ -391,6 +409,10 @@ concurrency exclusions.
 ## Evidence
 
 Local, 2026-11-28 (WSL2, Linux): see
-[M6_3_IMPLEMENTATION.md](../M6_3_IMPLEMENTATION.md). Hosted: pending the
-owner's commit; this record stays Proposed until the owner accepts it after
-that run.
+[M6_3_IMPLEMENTATION.md](../M6_3_IMPLEMENTATION.md). Hosted: CI #231 (run
+46252352773) at `481a970`, 33 of 33 jobs -- the four-identity suite in
+`authority boundary` (11 cases) and the production A1 approval through a real
+OCI environment in `sandbox workload` (7 cases). M6.3.1's evidence is
+[M6_3_1_APPROVAL_HARDENING.md](../M6_3_1_APPROVAL_HARDENING.md). This record
+stays Proposed until the owner accepts it, with OD-3 and OD-4 as ADR-0082
+answers them.

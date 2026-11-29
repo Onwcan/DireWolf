@@ -47,7 +47,11 @@ def test_the_record_is_accepted_and_names_its_schema() -> None:
     assert "CI #228 (run 45985130343)" in adr
     assert "are local evidence, not hosted" in adr
     schema = _read(STATE / "schema.rs")
-    assert "pub(super) const CURRENT_VERSION: i64 = 15;" in schema
+    # Schema 15 is the registry's (ADR-0080); M6.3.1 (ADR-0082) added 16 --
+    # the fault record and the fatigue indexes -- after it, changing none of
+    # 15's tables.
+    assert "pub(super) const SCHEMA_V15: &str" in schema
+    assert "pub(super) const CURRENT_VERSION: i64 = 16;" in schema
     for table in ("approval_clock", "approval_request", "approval", "approval_use"):
         assert f"CREATE TABLE {table} (" in schema, table
         assert f"`{table}`" in adr, table
@@ -120,7 +124,9 @@ def test_the_seams_have_no_production_caller() -> None:
     `serve_approver` -- the echo checked, then the same state machine -- and
     the operator's set is attached by `attach_approver_set` at start, each a
     reviewed path of its own (TX069, TX071), while `decide_approval` stays the
-    tests' seam and no revocation operation exists until ADR-0081 OD-4."""
+    tests' seam. M6.3.1 (ADR-0082) evolved the revocation the same way: the
+    grantor's `approver.revoke` reaches `revoke_granted` through
+    `serve_approver` (TX073), and `revoke_approval` stays the tests' seam."""
     registry = _read(REGISTRY)
     at = registry.index("pub(crate) fn attach_approvers(")
     before = registry[:at].rstrip().splitlines()[-1].strip()
@@ -132,7 +138,7 @@ def test_the_seams_have_no_production_caller() -> None:
         ),
         (
             "pub(crate) fn revoke_approval(",
-            "no production revocation operation before ADR-0081 OD-4",
+            "the test seam; the grantor revokes through serve_approver",
         ),
     ):
         at = registry.index(seam)

@@ -1,10 +1,11 @@
 //! `direwolf approve` -- the trusted approver client (M6.3, ADR-0081,
-//! Proposed).
+//! Proposed; its `revoke`, M6.3.1, ADR-0082, Proposed).
 //!
 //! ```text
 //! direwolf approve list   --socket <PATH>
 //! direwolf approve show   --socket <PATH> <REQUEST_ID>
 //! direwolf approve review --socket <PATH> <REQUEST_ID>
+//! direwolf approve revoke --socket <PATH> <REQUEST_ID>
 //! ```
 //!
 //! It speaks the approver protocol (`dwk_proto::approverp`) to the
@@ -42,6 +43,17 @@
 //! connection; if its answer is lost the client says the outcome is unknown,
 //! and `show` reads back what was recorded -- a request is decided once, so
 //! sending it again can never decide it twice.
+//!
+//! # A revocation
+//!
+//! `revoke` shows a granted request and its approval, says what revoking
+//! does -- the approval can never be spent again; uses already spent stand
+//! -- and waits for one line: `revoke <code>`, where `<code>` is the first
+//! eight characters of the **approval id** shown, revokes it. Anything else
+//! -- `approve <code>`, `deny`, nothing, the end of input, the wait running
+//! out -- revokes nothing. Only the approver who granted it can revoke it;
+//! the authority refuses anyone else. It is offered only for an approval
+//! that is still open.
 
 mod render;
 
@@ -49,8 +61,8 @@ use std::io::Write;
 use std::time::Duration;
 
 use dwk_proto::approverp::{
-    self, Digest, Outcome, RefusalCode, Request, RequestDetail, RequestId, RequestState, Response,
-    Verdict,
+    self, ApprovalState, Digest, Outcome, RefusalCode, Request, RequestDetail, RequestId,
+    RequestState, Response, Verdict,
 };
 use dwk_proto::json::{self, Object, ParseOptions, Value};
 use sha2::Digest as _;
@@ -78,6 +90,7 @@ USAGE:
     direwolf approve list   --socket <PATH>
     direwolf approve show   --socket <PATH> <REQUEST_ID>
     direwolf approve review --socket <PATH> <REQUEST_ID>
+    direwolf approve revoke --socket <PATH> <REQUEST_ID>
 
 Run it as one of the operator's approver uids (dwkd-authority serve
 --approver-uid). It talks only to the approver endpoint (--approver-socket).
@@ -87,6 +100,10 @@ Run it as one of the operator's approver uids (dwkd-authority serve
     review   show one request, then decide it: type `approve <code>`, with
              the code shown, to approve that exact action once, or `deny`.
              Anything else decides nothing. Needs an interactive terminal.
+    revoke   show a granted request, then revoke its approval: type
+             `revoke <code>`, with the approval's code shown. Its uses
+             already spent stand; it can never be spent again. Only the
+             approver who granted it can. Needs an interactive terminal.
 
 An approval is recorded at A1: a dedicated approver account answered. It is
 not proof that a person was present, and no A2 class can be approved.
@@ -115,6 +132,7 @@ enum Command {
     List,
     Show(RequestId),
     Review(RequestId),
+    Revoke(RequestId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +184,7 @@ fn parse(command: &str, rest: &[&str]) -> Result<Parsed, String> {
         "list" => return Err("list takes no request id".to_owned()),
         "show" => Command::Show(id(&positional)?),
         "review" => Command::Review(id(&positional)?),
+        "revoke" => Command::Revoke(id(&positional)?),
         other => {
             return Err(format!("unknown command {}", render::escape(other).text));
         }
@@ -283,6 +302,15 @@ fn interpret(line: &str, code: &str) -> Option<Verdict> {
     }
 }
 
+/// Whether a typed line revokes (M6.3.1): exactly `revoke <code>`, where
+/// `code` is the start of the approval id shown. A decision's words never
+/// revoke, and these never decide.
+fn interpret_revocation(line: &str, code: &str) -> bool {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line).trim();
+    !code.is_empty() && line == format!("revoke {code}")
+}
+
 /// Read one line from standard input within `wait`.
 fn read_line(wait: Duration) -> Typed {
     let (send, receive) = std::sync::mpsc::channel();
@@ -315,6 +343,17 @@ fn execute(parsed: &Parsed) -> u8 {
             }
             review(&parsed.socket, id, &mut out, read_line)
         }
+        Command::Revoke(id) => {
+            use std::io::IsTerminal as _;
+            if !std::io::stdin().is_terminal() {
+                eprintln!(
+                    "direwolf approve: revoke needs an interactive terminal on its input; \
+                     nothing was revoked"
+                );
+                return EXIT_NOTHING;
+            }
+            revoke(&parsed.socket, id, &mut out, read_line)
+        }
     }
 }
 
@@ -339,6 +378,16 @@ fn refusal_text(code: RefusalCode) -> &'static str {
             "the request needs a level no approver can give here (A2)"
         }
         RefusalCode::Unavailable => "the authority could not answer",
+        RefusalCode::NotGranted => "the request was never granted: there is no approval to revoke",
+        RefusalCode::ApprovalMismatch => {
+            "the approval shown is not the request's: nothing was revoked"
+        }
+        RefusalCode::NotGrantor => {
+            "only the approver who granted this approval can revoke it: nothing was revoked"
+        }
+        RefusalCode::NotRevocable => {
+            "the approval has already ended -- spent, expired or revoked; it ends once"
+        }
     }
 }
 
@@ -688,6 +737,155 @@ fn review(
                     "The decision was sent and its answer lost ({why}): it may be recorded. \
                      Read it back with `direwolf approve show --socket <PATH> {}`; it is \
                      never recorded twice.",
+                    detail.request_id.as_str()
+                ),
+            );
+            EXIT_UNKNOWN
+        }
+    }
+}
+
+/// Show a granted request and its approval, ask for one typed line through
+/// `typed`, and send the revocation it names, if it names one (M6.3.1,
+/// ADR-0082 §10). Nothing is revoked by default, for a request with no
+/// approval, or for an approval that has ended.
+fn revoke(
+    socket: &std::path::Path,
+    id: &RequestId,
+    out: &mut dyn Write,
+    typed: impl FnOnce(Duration) -> Typed,
+) -> u8 {
+    let (code, shown) = show(socket, id, out);
+    let Some((detail, _, _)) = shown else {
+        return code;
+    };
+    say(out, "");
+    say(out, "== 8. REVOCATION ==");
+    let Some(approval) = detail.approval.clone() else {
+        say(
+            out,
+            "  This request was never granted: there is no approval to revoke; nothing was sent.",
+        );
+        return EXIT_NOTHING;
+    };
+    if approval.state != ApprovalState::Open {
+        say(
+            out,
+            &format!(
+                "  This approval has already ended ({}): it ends once; nothing was sent.",
+                approval.state.as_str()
+            ),
+        );
+        return EXIT_NOTHING;
+    }
+    let code = approval
+        .approval_id
+        .as_str()
+        .get(..8)
+        .unwrap_or_default()
+        .to_owned();
+    say(
+        out,
+        &format!(
+            "  Revoking ends approval {}: it can never be spent again.",
+            approval.approval_id.as_str()
+        ),
+    );
+    say(
+        out,
+        &format!(
+            "  {} of {} uses are spent and stand; a workload already started is not stopped.",
+            approval.uses.get(),
+            approval.max_uses.get()
+        ),
+    );
+    say(
+        out,
+        "  Only the approver who granted it can revoke it; the authority refuses anyone else.",
+    );
+    say(out, &format!("  To revoke it, type:   revoke {code}"));
+    say(out, "  Anything else, or nothing, revokes nothing.");
+    let _ = write!(out, "> ");
+    let _ = out.flush();
+    let life = Duration::from_millis(
+        approval
+            .not_after_ms
+            .get()
+            .saturating_sub(detail.now_ms.get()),
+    );
+    match typed(life.min(MAX_WAIT)) {
+        Typed::Line(line) if interpret_revocation(&line, &code) => {}
+        Typed::Line(_) => {
+            say(out, "Not a revocation: nothing was revoked.");
+            return EXIT_NOTHING;
+        }
+        Typed::Closed => {
+            say(out, "");
+            say(out, "The input ended: nothing was revoked.");
+            return EXIT_NOTHING;
+        }
+        Typed::TimedOut => {
+            say(out, "");
+            say(out, "No answer in time: nothing was revoked.");
+            return EXIT_NOTHING;
+        }
+    }
+    let request = Request::Revoke {
+        request_id: detail.request_id.clone(),
+        approval_id: approval.approval_id.clone(),
+        binding_sha256: detail.binding_sha256.clone(),
+    };
+    match exchange(socket, &request) {
+        Exchanged::Answer(Response::Revoked(revoked))
+            if revoked.request_id == detail.request_id
+                && revoked.approval_id == approval.approval_id =>
+        {
+            say(
+                out,
+                &format!(
+                    "Revoked: approval {} can never be spent again; {} of {} uses were spent \
+                     before it and stand.",
+                    revoked.approval_id.as_str(),
+                    revoked.uses.get(),
+                    revoked.max_uses.get()
+                ),
+            );
+            EXIT_OK
+        }
+        Exchanged::Answer(Response::Refused(RefusalCode::MalformedRequest)) => {
+            say(
+                out,
+                "Refused: the endpoint could not read the request -- an authority older than \
+                 `approver.revoke` answers so. Nothing was revoked.",
+            );
+            EXIT_NOTHING
+        }
+        Exchanged::Answer(Response::Refused(code)) => {
+            say(out, &format!("Refused: {}.", refusal_text(code)));
+            EXIT_NOTHING
+        }
+        Exchanged::Answer(_) => {
+            say(
+                out,
+                "The endpoint answered with something other than this revocation: its outcome is \
+                 unknown. Read it back with `direwolf approve show`.",
+            );
+            EXIT_UNKNOWN
+        }
+        Exchanged::Unsent(why) => {
+            say(
+                out,
+                &format!("Nothing was sent ({why}): nothing was revoked."),
+            );
+            EXIT_NOTHING
+        }
+        Exchanged::Lost(why) => {
+            say(
+                out,
+                &format!(
+                    "The revocation was sent and its answer lost ({why}): it may be recorded. \
+                     Read it back with `direwolf approve show --socket <PATH> {}`; an approval \
+                     is revoked once.",
                     detail.request_id.as_str()
                 ),
             );

@@ -51,7 +51,7 @@ use rusqlite::Connection;
 pub(super) const APPLICATION_ID: i64 = 0x4457_4B44;
 
 /// The schema version this build creates and understands.
-pub(super) const CURRENT_VERSION: i64 = 15;
+pub(super) const CURRENT_VERSION: i64 = 16;
 
 /// Schema version 1, the first. Static text: nothing in it is assembled from a
 /// value, and every value the authority stores is bound as a parameter.
@@ -1970,6 +1970,63 @@ WHERE approval_id = NEW.approval_id;
 END;
 ";
 
+/// Schema version 16 (M6.3.1, ADR-0082, Proposed): approval fatigue -- the
+/// repetition fault that ends a run, and the indexes the request rate and
+/// the denial count read.
+///
+/// **The migration grants nothing.** `run_fault` starts empty; no request,
+/// approval or use changes, and schema 15's tables keep their meaning.
+///
+/// What the database itself holds, beside what the registry's Rust checks:
+///
+/// * A binding's third explicit denial in a run is recorded only once its
+///   run is no longer `ACTIVE`: the decision that records it ends the run in
+///   the same transaction, before it records the denial, so a committed
+///   third denial never leaves the run's authority usable.
+/// * A fault is its run's one: it names a run ended `REAPED` at the fault's
+///   instant, the request whose denial was the third, and exactly as many
+///   `DENIED` requests of that binding in that run as it counts. It is never
+///   updated or deleted.
+///
+/// The indexes bound the two fatigue queries -- the run's requests in the
+/// rate window, a binding's denials in a run -- by what they count, not by
+/// the run's history.
+pub(super) const SCHEMA_V16: &str = r"
+CREATE INDEX approval_request_by_run_time ON approval_request(run_id, requested_ms);
+CREATE INDEX approval_request_by_binding ON approval_request(run_id, binding_sha256, state);
+CREATE TRIGGER approval_request_third_denial_ends_its_run BEFORE UPDATE OF state
+ON approval_request
+WHEN NEW.state = 'DENIED'
+  AND (SELECT count(*) FROM approval_request d WHERE d.run_id = NEW.run_id
+       AND d.binding_sha256 = NEW.binding_sha256 AND d.state = 'DENIED') >= 2
+  AND EXISTS (SELECT 1 FROM run WHERE run_id = NEW.run_id AND state = 'ACTIVE')
+BEGIN SELECT RAISE(ABORT, 'a binding''s third denial ends its run first'); END;
+
+CREATE TABLE run_fault (
+    run_id          TEXT    PRIMARY KEY REFERENCES run(run_id) ON DELETE RESTRICT,
+    fault           TEXT    NOT NULL CHECK (fault = 'REPETITION'),
+    binding_sha256  TEXT    NOT NULL CHECK (length(binding_sha256) = 64
+                                            AND binding_sha256 NOT GLOB '*[^0-9a-f]*'),
+    denials         INTEGER NOT NULL CHECK (denials = 3),
+    request_id      TEXT    NOT NULL UNIQUE REFERENCES approval_request(request_id)
+                                            ON DELETE RESTRICT,
+    faulted_ms      INTEGER NOT NULL CHECK (faulted_ms >= 0)
+) STRICT;
+CREATE TRIGGER run_fault_no_update BEFORE UPDATE ON run_fault
+BEGIN SELECT RAISE(ABORT, 'a run''s fault is immutable'); END;
+CREATE TRIGGER run_fault_no_delete BEFORE DELETE ON run_fault
+BEGIN SELECT RAISE(ABORT, 'a run''s fault is never deleted'); END;
+CREATE TRIGGER run_fault_ends_its_run_on_its_third_denial BEFORE INSERT ON run_fault
+WHEN NOT EXISTS (SELECT 1 FROM run WHERE run_id = NEW.run_id AND state = 'REAPED'
+                 AND ended_ms = NEW.faulted_ms)
+  OR NOT EXISTS (SELECT 1 FROM approval_request WHERE request_id = NEW.request_id
+                 AND run_id = NEW.run_id AND binding_sha256 = NEW.binding_sha256
+                 AND state = 'DENIED')
+  OR (SELECT count(*) FROM approval_request WHERE run_id = NEW.run_id
+      AND binding_sha256 = NEW.binding_sha256 AND state = 'DENIED') != NEW.denials
+BEGIN SELECT RAISE(ABORT, 'a repetition fault ends its run on its binding''s third denial'); END;
+";
+
 /// One step from a version to the next.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Migration {
@@ -2040,6 +2097,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         to: 15,
         sql: SCHEMA_V15,
+    },
+    Migration {
+        to: 16,
+        sql: SCHEMA_V16,
     },
 ];
 
@@ -2196,8 +2257,8 @@ mod tests {
     use super::{
         APPLICATION_ID, CURRENT_VERSION, MIGRATIONS, Migration, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3,
         SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
-        SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, Shape, ShapeError, decide, migrate,
-        verify_exact,
+        SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, Shape, ShapeError, decide,
+        migrate, verify_exact,
     };
     use rusqlite::Connection;
 
@@ -2271,6 +2332,7 @@ mod tests {
         assert!(conn.execute_batch(SCHEMA_V13).is_ok());
         assert!(conn.execute_batch(SCHEMA_V14).is_ok());
         assert!(conn.execute_batch(SCHEMA_V15).is_ok());
+        assert!(conn.execute_batch(SCHEMA_V16).is_ok());
         assert!(
             conn.execute_batch("DROP TRIGGER run_never_resurrects")
                 .is_ok()
@@ -2301,6 +2363,7 @@ mod tests {
         assert!(conn.execute_batch(SCHEMA_V13).is_ok());
         assert!(conn.execute_batch(SCHEMA_V14).is_ok());
         assert!(conn.execute_batch(SCHEMA_V15).is_ok());
+        assert!(conn.execute_batch(SCHEMA_V16).is_ok());
         assert!(
             conn.execute_batch("CREATE TABLE backdoor (x INTEGER)")
                 .is_ok()
@@ -3882,7 +3945,7 @@ mod tests {
         let fourteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 14).collect();
         assert_eq!(migrate(&tx, 0, &fourteen).ok(), Some(14));
         assert_eq!(migrate(&tx, 14, MIGRATIONS).ok(), Some(CURRENT_VERSION));
-        assert_eq!(CURRENT_VERSION, 15);
+        const { assert!(CURRENT_VERSION >= 15) };
         let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
         for sql in [
             "SELECT count(*) FROM approval_request",
@@ -3957,5 +4020,105 @@ mod tests {
             )
             .ok();
         assert_eq!(registry, Some(0), "nothing of version 15 remains");
+    }
+
+    /// M6.3.1 (ADR-0082): version 16 adds the fault record, empty, and the
+    /// fatigue queries' indexes to a version-15 store -- the migration grants
+    /// nothing and changes no request, approval or use -- and the database
+    /// refuses a fault whose run, request or denials are not there.
+    #[test]
+    fn version_16_adds_an_empty_fault_record_and_grants_nothing() {
+        let Ok(conn) = Connection::open_in_memory() else {
+            unreachable!("in-memory SQLite")
+        };
+        let Ok(tx) = conn.unchecked_transaction() else {
+            unreachable!("a transaction")
+        };
+        let fifteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 15).collect();
+        assert_eq!(migrate(&tx, 0, &fifteen).ok(), Some(15));
+        assert_eq!(migrate(&tx, 15, MIGRATIONS).ok(), Some(CURRENT_VERSION));
+        assert_eq!(CURRENT_VERSION, 16);
+        let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
+        for sql in [
+            "SELECT count(*) FROM run_fault",
+            "SELECT count(*) FROM approval_request",
+            "SELECT count(*) FROM approval",
+            "SELECT count(*) FROM approval_use",
+        ] {
+            assert_eq!(count(sql), Some(0), "{sql}: nothing is inherited");
+        }
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN \
+                 ('approval_request_by_run_time', 'approval_request_by_binding', \
+                 'approval_request_third_denial_ends_its_run', \
+                 'run_fault_ends_its_run_on_its_third_denial')"
+            ),
+            Some(4)
+        );
+        let id = "a".repeat(64);
+        assert!(
+            tx.execute(
+                "INSERT INTO run_fault (run_id, fault, binding_sha256, denials, request_id, \
+                 faulted_ms) VALUES ('run_x', 'REPETITION', ?1, 3, ?1, 1)",
+                [&id],
+            )
+            .is_err(),
+            "no fault without its run, its request and its denials"
+        );
+        for (fault, denials) in [("FAILED", 3), ("REPETITION", 2), ("REPETITION", 4)] {
+            assert!(
+                tx.execute(
+                    "INSERT INTO run_fault (run_id, fault, binding_sha256, denials, request_id, \
+                     faulted_ms) VALUES ('run_x', ?1, ?2, ?3, ?2, 1)",
+                    rusqlite::params![fault, &id, denials],
+                )
+                .is_err(),
+                "{fault} after {denials} denials"
+            );
+        }
+        assert_eq!(verify_exact(&tx).ok(), Some(Ok(())));
+    }
+
+    /// M6.3.1: a version-16 migration that fails part-way -- the store holds
+    /// an object named like the fault record -- leaves the store at 15 with
+    /// none of version 16: one transaction, rolled back whole.
+    #[test]
+    fn a_version_16_migration_that_fails_midway_leaves_none_of_it() {
+        let Ok(conn) = Connection::open_in_memory() else {
+            unreachable!("in-memory SQLite")
+        };
+        let fifteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 15).collect();
+        {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                unreachable!("a transaction")
+            };
+            assert_eq!(migrate(&tx, 0, &fifteen).ok(), Some(15));
+            assert!(
+                tx.execute_batch("CREATE TABLE run_fault (x INTEGER) STRICT;")
+                    .is_ok()
+            );
+            assert!(tx.commit().is_ok());
+        }
+        {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                unreachable!("a transaction")
+            };
+            assert!(migrate(&tx, 15, MIGRATIONS).is_err(), "the step must fail");
+        }
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap_or(-1);
+        assert_eq!(version, 15, "the version did not move");
+        let added = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN \
+                 ('approval_request_by_run_time', 'approval_request_by_binding', \
+                 'approval_request_third_denial_ends_its_run')",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok();
+        assert_eq!(added, Some(0), "nothing of version 16 remains");
     }
 }
