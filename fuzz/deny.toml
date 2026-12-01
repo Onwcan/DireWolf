@@ -30,7 +30,15 @@ feature-depth = 1
 # ---------------------------------------------------------------------------
 [advisories]
 db-urls = ["https://github.com/rustsec/advisory-db"]
-ignore = []
+# The root deny.toml's exceptions, no more: the fuzz targets link the same
+# dwkd-authority, so the same reviewed advisory reaches this lockfile too
+# (CONTRIBUTING.md "Advisory exceptions"; the test that lists them checks both
+# files).  The fuzz build is the one nightly build: 4.1.3 compiles its AVX-512
+# code there, and age's x25519 calls still never reach it.
+ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "unreachable from DireWolf: age's x25519-dalek uses only the x-only Montgomery ladder and the basepoint table, never the affected AVX-512 point multiplication; no fixed release is accepted by any age release (CONTRIBUTING.md \"Advisory exceptions\")" },
+]
+unused-ignored-advisory = "deny"
 yanked = "deny"
 unmaintained = "workspace"
 

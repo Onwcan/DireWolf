@@ -368,7 +368,11 @@ CPU's `avx512ifma`/`avx512vl`, and the workspace builds on stable 1.98.1, so
 the affected code is not compiled in. It is not addressed here (the
 dependency baseline is frozen for this change): it needs its own reviewed
 change -- an upgrade path or a recorded `deny.toml` exception -- before the
-hosted `dependencies` check can pass.
+hosted `dependencies` check can pass. *Since 2026-12-01:* no upgrade path
+exists (the fix is 5.1.0, which no age release accepts), and the advisory is
+a recorded exception, unreachable from DireWolf through x25519-dalek's
+calls, that fails the gate once it no longer applies
+([CONTRIBUTING.md](../CONTRIBUTING.md) "Advisory exceptions").
 
 ## 24. Mutations
 

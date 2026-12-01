@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -157,6 +158,27 @@ def test_no_unsafe_block_exists_in_the_workspace() -> None:
 
 # --- supply-chain policy is declared where it is claimed to be -------------
 
+# Every advisory `cargo deny` is told to ignore, by id, with what it is. An
+# entry not listed here fails the tests below until it is reviewed, recorded in
+# CONTRIBUTING.md "Advisory exceptions" and listed; one that no longer matches a
+# locked crate fails `cargo deny` itself (`unused-ignored-advisory = "deny"`).
+# An empty mapping is the goal state.
+REVIEWED_ADVISORY_EXCEPTIONS = {
+    "RUSTSEC-2026-0620": "curve25519-dalek 4.1.3, reached only through age's x25519-dalek",
+}
+
+
+def _advisory_exceptions(policy: dict[str, Any]) -> dict[str, str]:
+    """The advisories a cargo-deny policy ignores, id -> reason. An entry
+    without a reason -- a bare id, or a blank reason -- is refused."""
+    found: dict[str, str] = {}
+    for entry in policy["advisories"]["ignore"]:
+        assert isinstance(entry, dict), f"{entry!r} is ignored without a reason"
+        reason = str(entry.get("reason", "")).strip()
+        assert reason, f"{entry.get('id')} is ignored without a reason"
+        found[str(entry["id"])] = reason
+    return found
+
 
 def test_cargo_deny_policy_declares_the_sections_we_rely_on() -> None:
     """`cargo-deny` is the single Rust supply-chain gate, so its configuration
@@ -170,8 +192,10 @@ def test_cargo_deny_policy_declares_the_sections_we_rely_on() -> None:
     policy = tomllib.loads((REPO_ROOT / "deny.toml").read_text(encoding="utf-8"))
 
     assert policy["advisories"]["yanked"] == "deny"
-    assert policy["advisories"]["ignore"] == [], (
-        "an advisory is being ignored; each entry needs a reviewer and a reason"
+    assert set(_advisory_exceptions(policy)) == set(REVIEWED_ADVISORY_EXCEPTIONS), (
+        "an advisory is being ignored without review; each entry needs a reviewer and a "
+        'reason, recorded in CONTRIBUTING.md "Advisory exceptions" and listed in '
+        "REVIEWED_ADVISORY_EXCEPTIONS"
     )
 
     licences = set(policy["licenses"]["allow"])
@@ -189,6 +213,43 @@ def test_cargo_deny_policy_declares_the_sections_we_rely_on() -> None:
 
     assert policy["sources"]["unknown-registry"] == "deny"
     assert policy["sources"]["unknown-git"] == "deny"
+
+
+def test_each_advisory_exception_is_reviewed_recorded_and_expires() -> None:
+    """An advisory exception is the one way past the advisory gate, so it is
+    held to what deny.toml says it needs: a reviewer and a reason. Both
+    policies -- the fuzz workspace links the same authority -- ignore exactly
+    the reviewed set, each entry with a reason that names its record, the
+    record in CONTRIBUTING.md names each one, and both policies fail on an
+    exception that no longer matches a locked crate, so none outlives its
+    reason.
+    """
+    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    _, marker, rest = contributing.partition("**Advisory exceptions.**")
+    assert marker, 'CONTRIBUTING.md has no "Advisory exceptions" record'
+    record = rest.split("\n\n", 1)[0]
+    for path in ("deny.toml", "fuzz/deny.toml"):
+        policy = tomllib.loads((REPO_ROOT / path).read_text(encoding="utf-8"))
+        exceptions = _advisory_exceptions(policy)
+        assert set(exceptions) == set(REVIEWED_ADVISORY_EXCEPTIONS), path
+        assert policy["advisories"].get("unused-ignored-advisory") == "deny", (
+            f"{path}: an exception that no longer applies must fail the gate"
+        )
+        for advisory, reason in exceptions.items():
+            assert "Advisory exceptions" in reason, f"{path}: {advisory}'s reason names no record"
+    for advisory in REVIEWED_ADVISORY_EXCEPTIONS:
+        assert advisory in record, f'{advisory} is not in CONTRIBUTING.md "Advisory exceptions"'
+
+
+def test_an_advisory_ignored_without_a_reason_is_refused() -> None:
+    """The check above rejects what it exists to reject."""
+    with pytest.raises(AssertionError, match="without a reason"):
+        _advisory_exceptions({"advisories": {"ignore": ["RUSTSEC-2026-0620"]}})
+    with pytest.raises(AssertionError, match="without a reason"):
+        _advisory_exceptions(
+            {"advisories": {"ignore": [{"id": "RUSTSEC-2026-0620", "reason": "  "}]}}
+        )
+    assert _advisory_exceptions({"advisories": {"ignore": []}}) == {}
 
 
 def test_cargo_audit_is_not_also_installed_or_invoked() -> None:

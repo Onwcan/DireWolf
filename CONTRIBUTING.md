@@ -273,6 +273,26 @@ can silently disagree.
 `cargo deny check` enforces licences, advisories, banned crates, duplicate
 versions and source registries. `pip-audit` covers the Python side.
 
+**Advisory exceptions.** The `ignore` list in `deny.toml` is the one way past
+the advisory gate, and it holds one entry. **RUSTSEC-2026-0620**
+(curve25519-dalek 4.1.3, published 2026-11-29): the AVX-512 backend can
+compute an Edwards or Ristretto multiplication by an attacker-chosen point
+incorrectly. DireWolf reaches the crate only as age 0.11.5 -> x25519-dalek
+2.0.1, in the authority (ADR-0046), and x25519-dalek calls two things: the
+x-only Montgomery ladder, which uses serial field arithmetic and no backend
+dispatch (the advisory names it unaffected), and fixed-base multiplication
+through the precomputed basepoint table. Neither reaches the vector backend,
+and neither takes an attacker-chosen point. 4.1.3 compiles its AVX-512 code
+only under a nightly compiler: the fuzz build, never the shipped one
+(`rust-toolchain.toml` pins stable). The fix is 5.1.0 alone, and no age
+release accepts it -- 0.12.1, measured and rejected above, still takes
+x25519-dalek 2 and so curve25519-dalek 4. The entry is in `deny.toml` and
+`fuzz/deny.toml`, each with its reason; both set `unused-ignored-advisory =
+"deny"`, so the entry fails the gate once age moves past curve25519-dalek 4
+and is removed then; `test_quality_gates` lists the reviewed ids and refuses
+any other. Reviewed 2026-12-01 against the advisory, the locked graph and the
+4.1.3 source; the reviewer is the maintainer who committed the entry.
+
 **A licence check is not attribution.** `cargo deny` answers whether a
 dependency's licence is on the allowlist; it does not produce, check or ship the
 notices those licences require when a binary is distributed. The project

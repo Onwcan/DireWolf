@@ -27,8 +27,27 @@ feature-depth = 1
 db-urls = ["https://github.com/rustsec/advisory-db"]
 # Any vulnerability, unmaintained crate or yanked version fails the build.
 # An exception is an entry in `ignore` below with a comment naming the reviewer
-# and the reason.  An empty `ignore` list is the goal state.
-ignore = []
+# and the reason.  An empty `ignore` list is the goal state.  Each exception is
+# recorded in CONTRIBUTING.md "Advisory exceptions" and listed, by id, in
+# tests/architecture/test_quality_gates.py; one that no longer matches a locked
+# crate fails the check (`unused-ignored-advisory`), so it cannot outlive its
+# reason.
+ignore = [
+    # RUSTSEC-2026-0620, curve25519-dalek 4.1.3: the AVX-512 backend can compute
+    # an Edwards or Ristretto multiplication by an attacker-chosen point
+    # incorrectly.  Reviewer: the maintainer who commits this entry; reviewed
+    # 2026-12-01 against the advisory, the locked graph and the 4.1.3 source.
+    # The crate is reached only as age 0.11.5 -> x25519-dalek 2.0.1 (ADR-0046),
+    # which calls the x-only Montgomery ladder (serial field arithmetic, no
+    # backend dispatch; the advisory names it unaffected) and fixed-base
+    # multiplication through the basepoint table -- never the vector backend,
+    # never an attacker-chosen point.  4.1.3 compiles the AVX-512 code only on
+    # a nightly compiler; the shipped build is stable (rust-toolchain.toml).
+    # The fix is 5.1.0 alone, and no age release accepts it (0.12.1 still takes
+    # x25519-dalek 2, i.e. curve25519-dalek 4).  Remove when age does.
+    { id = "RUSTSEC-2026-0620", reason = "unreachable from DireWolf: age's x25519-dalek uses only the x-only Montgomery ladder and the basepoint table, never the affected AVX-512 point multiplication; no fixed release is accepted by any age release (CONTRIBUTING.md \"Advisory exceptions\")" },
+]
+unused-ignored-advisory = "deny"
 yanked = "deny"
 unmaintained = "workspace"
 
