@@ -112,8 +112,10 @@ fn main() -> ExitCode {
 }
 
 /// `serve`. Exit codes: 2 a usage error, 3 an unsupported platform, 1 the
-/// server did not start, 4 it stopped because the store was poisoned. It does
-/// not return otherwise: it serves until the process is killed.
+/// server did not start, 4 it stopped because the store was poisoned -- even
+/// during an orderly stop. On `SIGTERM` or `SIGINT` it stops in order
+/// (ADR-0083): 0 when that stop was complete, 5 when it was not. It does not
+/// return otherwise; `SIGKILL` ends it where it stands.
 fn serve(args: &[String]) -> ExitCode {
     let config = match server::parse_serve_args(args) {
         Ok(config) => config,
@@ -124,9 +126,10 @@ fn serve(args: &[String]) -> ExitCode {
         }
     };
     match server::serve(&config) {
-        Ok(Stopped::Poisoned(reason)) => {
-            eprintln!("{NAME}: stopped serving: the authority store is poisoned: {reason}");
-            ExitCode::from(4)
+        Ok(stopped) => {
+            let (code, line) = stopped_status(&stopped);
+            eprintln!("{NAME}: {line}");
+            ExitCode::from(code)
         }
         Err(error @ ServeError::Unsupported(_)) => {
             eprintln!("{NAME} serve: {error}");
@@ -136,6 +139,34 @@ fn serve(args: &[String]) -> ExitCode {
             eprintln!("{NAME} serve: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// How a server that started and stopped exits, and what it says: 4 for a
+/// poisoned store (whatever stop was asked for); for the operator's stop, 0
+/// only if it was complete and 5 if it was not -- never 0 for a stop that
+/// could not account for every queued transport record.
+fn stopped_status(stopped: &Stopped) -> (u8, String) {
+    match stopped {
+        Stopped::Poisoned(reason) => (
+            4,
+            format!("stopped serving: the authority store is poisoned: {reason}"),
+        ),
+        Stopped::Requested(report) if report.complete() => (
+            0,
+            format!(
+                "stopped serving on request: complete ({} final transport count(s), {} parked \
+                 launch(es) left UNKNOWN)",
+                report.final_counts, report.abandoned_launches
+            ),
+        ),
+        Stopped::Requested(report) => (
+            5,
+            format!(
+                "stopped serving on request: INCOMPLETE -- not every queued transport record \
+                 could be accounted for within the stop's deadline ({report:?})"
+            ),
+        ),
     }
 }
 
@@ -197,7 +228,32 @@ fn help() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{NAME, help};
+    use super::{NAME, help, stopped_status};
+    use dwkd_authority::server::{StopReport, Stopped};
+    use dwkd_authority::state::PoisonReason;
+
+    #[test]
+    fn m6_3_2_only_a_complete_stop_exits_zero() {
+        let complete = StopReport {
+            acceptors_ended: true,
+            audit_closed: true,
+            worker_finished: true,
+            ..StopReport::default()
+        };
+        assert_eq!(stopped_status(&Stopped::Requested(complete)).0, 0);
+        let incomplete = StopReport {
+            unwritten: 1,
+            ..complete
+        };
+        let (code, line) = stopped_status(&Stopped::Requested(incomplete));
+        assert_eq!(code, 5);
+        assert!(line.contains("INCOMPLETE"), "{line}");
+        assert_eq!(
+            stopped_status(&Stopped::Poisoned(PoisonReason::StorageIo)).0,
+            4,
+            "a poisoned store is never an orderly stop"
+        );
+    }
 
     #[test]
     fn help_names_the_component_and_what_it_does_now() {

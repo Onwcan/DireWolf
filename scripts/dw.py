@@ -12854,6 +12854,497 @@ def task_approval_hardening_mutations() -> None:
     approval_hardening_review()
 
 
+# M6.3.2 (ADR-0083, Proposed): the authority's orderly stop. One
+# SHUTDOWN-EVIDENCE line per case, printed after its assertions, at its level:
+# `component` (the worker, its gate and limiter, and the server's own stop,
+# `settle`, on a real authority and store -- the queue's order chosen, never
+# raced), `in-process` (the approver endpoint and the evidence harness's door
+# on real sockets, stopped by that same `settle`) or `real-process` (the
+# released `dwkd-authority serve` and the operating system's signals). Each
+# carries the stop it shows: `complete`, `incomplete` (a stop reported as not
+# complete), `poisoned` (a poisoned store, nothing drained) or `killed` (SIGKILL,
+# no stop at all). Each case once, at its level, with its stop.
+SHUTDOWN_PREFIX = "SHUTDOWN-EVIDENCE "
+SHUTDOWN_SUITE = "authority-shutdown"
+SHUTDOWN_COMPONENT_FILTERS = (
+    "server::worker::stop_tests::",
+    "state::workload_route::tests::m6_3_2_",
+)
+SHUTDOWN_COMPONENT_TESTS = 14
+SHUTDOWN_PROCESS_TESTS = 6
+SHUTDOWN_CASES: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            # The worker's two cut-offs (ADR-0083 §2-§4).
+            "queued-event-written",
+            "no-suppression-no-final-count",
+            "multiple-queued-events",
+            "rate-limit-holds-during-drain",
+            "final-count-per-pending-class",
+            "no-double-count",
+            "cutoff-refuses-dispatch",
+            "cutoff-refuses-approver-request",
+            "cutoff-refuses-holder",
+            "cutoff-refuses-harness-work",
+            "event-behind-authority-work-written",
+            "job-in-hand-completes",
+            "poison-during-drain-fail-closed",
+            "event-after-finish-not-complete",
+            # The server's own stop, its worker held in a job (§5-§6).
+            "held-worker-queued-event-written",
+            "event-after-audit-cutoff-refused",
+            "queue-full-stop-completes",
+            "blocked-producer-released",
+            "deadline-expired-reported-incomplete",
+            "unwritten-record-not-complete",
+            # A parked launch at the stop (ADR-0052 §8, unchanged).
+            "parked-launch-dropped-unknown",
+        ),
+        "component",
+    ),
+    **dict.fromkeys(
+        (
+            "approver-refusals-written-at-stop",
+            "approver-endpoint-quiescent",
+            "runtime-violations-each-accounted",
+            "runtime-socket-removed",
+            "stop-with-non-reading-peer-bounded",
+            "stop-with-partial-frame-bounded",
+        ),
+        "in-process",
+    ),
+    **dict.fromkeys(
+        (
+            "sigterm-exit-0",
+            "sigterm-queued-records-written",
+            "sigterm-final-counts-both-endpoints",
+            "sigterm-sockets-removed",
+            "sigterm-chain-verified",
+            "restart-after-orderly-stop",
+            "sigint-exit-0",
+            "sigterm-under-backpressure-bounded",
+            "sigkill-not-drained",
+        ),
+        "real-process",
+    ),
+}
+# The stop each case shows; every other case's is `complete`. A `killed`
+# process is never an orderly stop, and only a real process can be killed.
+SHUTDOWN_STOPS: dict[str, str] = {
+    **dict.fromkeys(SHUTDOWN_CASES, "complete"),
+    "poison-during-drain-fail-closed": "poisoned",
+    "event-after-finish-not-complete": "incomplete",
+    "deadline-expired-reported-incomplete": "incomplete",
+    "unwritten-record-not-complete": "incomplete",
+    "sigkill-not-drained": "killed",
+}
+
+
+def require_shutdown_evidence(component: str, process: str) -> list[dict[str, object]]:
+    """M6.3.2's evidence, judged strictly: the component run exactly its 13
+    tests and the real-process run its 6, all passing (no zero-test filter,
+    nothing ignored or skipped); every case once, at its level -- a
+    component or in-process case is never labelled a real process -- and with
+    the stop it shows: a case whose stop is not complete is never reported
+    complete, and only a real process is ever `killed`."""
+    require_suite_count(component, "shutdown component", SHUTDOWN_COMPONENT_TESTS)
+    require_suite_count(process, "shutdown real-process", SHUTDOWN_PROCESS_TESTS)
+    records = require_approver_cases(
+        component + "\n" + process,
+        prefix=SHUTDOWN_PREFIX,
+        suite=SHUTDOWN_SUITE,
+        cases=SHUTDOWN_CASES,
+    )
+    for record in records:
+        case = str(record["case"])
+        stop = record.get("stop")
+        if stop != SHUTDOWN_STOPS[case]:
+            raise TaskError(
+                f"shutdown evidence: {case} reports the stop {stop!r}, not {SHUTDOWN_STOPS[case]!r}"
+            )
+        if stop == "killed" and record.get("level") != "real-process":
+            raise TaskError(f"shutdown evidence: {case} is a killed process but not a real one")
+    return records
+
+
+def task_authority_shutdown_evidence() -> None:
+    """M6.3.2's evidence (ADR-0083, Proposed): the worker's cut-offs and the
+    server's orderly stop on a real authority and store; the approver
+    endpoint and the evidence harness's door on real sockets; the released
+    `serve` under SIGTERM, SIGINT and SIGKILL. Every case once, at its level,
+    with the stop it shows. Linux: the server is Linux's.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the server is Linux's; run it in WSL2")
+    component = run_captured(
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "dwkd-authority",
+        "--lib",
+        "--",
+        "--nocapture",
+        *SHUTDOWN_COMPONENT_FILTERS,
+    )
+    process = run_captured(
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "dwkd-authority",
+        "--test",
+        "transport_shutdown",
+        "--",
+        "--nocapture",
+    )
+    records = require_shutdown_evidence(component, process)
+    levels: dict[str, int] = {}
+    stops: dict[str, int] = {}
+    for record in records:
+        levels[str(record["level"])] = levels.get(str(record["level"]), 0) + 1
+        stops[str(record["stop"])] = stops.get(str(record["stop"]), 0) + 1
+    print(
+        f"orderly stop: {len(records)} cases in {SHUTDOWN_COMPONENT_TESTS} + "
+        f"{SHUTDOWN_PROCESS_TESTS} tests, each once ("
+        + ", ".join(f"{level} {n}" for level, n in sorted(levels.items()))
+        + "; stops "
+        + ", ".join(f"{stop} {n}" for stop, n in sorted(stops.items()))
+        + ")"
+    )
+
+
+# M6.3.2 (ADR-0083, Proposed): each guard of the orderly stop weakened in
+# turn -- the worker's two cut-offs, the audit gate, the final count, the
+# stop's order and deadline, both accept loops, the signal thread, the exit
+# status, the sockets, the parked launches -- and PR #34's two transport
+# guards (the write deadline; connections served apart). Every mutant must be
+# KILLED by a named failing test; every file restored byte-identically.
+_M632_WORKER = "crates/dwkd-authority/src/server/worker.rs"
+_M632_SERVER = "crates/dwkd-authority/src/server/mod.rs"
+SHUTDOWN_MUTATIONS = (
+    (
+        "S01: the worker returns at the stop, its queue undrained (M6.3.1 §23's order)",
+        _M632_WORKER,
+        "            if self.shutdown.poisoned() {\n"
+        "                return self.ended(false, &parked);\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /// [`Job::Finish`]: every transport event the audit gate admitted was\n",
+        "            if self.shutdown.stopping() {\n"
+        "                return self.ended(false, &parked);\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /// [`Job::Finish`]: every transport event the audit gate admitted was\n",
+    ),
+    (
+        "S02: authority work still begun after the stop",
+        _M632_WORKER,
+        "                Ok(job) if self.shutdown.stopping() && "
+        "!matches!(job, Job::Audit(_)) => {\n",
+        "                Ok(job) if false && !matches!(job, Job::Audit(_)) => {\n",
+    ),
+    (
+        "S03: transport events refused at the authority cut-off too",
+        _M632_WORKER,
+        "                Ok(job) if self.shutdown.stopping() && "
+        "!matches!(job, Job::Audit(_)) => {\n",
+        "                Ok(job) if self.shutdown.stopping() => {\n",
+    ),
+    (
+        "S04: the final counts never written",
+        _M632_WORKER,
+        "            for summary in self.limiter.finish() {\n",
+        "            for summary in Vec::<TransportEvent>::new() {\n",
+    ),
+    (
+        "S05: a final count not cleared, so handed out twice",
+        _M632_WORKER,
+        "                let count = core::mem::take(&mut bucket.suppressed);\n",
+        "                let count = bucket.suppressed;\n",
+    ),
+    (
+        "S06: the rate limit lifted while the worker drains",
+        _M632_WORKER,
+        "                    if admission.write {\n",
+        "                    if admission.write || self.shutdown.stopping() {\n",
+    ),
+    (
+        "S07: a final count for a class that withheld nothing",
+        _M632_WORKER,
+        "                (count > 0).then_some(TransportEvent::FinalSuppressed {\n",
+        "                Some(TransportEvent::FinalSuppressed {\n",
+    ),
+    (
+        "S08: a final count not marked final",
+        "crates/dwkd-authority/src/state/transport.rs",
+        '                    .int("count", count)\n                    .text("window", "final"),\n',
+        '                    .int("count", count),\n',
+    ),
+    (
+        "S09: the audit gate admits after it closes",
+        _M632_WORKER,
+        "        if self.closed.load(Ordering::SeqCst) {\n",
+        "        if false {\n",
+    ),
+    (
+        "S10: closing the gate does not wait for senders in it",
+        _M632_WORKER,
+        "        while self.in_flight.load(Ordering::SeqCst) != 0 {\n",
+        "        while false {\n",
+    ),
+    (
+        "S11: Finish queued before the audit gate closes",
+        _M632_SERVER,
+        "    let audit_closed = handle.close_audit(deadline);\n"
+        "    let queued = handle.finish(deadline);\n",
+        "    let queued = handle.finish(deadline);\n"
+        "    let audit_closed = handle.close_audit(deadline);\n",
+    ),
+    (
+        "S12: the stop does not wake the accept loops",
+        _M632_SERVER,
+        "    for socket in sockets {\n"
+        "        let _ = std::os::unix::net::UnixStream::connect(socket);\n"
+        "    }\n",
+        "    let _ = sockets;\n",
+    ),
+    (
+        "S13: the runtime endpoint's accept loop ignores the stop",
+        _M632_SERVER,
+        "    for incoming in listener.incoming() {\n        if shutdown.stopping() {\n",
+        "    for incoming in listener.incoming() {\n        if false {\n",
+    ),
+    (
+        "S14: the approver endpoint's accept loop ignores the stop",
+        "crates/dwkd-authority/src/server/approver.rs",
+        "        if shutdown.stopping() {\n            return;\n        }\n",
+        "        if false {\n            return;\n        }\n",
+    ),
+    (
+        "S15: a poisoned store drains on",
+        _M632_WORKER,
+        "        self.reason().is_some()\n",
+        "        false\n",
+    ),
+    (
+        "S16: a stop with an unwritten record reported complete",
+        _M632_SERVER,
+        "        self.acceptors_ended && self.audit_closed && self.worker_finished && "
+        "self.unwritten == 0\n",
+        "        self.acceptors_ended && self.audit_closed && self.worker_finished\n",
+    ),
+    (
+        "S17: the stop waits past its deadline for the worker",
+        _M632_WORKER,
+        "        let ended = self.done.recv_timeout(left).ok()?;\n",
+        "        let ended = self.done.recv().ok()?;\n",
+    ),
+    (
+        "S18: the stop waits for every parked launch to end",
+        _M632_WORKER,
+        "                Ok(Job::Finish) => return self.finish(queue, &parked),\n",
+        "                Ok(Job::Finish) => {\n"
+        "                    while !parked.is_empty() {\n"
+        "                        self.collect(&mut parked);\n"
+        "                        std::thread::sleep(TICK);\n"
+        "                    }\n"
+        "                    return self.finish(queue, &parked);\n"
+        "                }\n",
+    ),
+    (
+        "S19: the runtime endpoint's socket left behind",
+        _M632_SERVER,
+        "    drop(bound);\n    let deadline = shutdown.deadline(STOP_DEADLINE);\n",
+        "    std::mem::forget(bound);\n    let deadline = shutdown.deadline(STOP_DEADLINE);\n",
+    ),
+    (
+        "S20: the response write deadline raised to an hour (PR #34)",
+        "crates/dwkd-authority/src/server/connection.rs",
+        "            write: Duration::from_secs(5),\n",
+        "            write: Duration::from_secs(3600),\n",
+    ),
+    (
+        "S21: connections served one at a time (PR #34)",
+        "crates/dwkd-authority/src/server/connection.rs",
+        "    fn run(&self, stream: &mut UnixStream, limits: Limits) {\n"
+        "        let accepted = Instant::now();\n",
+        "    fn run(&self, stream: &mut UnixStream, limits: Limits) {\n"
+        "        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());\n"
+        "        let _one = ONE.lock();\n"
+        "        let accepted = Instant::now();\n",
+    ),
+    (
+        "S22: the signal thread never asks the server to stop",
+        "crates/dwkd-authority/src/server/signals.rs",
+        "                shutdown.request_stop();\n",
+        "                let _ = &shutdown;\n",
+    ),
+    (
+        "S23: SIGTERM not blocked: it ends the process where it stands",
+        "crates/dwkd-authority/src/server/signals.rs",
+        "    signals.add(Signal::SIGTERM);\n",
+        "",
+    ),
+    (
+        "S24: an incomplete stop exits 0",
+        "crates/dwkd-authority/src/main.rs",
+        "        Stopped::Requested(report) if report.complete() => (\n",
+        "        Stopped::Requested(report) if true => (\n",
+    ),
+    (
+        "S25: a sender looks at the gate before it is counted in it",
+        _M632_WORKER,
+        "        self.in_flight.fetch_add(1, Ordering::SeqCst);\n"
+        "        let passing = Passing(self);\n"
+        "        if self.closed.load(Ordering::SeqCst) {\n"
+        "            self.late.fetch_add(1, Ordering::SeqCst);\n"
+        "            return None;\n"
+        "        }\n"
+        "        Some(passing)\n",
+        "        if self.closed.load(Ordering::SeqCst) {\n"
+        "            self.late.fetch_add(1, Ordering::SeqCst);\n"
+        "            return None;\n"
+        "        }\n"
+        "        self.in_flight.fetch_add(1, Ordering::SeqCst);\n"
+        "        let passing = Passing(self);\n"
+        "        Some(passing)\n",
+    ),
+    (
+        "S26: the evidence parser takes a mislabelled stop",
+        "scripts/dw.py",
+        "        if stop != SHUTDOWN_STOPS[case]:\n",
+        "        if False:\n",
+    ),
+    (
+        "S27: the evidence parser takes a suite that ran no test",
+        "scripts/dw.py",
+        '    require_suite_count(component, "shutdown component", SHUTDOWN_COMPONENT_TESTS)\n',
+        "",
+    ),
+    (
+        "S28: the stop's deadline counted from when it was reached, not asked for",
+        _M632_WORKER,
+        "        *self.since.get_or_init(Instant::now) + limit\n",
+        "        Instant::now() + limit\n",
+    ),
+)
+SHUTDOWN_EVIDENCE_DIR = ROOT / "target" / "m6-3-2-evidence"
+SHUTDOWN_RECORD_SCHEMA = "direwolf.m6-3-2.mutation-review"
+SHUTDOWN_RECORD_TESTS = (
+    "tests/architecture/test_m6_3_2_shutdown.py::test_a_sender_is_counted_before_it_looks",
+    "tests/architecture/test_m6_3_2_shutdown.py::test_the_parser_refuses_every_false_report",
+)
+
+
+def _shutdown_record() -> None:
+    """The record tests as a detector (M6.3.2): BLOCKED, never passed, when
+    they cannot run; KILLED when any fails."""
+    result = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--frozen",
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            *SHUTDOWN_RECORD_TESTS,
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=C3_STAGE_LIMIT,
+        check=False,
+    )
+    if result.returncode == 0:
+        passed = re.search(r"(\d+) passed", result.stdout)
+        if passed is None or int(passed.group(1)) < len(SHUTDOWN_RECORD_TESTS):
+            raise TaskError("NOT EXERCISED: the record tests did not all run")
+        return
+    failed = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("FAILED ")]
+    if not failed:
+        raise TaskError(f"BLOCKED: the record tests did not run: {result.stdout[-400:]}")
+    raise TaskError(f"record test failed: {', '.join(failed)}")
+
+
+def _shutdown_stages() -> tuple[MutationStage, ...]:
+    """The review's detectors, cheapest first: the worker's, the signal
+    thread's and the transport record's unit tests with the stop's component
+    and route tests; the binary's exit status; the real process under its
+    signals; PR #34's stress suite; then the record tests."""
+    return (
+        MutationStage(
+            "shutdown-authority",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "dwkd-authority",
+                "--lib",
+                "--",
+                "server::worker::",
+                "server::signals::",
+                "state::transport::",
+                "state::workload_route::tests::m6_3_2_",
+            ),
+        ),
+        MutationStage(
+            "shutdown-binary",
+            ("cargo", "test", "--locked", "-p", "dwkd-authority", "--bin", "dwkd-authority"),
+        ),
+        MutationStage(
+            "shutdown-process",
+            ("cargo", "test", "--locked", "-p", "dwkd-authority", "--test", "transport_shutdown"),
+        ),
+        MutationStage(
+            "shutdown-stress",
+            ("cargo", "test", "--locked", "-p", "dwkd-authority", "--test", "transport_stress"),
+        ),
+        MutationStage("shutdown-record", evidence=_shutdown_record),
+    )
+
+
+def shutdown_review(
+    mutations: Sequence[tuple[str, str, str, str]] = SHUTDOWN_MUTATIONS,
+    *,
+    root: Path | None = None,
+    tests: Callable[..., SuiteRun] = run_tests,
+) -> dict[str, object]:
+    """M6.3.2's mutation review, as M6.3.1's: see `_finding_review`."""
+    return _finding_review(
+        ("M6.3.2", "0083", "authority-shutdown-mutations", SHUTDOWN_RECORD_SCHEMA),
+        "orderly stop",
+        mutations,
+        stages=_shutdown_stages(),
+        build=("cargo", "build", "--locked", "-p", "dwkd-authority"),
+        directory=SHUTDOWN_EVIDENCE_DIR if root is None else root,
+        tests=tests,
+    )
+
+
+def task_authority_shutdown_mutations() -> None:
+    """Weaken each guard of M6.3.2's orderly stop in turn (ADR-0083,
+    Proposed), and PR #34's two transport guards; the tests must catch every
+    one.
+
+    The unmutated baseline must pass first; every file is restored
+    byte-identically whatever happens, and checked; the record is kept in
+    target/m6-3-2-evidence/. Linux, local, and never run beside another build.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the server is Linux's; run it in WSL2")
+    shutdown_review()
+
+
 # M5d.3 (ADR-0052 §7): a sandboxed `process.exec` that consumes a credential.
 SECRET_SANDBOX_BROKER_TESTS = (
     "linux::a_descriptor_secret_reaches_the_program_on_descriptor_three_and_nowhere_else",
@@ -19470,6 +19961,8 @@ TASKS = {
     "approver-operations-mutations": task_approver_operations_mutations,
     "approval-hardening-evidence": task_approval_hardening_evidence,
     "approval-hardening-mutations": task_approval_hardening_mutations,
+    "authority-shutdown-evidence": task_authority_shutdown_evidence,
+    "authority-shutdown-mutations": task_authority_shutdown_mutations,
     "sandbox-neighbour-mutations": task_sandbox_neighbour_mutations,
     "sandbox-secret-evidence": task_sandbox_secret_evidence,
     "sandbox-secret-mutations": task_sandbox_secret_mutations,

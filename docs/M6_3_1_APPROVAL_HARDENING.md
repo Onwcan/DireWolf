@@ -348,7 +348,11 @@ Found by the validation and corrected:
   rate-limited and summarised by design (ADR-0041), not a complete log, and
   no approval decision or revocation depends on one -- those are written in
   the registry's own transaction before the answer. Recorded here, not
-  changed.
+  changed. *Since 2026-12-01:* reproduced at the baseline and closed by
+  M6.3.2 ([M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md),
+  ADR-0083, Proposed): the server's own stop -- `SIGTERM` to `serve`, and
+  `Served::stop` -- now writes or counts every transport record already
+  queued, and the test harness's hand-settling is replaced by it.
 - **Downgrade fixtures that predate schema 16.** Three integration tests
   (`resource_workspace.rs`, `state_ownership.rs`) and the crash children's
   migration case make an older store by dropping the registry's tables; they
@@ -602,4 +606,40 @@ WORKING-TREE DELIVERY: COMPLETE (unstaged onto 481a970)
 COMMIT CREATED: NO
 PUSH PERFORMED: NO
 BRANCH CREATED OR SWITCHED: NO
+```
+
+## 29. Follow-up, 2026-12-01: hosted-verified and accepted
+
+The sections above, the final status among them, are M6.3.1 as it was
+delivered on 2026-11-29; this one records what has happened since.
+
+- **Committed** as `2a3543c`. Its CI run 46311279185 passed every job but
+  `dependencies` (and the aggregate that requires it): RUSTSEC-2026-0620,
+  §23, made a reviewed exception by `cc917f6`. This change's evidence was
+  complete in that run, and passed again at `01c373b` (CI #237, run
+  46668349455, attempt 2, 33 of 33; its evidence jobs those of attempt 1):
+  - `authority boundary`: approval hardening, 57 cases in 22 tests, each once
+    (component 54, end-to-end-fake-broker 3); the revocation identities, 9
+    cases across four genuine identities; the approver identities, 11 cases;
+    the registry, 34 cases; the real-process crash matrix, 56 cases, each a
+    process killed at its window and recovered by another.
+  - `sandbox workload`: the production hardening, 11 cases -- 3 through a
+    real OCI environment, 8 in the released serve, broker and trusted client
+    where nothing ran -- across three identities; M6.3's production approval,
+    7 cases, real OCI.
+- **ADR-0082 accepted, 2026-12-01**, OD-1 to OD-9 as written, on the owner's
+  authorization; ADR-0081 with it, its OD-3 and OD-4 as this record answers
+  them. Both digests are recorded.
+- **§23's stop limitation** is closed by M6.3.2
+  ([M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md)).
+- **§28's closeout**: items 1 to 4 are done; item 5, the records brought to
+  the closed state together, waits for M6.3.2's own CI run.
+
+```
+M6.3.1 HOSTED EVIDENCE: VERIFIED (CI run 46311279185 at 2a3543c; CI #237 at 01c373b)
+APPROVAL FATIGUE DEFENSE: PASS
+REVOCATION INTEGRATION: PASS
+ADR-0081: ACCEPTED (OD-3, OD-4 answered by ADR-0082)
+ADR-0082: ACCEPTED (OD-1 to OD-9)
+M6.3 FORMAL CLOSEOUT: PENDING M6.3.2'S HOSTED VERIFICATION
 ```

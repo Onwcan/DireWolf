@@ -2038,6 +2038,131 @@ mod binding;
 #[path = "approval_route_tests.rs"]
 mod approval;
 
+/// M6.3.2 (ADR-0083, ADR-0052 §8): a launch still running when the server
+/// stops in order is dropped by the worker -- never waited for, never
+/// started again, its connection answered "stopped" -- and is `UNKNOWN` at
+/// the next start, its environment destroyed: the stop adds no ending of
+/// its own, and admits no effect.
+#[test]
+fn m6_3_2_a_launch_parked_at_the_stop_is_dropped_unknown_and_never_run_again() {
+    let mut fx = fixture();
+    let run = fx.run("r1", &[GRANT]);
+    let environment = fx.ready(&run);
+    // The workload runs on for longer than any stop would wait.
+    fx.fake.running(1_000_000);
+    let message = fx.message(
+        &run,
+        5,
+        "direwolf.tool.invoke",
+        Some("p1"),
+        &format!(r#"{{"process_exec":{}}}"#, call(FIXTURE, &[])),
+    );
+    let caller = fx.caller.unwrap();
+    let worker = crate::server::testing::worker(fx.authority().handle().unwrap());
+    let answered = worker.dispatch(caller, message);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while fx.fake.asked_for("workload.start").is_empty() {
+        assert!(std::time::Instant::now() < deadline, "never started");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let started = std::time::Instant::now();
+    let report = worker.stop();
+    assert!(report.complete(), "{report:?}");
+    assert_eq!(report.abandoned_launches, 1, "dropped, not waited for");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "the stop did not wait for the workload"
+    );
+    assert_eq!(
+        answered
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap(),
+        None,
+        "its connection reads the server as stopped"
+    );
+    assert_eq!(fx.fake.asked_for("workload.start").len(), 1, "started once");
+    fx.restart(Some(IMAGE));
+    assert_eq!(
+        fx.one("SELECT state FROM workload WHERE idempotency_key = 'p1'"),
+        "UNKNOWN"
+    );
+    assert_eq!(
+        fx.one(&format!(
+            "SELECT state || ':' || failure FROM environment WHERE environment_id = '{}'",
+            environment.as_str()
+        )),
+        "DESTROYED:WORKLOAD_INTERRUPTED"
+    );
+    assert_eq!(
+        fx.fake.asked_for("workload.start").len(),
+        1,
+        "never started again"
+    );
+    shutdown_evidence("parked-launch-dropped-unknown", "UNKNOWN-never-rerun");
+}
+
+/// One M6.3.2 evidence line (`make authority-shutdown-evidence`), printed
+/// after the case's assertions: the real worker on a real authority and
+/// store, its broker a fake one -- `component`, a complete stop.
+fn shutdown_evidence(case: &str, outcome: &str) {
+    println!(
+        "SHUTDOWN-EVIDENCE {{\"suite\":\"authority-shutdown\",\"case\":\"{case}\",\"level\":\
+         \"component\",\"stop\":\"complete\",\"outcome\":\"{outcome}\"}}"
+    );
+}
+
+/// M6.3.2 (ADR-0083 §2-§3): a connection's request and a new connection's
+/// holder, queued while the worker is in a job and the stop already asked
+/// for, are taken after the cut-off and refused unbegun: no launch started,
+/// no lease, no holder; the request's connection reads the server as stopped.
+#[test]
+fn m6_3_2_a_request_and_a_holder_queued_behind_the_stop_are_refused_unbegun() {
+    let mut fx = fixture();
+    let run = fx.run("r1", &[GRANT]);
+    fx.ready(&run);
+    let message = fx.message(
+        &run,
+        5,
+        "direwolf.tool.invoke",
+        Some("c1"),
+        &format!(r#"{{"process_exec":{}}}"#, call(FIXTURE, &[])),
+    );
+    let caller = fx.caller.unwrap();
+    let subject = AuthenticatedSubject::unix_uid(fx.runtime);
+    let worker = crate::server::testing::worker(fx.authority().handle().unwrap());
+    let release = worker.hold();
+    worker.request_stop();
+    let dispatched = worker.queue_dispatch(caller, message);
+    let connected = worker.queue_connect(subject);
+    let _ = release.send(());
+    let report = worker.stop();
+    assert!(report.complete(), "{report:?}");
+    assert!(
+        dispatched
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap()
+            .is_err(),
+        "the request was answered as stopped, not dispatched"
+    );
+    assert!(
+        connected
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .is_err(),
+        "no holder was minted"
+    );
+    assert!(
+        fx.fake.asked_for("workload.start").is_empty(),
+        "nothing started"
+    );
+    assert_eq!(
+        fx.count("SELECT count(*) FROM workload WHERE idempotency_key = 'c1'"),
+        0,
+        "no intent recorded"
+    );
+    shutdown_evidence("cutoff-refuses-dispatch", "STOPPED");
+    shutdown_evidence("cutoff-refuses-holder", "none");
+}
+
 /// M6.3: the approver endpoint's operations -- list, show, decide -- on the
 /// real registry, and through the real endpoint and worker.
 #[path = "approver_route_tests.rs"]

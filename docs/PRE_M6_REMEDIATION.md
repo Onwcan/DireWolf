@@ -92,12 +92,15 @@ platforms.
   (M6.2's approval registry), accepted 2026-11-27, in the plan and
   [M6_2_IMPLEMENTATION.md](M6_2_IMPLEMENTATION.md);
   [ADR-0081](adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md)
-  (M6.3's approver endpoint operations and client), Proposed, in the plan and
-  [M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md);
+  (M6.3's approver endpoint operations and client), accepted 2026-12-01, in
+  the plan and [M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md);
   [ADR-0082](adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md)
   (M6.3.1's request rate, repetition fault and the grantor's revocation),
-  Proposed, in the plan and
-  [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md). ADR-0064 (F-02), this
+  accepted 2026-12-01, in the plan and
+  [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md);
+  [ADR-0083](adr/0083-the-authoritys-orderly-stop.md) (M6.3.2's orderly
+  stop), Proposed, in the plan and
+  [M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md). ADR-0064 (F-02), this
   ledger's, was accepted on 2026-11-27, as written, on hosted evidence from
   CI #201 to CI #228: M6.2's revocation and run- and lease-end races (CI
   #227) and M6.2.1's lease takeover against an open approval and the

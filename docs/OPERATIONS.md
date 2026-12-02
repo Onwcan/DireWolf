@@ -206,7 +206,7 @@ not a human's
 accepted).
 
 Since M6.3 ([ADR-0081](adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md),
-Proposed; [M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md)) the endpoint
+accepted; [M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md)) the endpoint
 answers the trusted approver client, run as that approver uid:
 
 ```sh
@@ -226,7 +226,7 @@ environment, a credential, `fs.delete`, a standing grant -- still denies. If
 set changes only with a restart.
 
 Since M6.3.1 ([ADR-0082](adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md),
-Proposed; [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)):
+accepted; [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)):
 
 ```sh
 direwolf approve revoke --socket /run/dw-approve/approver.sock <REQUEST_ID>
@@ -246,6 +246,28 @@ as before, with no new request), and **a binding an approver denies three
 times in a run ends that run** -- its environment is destroyed, its later
 launches are refused, and `run.faulted` is recorded. An unanswered request
 that expires counts as nothing and ends nothing.
+
+### Stopping the authority
+
+`SIGTERM` or `SIGINT` (a service manager's stop, or Ctrl-C) stops `serve` in
+order ([ADR-0083](adr/0083-the-authoritys-orderly-stop.md), Proposed;
+[M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md)):
+no new connection is accepted and no new request is begun; a request already
+being decided ends as it would have; the transport records already queued are
+written, each rate-limited class's withheld records counted in one
+`transport.audit_suppressed` record marked `window: final`; both sockets are
+removed. A launch still running is not waited for: it is `UNKNOWN` at the
+next start and its environment destroyed then. It takes at most 30 seconds:
+
+| exit | means |
+|---|---|
+| 0 | stopped on request, completely: `stopped serving on request: complete` |
+| 5 | stopped on request, not completely within 30 s (the line says what was left) |
+| 4 | the store was poisoned -- even during a requested stop; nothing more was recorded |
+
+A second signal changes nothing. `SIGKILL` (or a power loss) ends the process
+where it stands: whatever was only queued in memory is lost, the socket file
+stays behind, and the next start removes it and recovers the store.
 
 ## 5. What the daemons say
 
@@ -345,8 +367,9 @@ rule `operator-egress-ceiling`.
   identities, writes the files and passes the flags above.
 - The agent runtime and its command line (M8-M17); approvals beyond M6.3's
   A1 sandboxed `process.exec` -- standing grants (M6.4), a presence factor
-  (none in M6), revocation by an approver (ADR-0081 OD-4) -- and budgets
-  (M6.5); model providers and model egress (M7); host execution (M6.6).
+  (none in M6), revocation by any approver but the grantor (ADR-0082 OD-4)
+  -- and budgets (M6.5); model providers and model egress (M7); host
+  execution (M6.6).
 - Model search and download (ADR-0072 OM-2, after M7).
 - Per-environment uid remapping (F-05, blocked on the runtime); the broker's
   posture in the authority's record (protocol 13, deferred); Landlock (with

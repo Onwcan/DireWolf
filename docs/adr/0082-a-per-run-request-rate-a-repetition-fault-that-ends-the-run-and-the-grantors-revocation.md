@@ -1,6 +1,6 @@
 # ADR-0082: Approval fatigue and revocation -- a per-run request rate, a repetition fault that ends the run, and the grantor's revocation at the approver endpoint
 
-**Status:** Proposed · **Date:** 2026-11-29 (proposed for M6.3.1; built and reviewed locally 2026-11-29, not committed; hosted evidence pending; nothing here is accepted) · **Builds on:** [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (the registry, its request lifecycle, its bounds and its clock), [ADR-0081](0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) (the approver endpoint's operations and the trusted client; Proposed), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (the gate every end of authority passes), [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 (the endpoint's closed vocabulary), [ADR-0077](0077-the-approval-channel-is-the-approver-endpoint-and-an-approver-uid-is-a-principal-not-a-person.md) and [ADR-0078](0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md) (A1 and A2, as written) · **Would amend (on acceptance):** [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 (the vocabulary gains one operation, `approver.revoke`, an attenuation only); [ADR-0039](0039-durable-authority-state.md) (store schema 16) · **Would refine (on acceptance):** [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) §3 (a request is also bounded by its run's rate; a binding's third denial ends its run) and §8 (an approval's end by its grantor); [ADR-0081](0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) §1, §13 and §14, answering its OD-3 and OD-4 · **Leaves unchanged:** DWKP and every runtime operation, the private broker protocol, the binding, ADR-0078's classes, the approver protocol's version (1) and every message it already had, every accepted decision
+**Status:** Accepted · **Date:** 2026-12-01 (proposed 2026-11-29 for M6.3.1; committed as `2a3543c`, whose CI run 46311279185 passed every job but `dependencies` -- RUSTSEC-2026-0620, published during the validation and a reviewed exception since `cc917f6` -- and the aggregate that requires it, this record's evidence complete there: approval hardening, 57 cases in 22 tests; the revocation identities, 9 cases across four identities; the production hardening, 11 cases (3 real OCI, 8 real production, nothing run); the real-process crash matrix, 56 cases; the same cases again in CI #237 (run 46668349455, attempt 2, 33 of 33 at `01c373b`; its evidence jobs those of attempt 1); accepted 2026-12-01, OD-1 to OD-9 as written) · **Builds on:** [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (the registry, its request lifecycle, its bounds and its clock), [ADR-0081](0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) (the approver endpoint's operations and the trusted client), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (the gate every end of authority passes), [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 (the endpoint's closed vocabulary), [ADR-0077](0077-the-approval-channel-is-the-approver-endpoint-and-an-approver-uid-is-a-principal-not-a-person.md) and [ADR-0078](0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md) (A1 and A2, as written) · **Amends:** [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 (the vocabulary gains one operation, `approver.revoke`, an attenuation only); [ADR-0039](0039-durable-authority-state.md) (store schema 16) · **Refines:** [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) §3 (a request is also bounded by its run's rate; a binding's third denial ends its run) and §8 (an approval's end by its grantor); [ADR-0081](0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) §1, §13 and §14, answering its OD-3 and OD-4 · **Leaves unchanged:** DWKP and every runtime operation, the private broker protocol, the binding, ADR-0078's classes, the approver protocol's version (1) and every message it already had, every accepted decision
 
 > **A run may record at most sixteen approval requests in any sixty
 > seconds, whatever they bind; a binding an approver has explicitly denied
@@ -13,7 +13,7 @@
 
 ## Context
 
-M6.3 (ADR-0081, Proposed; committed `acfc9c0`, hosted-verified at
+M6.3 (ADR-0081, accepted 2026-12-01; committed `acfc9c0`, hosted-verified at
 `481a970`, CI #231) built the approver endpoint's list, show and decide and
 the first production A1 approval. Two requirements stayed incomplete:
 
@@ -346,25 +346,28 @@ protocol.
 
 - **OD-1** The request rate as §2: 16 per run per rolling 60 s on the
   registry's clock, every recorded request counted whatever its state,
-  constants with no override.
+  constants with no override. **Accepted 2026-12-01.**
 - **OD-2** The repetition fault as §3-§4: the third committed explicit
   denial of one binding in one run ends the run `REAPED` with a `run_fault`
   record, its environment destroyed as a release's; expiry never counts; no
-  suspension.
+  suspension. **Accepted 2026-12-01.**
 - **OD-3** The ordering as §5: every `DENY` and every revocation enters
   ADR-0064's ending section before its transaction; the fault and the
-  revocation require it.
+  revocation require it. **Accepted 2026-12-01.**
 - **OD-4** Revocation by the grantor alone, as §6-§7, `NOT_REVOCABLE` on a
-  repeat.
+  repeat. **Accepted 2026-12-01.**
 - **OD-5** The protocol as §9: version 1, `approver.revoke` added, existing
   messages unchanged; ADR-0067 §7's vocabulary amended by one attenuating
-  operation.
+  operation. **Accepted 2026-12-01.**
 - **OD-6** The client as §10: `revoke <code>` on a terminal, nothing else.
-- **OD-7** Store schema 16 as §8.
-- **OD-8** The audit as §11.
+  **Accepted 2026-12-01.**
+- **OD-7** Store schema 16 as §8. **Accepted 2026-12-01**, as built and
+  verified; the acceptance adds no migration.
+- **OD-8** The audit as §11. **Accepted 2026-12-01.**
 - **OD-9** Hosted evidence before acceptance: the revocation identities in
   `authority boundary` and the production revocation and fatigue in
-  `sandbox workload`, each case named.
+  `sandbox workload`, each case named. **Accepted 2026-12-01, on CI run
+  46311279185's and CI #237's named cases.**
 
 These answer ADR-0081's OD-3 (fatigue) and OD-4 (revocation); that record's
 OD-1, OD-2 and OD-5 to OD-8 are unchanged by this one.
@@ -372,6 +375,14 @@ OD-1, OD-2 and OD-5 to OD-8 are unchanged by this one.
 ## Evidence
 
 Local, 2026-11-29 (WSL2, Linux): see
-[M6_3_1_APPROVAL_HARDENING.md](../M6_3_1_APPROVAL_HARDENING.md). Hosted:
-pending the owner's commit; this record stays Proposed until the owner
-accepts it after that run.
+[M6_3_1_APPROVAL_HARDENING.md](../M6_3_1_APPROVAL_HARDENING.md). Hosted, at
+`2a3543c` (CI run 46311279185) and again at `01c373b` (CI #237, run
+46668349455, attempt 2; its evidence jobs those of attempt 1): approval
+hardening, 57 cases in 22 tests (component 54, end-to-end-fake-broker 3);
+the revocation identities, 9 cases across four genuine identities; the
+production hardening, 11 cases -- 3 through a real OCI environment, 8 in the
+released serve, broker and trusted client where nothing ran -- across three
+identities; the real-process crash matrix, 56 cases. Accepted 2026-12-01 by
+the owner, OD-1 to OD-9 as written
+([M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](../M6_3_2_SHUTDOWN_AUDIT_HARDENING.md)
+§20).

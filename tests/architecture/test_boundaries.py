@@ -598,15 +598,46 @@ def test_nix_is_named_only_by_the_launch_helper_and_the_peer_readers(
     in the broker outside `peer.rs` and the launch helper, is a finding.
     The fixture's `server/peer.rs`, `peer.rs` and `process/helper.rs` name it
     and are NOT findings, which proves the exemptions name those files; a
-    `use nix as _;` acknowledgement is not a finding either."""
+    `use nix as _;` acknowledgement is not a finding either. M6.3.2
+    (ADR-0083): the signal thread's `server/signals.rs` names it and is not a
+    finding; a signal mask in `server/signal_elsewhere.rs` is."""
     rule = "TX043-nix-only-in-the-launch-helper-and-the-peer-readers"
     assert rule in violation_rules
     findings = _findings(rule)
     assert {(p, line) for p, line, _ in findings} == {
         ("crates/dwkd-authority/src/peer_elsewhere.rs", 7),
+        ("crates/dwkd-authority/src/server/signal_elsewhere.rs", 5),
+        ("crates/dwkd-authority/src/server/signal_elsewhere.rs", 6),
         ("crates/dwkd-broker/src/process/shell.rs", 29),
     }, findings
     assert all("as _" not in m for _, _, m in findings)
+
+
+def test_the_operator_stop_is_taken_in_one_place(violation_rules: list[str]) -> None:
+    """TX075 (M6.3.2, ADR-0083): a signal mask or wait outside the signal
+    thread's file is a finding, whatever crate it comes from; the fixture's
+    `server/signals.rs`, which blocks the signals, is not -- the exemption
+    names that one file."""
+    rule = "TX075-the-operator-stop-is-taken-in-one-place"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/server/signal_elsewhere.rs", 5),
+        ("crates/dwkd-authority/src/server/signal_elsewhere.rs", 7),
+    }
+
+
+def test_the_signal_thread_touches_no_authority_state(violation_rules: list[str]) -> None:
+    """TX076 (M6.3.2, ADR-0083): the signal thread's file naming the
+    authority's state or audit, or any of `nix` but its signal mask, is a
+    finding on each line that does; its comment naming them is not, nor is
+    its `nix::sys::signal` line."""
+    rule = "TX076-the-signal-thread-touches-no-authority-state"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/server/signals.rs", 6),
+        ("crates/dwkd-authority/src/server/signals.rs", 9),
+        ("crates/dwkd-authority/src/server/signals.rs", 10),
+    }
 
 
 def test_a_stored_executable_identity_is_read_in_one_module(
@@ -1303,6 +1334,8 @@ def test_the_required_boundary_rules_are_all_declared() -> None:
         "TX072-only-the-registry-records-a-runs-repetition-fault",
         "TX073-only-the-approver-protocol-reaches-a-revocation",
         "TX074-the-fatigue-bounds-are-the-registrys-own",
+        "TX075-the-operator-stop-is-taken-in-one-place",
+        "TX076-the-signal-thread-touches-no-authority-state",
         "DEP001-no-agent-framework-dependency",
         "DEP002-runtime-has-no-transport-dependency",
         "RS001-authority-depends-on-nothing-in-tree",

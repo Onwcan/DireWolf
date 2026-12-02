@@ -12,7 +12,8 @@ the mutation table:
 * **The inventories are the tests' own lines** -- the route tests', the
   production test's and the identity test's -- and the suite is its tests.
 * **The bounds are constants**, the protocol still version 1, and the record
-  -- ADR-0082 -- Proposed, indexed, counted and not accepted.
+  -- ADR-0082, accepted 2026-12-01 with ADR-0081 -- indexed, counted and
+  digested, each decision marked accepted on its named hosted evidence.
 """
 
 from __future__ import annotations
@@ -195,24 +196,36 @@ def test_the_bounds_are_constants_and_the_protocol_is_still_version_one() -> Non
 
 
 @pytest.mark.parametrize("decision", [f"OD-{n}" for n in range(1, 10)])
-def test_adr_0082_is_proposed_and_names_each_decision(decision: str) -> None:
+def test_adr_0082_is_accepted_and_names_each_decision_accepted(decision: str) -> None:
+    """ADR-0082, accepted 2026-12-01 (M6.3.2), OD-1 to OD-9 as written, on
+    its hosted evidence; each decision's text kept, each marked accepted."""
     text = _read(ADR)
     assert text.startswith("# ADR-0082:")
-    assert re.search(r"^\*\*Status:\*\* Proposed · ", text, re.M)
-    assert "nothing here is accepted" in text
+    assert re.search(r"^\*\*Status:\*\* Accepted · \*\*Date:\*\* 2026-12-01 ", text, re.M)
+    assert "nothing here is accepted" not in text
     assert f"**{decision}**" in text, decision
+    decisions = text[text.index("## Owner decisions") : text.index("## Evidence")]
+    item = decisions[decisions.index(f"**{decision}**") :]
+    item = item[: item.index("\n- ")] if "\n- " in item else item
+    assert "**Accepted 2026-12-01" in item, decision
+    # The hosted evidence the acceptance rests on, named.
+    for evidence in ("46311279185", "46668349455", "57 cases in 22 tests", "56 cases"):
+        assert evidence in text, evidence
 
 
-def test_adr_0082_is_indexed_counted_and_not_accepted() -> None:
+def test_adr_0082_is_indexed_counted_and_accepted_with_adr_0081() -> None:
     index = _read(REPO_ROOT / "docs" / "adr" / "README.md")
     assert re.search(
-        r"^\| \[0082\]\(0082-[^)]+\.md\) \| .*\(\*\*Proposed\*\*; M6\.3\.1\)", index, re.M
+        r"^\| \*\*\[0082\]\(0082-[^)]+\.md\)\*\* \| .*accepted 2026-12-01, OD-1 to OD-9 \|$",
+        index,
+        re.M,
     )
+    assert re.search(r"^\| \*\*\[0081\]\(0081-[^)]+\.md\)\*\* \| ", index, re.M)
     accepted = _read(REPO_ROOT / "docs" / "adr" / "accepted.sha256")
-    assert "0082-" not in accepted
-    assert "0081-" not in accepted
+    assert "0082-" in accepted
+    assert "0081-" in accepted
     readme = _read(REPO_ROOT / "README.md")
-    count = "83 architecture decision records (0000" + chr(0x2013) + "0082)"
+    count = "84 architecture decision records (0000" + chr(0x2013) + "0083)"
     assert count in readme
     report = REPO_ROOT / "docs" / "M6_3_1_APPROVAL_HARDENING.md"
     assert report.is_file()

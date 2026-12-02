@@ -6,7 +6,8 @@ in-process test helper is test-only; the client has no option that approves
 without asking; the evidence tasks refuse whatever is not evidence -- an
 unreadable line, a case reported twice or at another level, a suite that ran
 no test; each mutant's anchor is in its file exactly once; CI runs the
-evidence with its identities; and ADR-0081 is Proposed, indexed and counted.
+evidence with its identities; and ADR-0081 -- accepted 2026-12-01, its OD-3 and
+OD-4 answered by ADR-0082 -- is indexed, counted and digested.
 """
 
 from __future__ import annotations
@@ -73,7 +74,13 @@ def test_the_start_up_attaches_the_set_before_the_endpoint_accepts() -> None:
     assert start.index("Authority::start(") < start.index("attach_operator_approvers(")
     run = server[server.index("fn run(config: &ServeConfig)") :]
     run = run[: run.index("\n}\n")]
-    assert run.index("start(config)?") < run.index("approver::accept(")
+    # M6.3.2 moved the approver accept loop's thread into `approver_loop`,
+    # which `run` starts only after the start-up returned.
+    assert run.index("start(config)?") < run.index("approver_loop(")
+    loop = server[server.index("fn approver_loop(") :]
+    loop = loop[: loop.index("\n}\n")]
+    assert "approver::accept(" in loop
+    assert server.count("approver::accept(") == 2, "the loop's and the test endpoint's"
 
 
 # --- the client --------------------------------------------------------------
@@ -290,19 +297,36 @@ def test_ci_runs_the_m6_3_evidence_with_its_identities() -> None:
         assert target in dw.TASKS, target
 
 
-def test_adr_0081_is_proposed_indexed_and_counted() -> None:
+def test_adr_0081_is_accepted_indexed_counted_and_its_answered_decisions_kept() -> None:
+    """ADR-0081, accepted 2026-12-01 (M6.3.2): OD-1, OD-2 and OD-5 to OD-8
+    as written, OD-1's vocabulary as ADR-0082 extends it; OD-3 and OD-4 never
+    accepted as written -- answered and replaced by ADR-0082 -- their text kept
+    as history; the digest recorded."""
     text = _read(ADR)
     assert text.startswith("# ADR-0081:")
-    assert re.search(r"^\*\*Status:\*\* Proposed · ", text, re.M)
-    assert "nothing here is accepted" in text
+    assert re.search(r"^\*\*Status:\*\* Accepted · \*\*Date:\*\* 2026-12-01 ", text, re.M)
+    assert "nothing here is accepted" not in text
     for decision in ("OD-1", "OD-2", "OD-3", "OD-4", "OD-5", "OD-6", "OD-7", "OD-8"):
         assert f"**{decision}**" in text, decision
+    decisions = text[text.index("## Owner decisions") : text.index("## Evidence")]
+    for item in re.split(r"\n- ", decisions)[1:]:
+        item = " ".join(item.split())
+        number = item[len("**OD-") : item.index("**", 2)]
+        if number in ("3", "4"):
+            # Answered by ADR-0082, never accepted as written: no
+            # contradictory "no repetition fault" or "no revocation" stands.
+            assert "**Accepted 2026-12-01" not in item, number
+            assert "Not accepted as" in item and "replaced by ADR-0082" in item, number
+        else:
+            assert "**Accepted 2026-12-01" in item, number
+    assert "**Refined by:** [ADR-0082]" in text
     index = _read(REPO_ROOT / "docs" / "adr" / "README.md")
     row = next(line for line in index.splitlines() if "[0081]" in line)
-    assert "(**Proposed**" in row
-    assert "accepted.sha256" not in row
+    assert row.startswith("| **[0081]")
+    assert "(**Proposed**" not in row
+    assert "accepted 2026-12-01" in row and "replaced by 0082" in row
     manifest = _read(REPO_ROOT / "docs" / "adr" / "accepted.sha256")
-    assert "0081-" not in manifest, "a Proposed record has no digest"
+    assert "0081-" in manifest, "an accepted record has its digest"
     readme = _read(REPO_ROOT / "README.md")
-    # M6.3.1 added ADR-0082 (Proposed) after this record.
-    assert "83 architecture decision records (0000\u20130082)" in readme
+    # M6.3.2 added ADR-0083 (Proposed) after this record's acceptance.
+    assert "84 architecture decision records (0000\u20130083)" in readme

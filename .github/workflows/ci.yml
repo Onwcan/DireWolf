@@ -237,6 +237,12 @@ jobs:
       # the grantor's revocation and their races at ADR-0064's gate; every
       # case required, each at its level.
       - run: make approval-hardening-evidence
+      # M6.3.2 (ADR-0083, Proposed): the authority's orderly stop -- the
+      # worker's two cut-offs and the server's own stop on a real authority
+      # and store, both endpoints on real sockets, the released serve under
+      # SIGTERM, SIGINT and SIGKILL; every case once, at its level, with the
+      # stop it shows.
+      - run: make authority-shutdown-evidence
       - run: make authority-write-probe
         env:
           DW_PROBE_AS: nobody

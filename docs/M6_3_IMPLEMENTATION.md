@@ -566,3 +566,30 @@ binding's third explicit denial, and the grantor's `approver.revoke` with
 sections above describe M6.3 as it was committed; M6.3.1's report is
 [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md), and ADR-0081's
 OD-3 and OD-4 are answered there.
+
+## Follow-up, 2026-12-01: ADR-0081 accepted
+
+ADR-0081 was accepted on 2026-12-01, on the owner's authorization, on §25's
+hosted evidence. The evidence ran first in CI #231 (run 46252352773) at
+`481a970`, and again with M6.3.1 in CI #237 (run 46668349455, attempt 2,
+33 of 33 at `01c373b`; its evidence jobs those of attempt 1). The evidence
+was:
+
+- the four-identity suite, 11 cases;
+- the 22 registry cases (component 15, end-to-end-fake-broker 7);
+- the production A1 approval through a real OCI environment, 7 cases.
+
+§26's decisions:
+
+- OD-1 accepted, its vocabulary as ADR-0082 extends it with
+  `approver.revoke`.
+- OD-2 and OD-5 to OD-8 accepted as written.
+- OD-3 and OD-4 not accepted as written. They are answered and replaced by
+  ADR-0082's OD-1 to OD-3 (fatigue) and OD-4 and OD-5 (revocation), and
+  ADR-0082 was accepted the same day.
+
+Both digests are recorded with `dwcheck adr --record`. §27's items 1 to 3
+are done. Item 4, this report and the M6 plan brought to the closed state,
+waits for M6.3.2's own CI run; M6.3.2's report is
+[M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md)
+(ADR-0083, Proposed). M6.4 has not started.

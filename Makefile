@@ -27,6 +27,7 @@ DW := $(PY) scripts/dw.py
         approval-registry-crash-evidence approval-registry-separation \
         approver-operations-evidence approver-production-evidence approver-operations-mutations \
         approval-hardening-evidence approval-hardening-mutations \
+        authority-shutdown-evidence authority-shutdown-mutations \
         sandbox-workload-evidence \
         net-http-evidence net-http-mutations sandbox-workload-mutations sandbox-secret-evidence \
         sandbox-secret-mutations sandbox-workspace-evidence sandbox-workspace-mutations \
@@ -187,6 +188,12 @@ approval-hardening-evidence: ## M6.3.1 (ADR-0082, Proposed): approval fatigue an
 
 approval-hardening-mutations: ## M6.3.1 mutation review (ADR-0082, Proposed): each guard of the request rate, the repetition fault and the grantor's revocation -- in the registry, the schema, the endpoint, the protocol and the trusted client -- weakened in turn must fail a named test (Linux)
 	@$(DW) approval-hardening-mutations
+
+authority-shutdown-evidence: ## M6.3.2 (ADR-0083, Proposed): the authority's orderly stop -- the worker's two cut-offs, every queued transport record written or counted, the final counts, the parked launch left UNKNOWN, both endpoints quiet, the released serve under SIGTERM, SIGINT and SIGKILL -- each case once at its level (Linux)
+	@$(DW) authority-shutdown-evidence
+
+authority-shutdown-mutations: ## M6.3.2 mutation review (ADR-0083, Proposed): each guard of the orderly stop, and PR #34's two transport guards, weakened in turn must fail a named test (Linux)
+	@$(DW) authority-shutdown-mutations
 
 sandbox-workload-evidence: ## M5d.1-M5d.2 workloads in real OCI environments: identity, bounds, wall clock, process trees ended, digests, drift, escapes, an agent-shaped workload, the authority's gates, ledger and crash windows; the public process.exec over real DWKP, serve --sandbox-config, the hygiene launcher with real git/Python/pytest; M5e.2 cross-run isolation
 	@$(DW) sandbox-workload-evidence

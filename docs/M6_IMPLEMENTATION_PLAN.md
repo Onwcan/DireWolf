@@ -284,6 +284,37 @@ genuine-identity and real-OCI evidence runs hosted only.
 (Proposed) is the record; [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)
 is the report. M6.3's formal closeout waits for it; M6.4 has not started.
 
+**State (2026-12-01): committed as `2a3543c` and hosted-verified** (CI run
+46311279185, every job but `dependencies` -- RUSTSEC-2026-0620, a reviewed
+exception since `cc917f6` -- and again in CI #237, run 46668349455, 33 of 33
+at `01c373b`): 57 hardening cases, 9 revocation-identity cases across four
+identities, 11 production cases (3 real OCI), 56 real-process crash cases.
+**ADR-0081 and ADR-0082 accepted 2026-12-01**: ADR-0082's OD-1 to OD-9;
+ADR-0081's OD-1 (its vocabulary as ADR-0082 extends it), OD-2 and OD-5 to
+OD-8, its OD-3 and OD-4 answered and replaced by ADR-0082. This
+checkpoint's exit holds.
+
+### M6.3.2 -- the authority's orderly stop
+
+| | |
+|---|---|
+| Scope | M6.3.1 §23's stop limitation: a transport record queued when the server is told to stop is not written; `serve` has no orderly stop; PR #34's transport failure investigated |
+| Depends on | M6.3.1; ADR-0041; its own ADR (ADR-0083) |
+| Reuses | the worker and its rate limiter, the audit outbox, the accept loops, ADR-0052 §8's parked launches |
+| New | the authority cut-off; the audit gate and the worker's last job; the final count (`window: final`); `settle`, one stop for `serve` and the harness; `SIGTERM`/`SIGINT` by one `sigwait` thread; exit codes 0 and 5; TX075, TX076 |
+| Store / protocol | unchanged: schema 16, DWKP, approver protocol 1, the private protocol; `nix`'s `signal` feature, no new crate |
+| Tests | the worker's queue in a chosen order on a real store; a held worker, a full queue, blocked senders, a deadline, a poisoned store, a parked launch; the approver endpoint and the harness's door on real sockets; the released `serve` under `SIGTERM`, `SIGINT`, `SIGKILL` |
+| Mutation | `authority-shutdown-mutations` (27) |
+| Hosted | `authority-shutdown-evidence` in `authority boundary` |
+| Exit | the stop PASS on hosted evidence; ADR-0083's decisions the owner's |
+| Forbidden | a signal handler; a stop operation on a socket; authority work begun after the stop; a drain past the rate limit; a stop reported complete that was not |
+
+**State (2026-12-01): built locally, not committed; hosted evidence pending.**
+[ADR-0083](adr/0083-the-authoritys-orderly-stop.md) (Proposed) is the record;
+[M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md) is
+the report. M6.3's formal closeout waits for its CI run; M6.4 has not
+started.
+
 ADR-0078 OD-3 keeps the presence factor out of M6. If a later decision brings
 it in, **M6.3b** is its own checkpoint here: the factor's ADR and dependency
 review, its verification in the authority over the binding hash and nonce,
@@ -391,13 +422,16 @@ and M6.4 and M6.6 gain their A2 exits.
 
 ## 10. Next engineering task
 
-**M6.3 -- the trusted approver endpoint and client. Built locally
-(2026-11-28); its hosted evidence and formal closeout are pending.** M6.2's
-closeout was committed as `f9ce26a`, CI #229 green. M6.3 is
-[M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md) and
+**M6.3's formal closeout (2026-12-01): pending M6.3.2's hosted run.** M6.3
+and M6.3.1 are hosted-verified ([M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md),
+[M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)), and
 [ADR-0081](adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md)
-(Proposed). Its closeout needs the owner's commit, a hosted run with
-`approver-operations-evidence` (four identities) and
-`approver-production-evidence` (real OCI) green, and ADR-0081's decisions
-accepted. **M6.4 -- standing grants -- is not started** and starts only
+and [ADR-0082](adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md)
+are accepted. M6.3.2 -- the authority's orderly stop,
+[M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md),
+[ADR-0083](adr/0083-the-authoritys-orderly-stop.md) (Proposed) -- is built
+locally; the closeout needs the owner's commit, its CI run green with
+`authority-shutdown-evidence`, and the records brought to the closed state
+together. ADR-0083's acceptance is the owner's decision and is not part of
+that gate. **M6.4 -- standing grants -- is not started** and starts only
 after that closeout (§5).

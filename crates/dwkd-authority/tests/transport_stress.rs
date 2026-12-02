@@ -6,7 +6,9 @@
 //! well-behaved peer is still answered while the others misbehave, nothing
 //! widens, nothing deadlocks, and the audit chain still verifies. Durations
 //! are asserted only as generous upper bounds on availability controls; no
-//! timing number here is a security property.
+//! timing number here is a security property. Where an order shows the
+//! property -- another peer served while a flood still holds its connection
+//! -- the order is asserted, not a wall-clock proxy for it (M6.3.2).
 
 #![allow(
     clippy::panic,
@@ -188,10 +190,76 @@ mod linux {
         );
     }
 
+    /// The longest the non-reading peer's flood may last before the server
+    /// cuts it off (unchanged since M3e): the server answers its pipelined
+    /// heartbeats -- each a durable commit -- until the socket's buffer is
+    /// full, then its 5-second write deadline ends the connection.
+    const FLOOD_BOUND: Duration = Duration::from_secs(60);
+
+    /// How the non-reading peer's flood ended.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Flood {
+        /// The server closed the connection: its write deadline.
+        CutOffByTheServer,
+        /// Its own write waited [`FLOOD_BOUND`]: the server never cut it off.
+        NeverCutOff,
+        /// Every request was written: the server read them all.
+        AllWritten,
+    }
+
+    /// A well-behaved peer's handshake and lease, each answer awaited until
+    /// `bound` from its start (not `PROMPT`'s fixed ten seconds): when it was
+    /// served.
+    fn served_within(fx: &Fixture, n: u64, bound: Duration) -> Instant {
+        let deadline = Instant::now() + bound;
+        let mut client = Client::connect(&fx.socket());
+        client.send(&handshake(1, 1, 1));
+        let Received::Message(answer) =
+            client.recv(deadline.saturating_duration_since(Instant::now()))
+        else {
+            panic!("another peer's handshake was not answered within {bound:?}")
+        };
+        let DwkpBody::HandshakeAccepted(_) = answer.body else {
+            panic!("handshake not accepted: {answer:?}")
+        };
+        client.send(&acquire_msg(&session(900_000 + n)));
+        let Received::Message(answer) =
+            client.recv(deadline.saturating_duration_since(Instant::now()))
+        else {
+            panic!("another peer's lease was not answered within {bound:?}")
+        };
+        let DwkpBody::LeaseGrant(_) = answer.body else {
+            panic!("a well-behaved peer is served: {answer:?}")
+        };
+        Instant::now()
+    }
+
+    /// "A peer that stops reading loses its connection and blocks no one
+    /// else" (ADR-0041 §9), as two observable facts on the real process:
+    /// the server cuts the flood off by its write deadline, and another peer
+    /// is served -- handshake and lease -- while the flood still holds its
+    /// connection, which a worker serving the flood first could not do.
+    ///
+    /// M6.3.2 (PR #34's hosted failure, CI #234): the independent peer's
+    /// answers were awaited for `PROMPT` (10 s) each, and the exchange held
+    /// to 3 s. On that degraded runner the whole binary took 16 s (6 s in
+    /// green runs; its storm test 16 s, against 1.9 s), and one answer did
+    /// not come within 10 s. The worker is first-in-first-out -- traced, the
+    /// independent peer waits for one queued heartbeat per call, and its
+    /// exchange costs about four storage syncs whatever their latency -- so
+    /// the latency it may take is now a multiple of what an unloaded exchange
+    /// costs on the same server just before the flood, never below the old
+    /// 3 s, and the order is asserted outright.
     #[test]
     fn a_peer_that_never_reads_loses_its_connection_and_blocks_no_one() {
         let fx = Fixture::new("s-backpressure");
         let _server = Server::start(&fx.args(&[]));
+        // What one exchange costs on this runner, now, with no flood.
+        let unloaded = served(&fx, 2);
+        let bound = unloaded
+            .saturating_mul(20)
+            .max(Duration::from_secs(3))
+            .min(FLOOD_BOUND);
         let mut greedy = Client::connect(&fx.socket());
         greedy.handshake();
         let s = session(3);
@@ -200,25 +268,44 @@ mod linux {
         };
         let request = heartbeat_msg(&s, grant.epoch).to_frame().unwrap();
         let mut stream = greedy.stream().try_clone().unwrap();
+        // Its own bound: a server that never cut it off fails the test
+        // rather than hanging it.
+        stream.set_write_timeout(Some(FLOOD_BOUND)).unwrap();
+        let flood_started = Instant::now();
         let writer = std::thread::spawn(move || {
-            let started = Instant::now();
             // Heartbeats, pipelined, never read: the answers fill the socket
             // until the server's write times out and it closes.
             for _ in 0..200_000 {
-                if stream.write_all(&request).is_err() {
-                    return (true, started.elapsed());
+                if let Err(error) = stream.write_all(&request) {
+                    let how = if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) {
+                        Flood::NeverCutOff
+                    } else {
+                        Flood::CutOffByTheServer
+                    };
+                    return (how, Instant::now());
                 }
             }
-            (false, started.elapsed())
+            (Flood::AllWritten, Instant::now())
         });
         std::thread::sleep(Duration::from_millis(500));
-        assert!(
-            served(&fx, 3) < Duration::from_secs(3),
-            "others are still served"
+        let independent_served = served_within(&fx, 3, bound);
+        let (how, ended) = writer.join().unwrap();
+        assert_eq!(
+            how,
+            Flood::CutOffByTheServer,
+            "the non-reading peer was disconnected by the server"
         );
-        let (cut_off, elapsed) = writer.join().unwrap();
-        assert!(cut_off, "the non-reading peer was disconnected");
-        assert!(elapsed < Duration::from_secs(60));
+        assert!(ended.duration_since(flood_started) < FLOOD_BOUND);
+        assert!(
+            independent_served < ended,
+            "another peer was served while the non-reading peer still held its connection: \
+             it blocked no one (served {:?} into the flood, which was cut off after {:?})",
+            independent_served.duration_since(flood_started),
+            ended.duration_since(flood_started)
+        );
         evidence(
             "stress",
             "response-backpressure",

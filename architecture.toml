@@ -1564,6 +1564,9 @@ paths = [
 exempt_paths = [
     "crates/dwkd-authority/src/server/mod.rs",
     "crates/dwkd-authority/src/server/worker.rs",
+    # M6.3.2 (ADR-0083): the worker's own stop tests, under `cfg(test)`,
+    # which hold the worker in a job of their own to order its queue.
+    "crates/dwkd-authority/src/server/stop_tests.rs",
 ]
 suffixes = [".rs"]
 patterns = [
@@ -1842,6 +1845,10 @@ exempt_paths = [
     # filter attempts one `execve` -- of a path that cannot exist -- which
     # the filter must refuse; `nix::unistd::execv` is the safe call for it.
     "crates/dwkd-broker/src/http/confine.rs",
+    # M6.3.2 (ADR-0083, Proposed): the operator's stop -- SIGTERM and SIGINT
+    # blocked and taken by one thread with `sigwait`. TX075 keeps signals
+    # there; TX076 keeps that file away from the authority's state.
+    "crates/dwkd-authority/src/server/signals.rs",
 ]
 suffixes = [".rs"]
 # A binary's `use nix as _;` acknowledges the manifest edge for
@@ -1854,15 +1861,18 @@ reason = """
 reviewed uses its features were enabled for: `SO_PEERCRED` -- the kernel's
 record of who is at the other end of a socket, read soundly where `rustix`
 1.1.5's typed read is undefined behaviour for a peer in a pid namespace the
-reader cannot see (ADR-0049) -- in one file per daemon, and in the broker the
-launch helper's `execveat` and `dup2_stderr` (ADR-0045). Everything else it
-offers -- signals, mounts, ptrace, process control -- is a surface with no
-reviewed use in either daemon; a new one is a decision, not a convenience.
+reader cannot see (ADR-0049) -- in one file per daemon, in the broker the
+launch helper's `execveat` and `dup2_stderr` (ADR-0045), and in the authority
+the operator's stop (ADR-0083, Proposed): `SIGTERM` and `SIGINT` blocked with
+`pthread_sigmask` and taken by one thread with `sigwait`, no handler. Everything
+else it offers -- signal handlers, mounts, ptrace, process control -- is a
+surface with no reviewed use in either daemon; a new one is a decision, not a
+convenience.
 
-The authority enables `nix`'s `socket` feature and nothing else; the broker
-`process`, `fs` and `socket`. A file that needs a peer's credentials asks the
-reader (`server::peer`, `crate::peer`): the authority's broker link and the
-broker's listener and launch helper all do.
+The authority enables `nix`'s `socket` and `signal` features and nothing
+else; the broker `process`, `fs` and `socket`. A file that needs a peer's
+credentials asks the reader (`server::peer`, `crate::peer`): the authority's
+broker link and the broker's listener and launch helper all do.
 
 Hygiene, not containment.
 """
@@ -2675,6 +2685,9 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/approver_route_tests.rs",
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
     "crates/dwkd-authority/src/state/hardening_route_tests.rs",
+    # M6.3.2: the worker's stop tests, which show an approver's request
+    # taken after the stop is refused unbegun.
+    "crates/dwkd-authority/src/server/stop_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = ['^(?!\s*(//|#)).*\b(kernel_reported|ApproverPrincipal\s*\{)']
@@ -2795,6 +2808,51 @@ the repetition threshold (3 explicit denials of one binding) are constants of
 the registry, read in the transaction they bound. Named anywhere else they
 could be redefined, raised, disabled or reset by a path that is not the
 registry's; a variable named for them would be an override no ADR decided.
+"""
+
+[[text_rules]]
+id = "TX075-the-operator-stop-is-taken-in-one-place"
+paths = ["crates/dwkd-authority/src", "crates/dwkd-broker/src"]
+# ONE FILE: the authority's signal thread.
+exempt_paths = ["crates/dwkd-authority/src/server/signals.rs"]
+suffixes = [".rs"]
+patterns = [
+    # A signal mask, a wait for one, a handler or a signal file descriptor,
+    # through any crate, anywhere else in either daemon.
+    '^(?!\s*//).*\b(SigSet|SigAction|SigHandler|SigmaskHow|sigaction|sigwait|sigprocmask|pthread_sigmask|thread_block|signalfd|SignalFd|signal_hook)\b',
+]
+reason = """
+M6.3.2 (ADR-0083, Proposed): the authority's one way to be stopped in order
+is `SIGTERM` or `SIGINT`, blocked in every server thread before the first
+starts and taken by one thread with `sigwait` -- never a handler, which would
+run inside whatever the interrupted thread was doing. A second mask, wait or
+handler elsewhere -- in the authority or the broker -- could take the signal
+from that thread, end a thread mid-transaction, or stop a daemon outside the
+order ADR-0083 proves. `kill` and process control are not signal handling and
+stay where TX010 and TX043 put them.
+"""
+
+[[text_rules]]
+id = "TX076-the-signal-thread-touches-no-authority-state"
+paths = ["crates/dwkd-authority/src/server/signals.rs"]
+exempt_paths = []
+suffixes = [".rs"]
+patterns = [
+    # The store, the audit, the worker, a lock: none of them is the signal
+    # thread's.
+    '^(?!\s*//).*\b(crate::state|Authority|rusqlite|audit|record_transport_event|WorkerHandle|Mutex|RwLock|Condvar)\b',
+    # Of `nix`, the signal mask and wait alone -- not the process control
+    # (`setuid`, `fork`, ...) the `signal` feature's `process` brings in.
+    '^(?!\s*//).*\bnix::(?!sys::signal\b)',
+]
+reason = """
+M6.3.2 (ADR-0083, Proposed): the signal thread asks the server to stop, says
+so and wakes its accept loops -- all of it in this file -- and does nothing
+else. It names no store, audit record, worker or lock: whatever the stop
+writes or waits for is the server's own stop (`settle`), on the threads that
+own that state, so a signal can never write evidence, decide anything, or
+wait on a lock a stopping thread holds. Of `nix` it uses the signal mask and
+`sigwait` alone.
 """
 
 # ===========================================================================
@@ -3106,6 +3164,9 @@ allowed_third_party = [
     # soundly -- `SO_PEERCRED` through nix's `socket` feature, Linux only,
     # named in `server/peer.rs` alone (TX043). `memoffset` is that feature's
     # one dependency; `libc`, `bitflags` and `cfg-if` were already linked.
+    # M6.3.2 (ADR-0083, Proposed) enables nix's `signal` feature (and the
+    # `process` it needs) for the operator's stop, in `server/signals.rs`
+    # alone (TX043, TX075): code, and no crate -- this list is unchanged.
     "nix",
     "memoffset",
     # Target-conditional, via rustix's libc backend on powerpc64le and s390x.

@@ -77,3 +77,5 @@ f3667c0c9d628f80cfc7cd137ca0b004f2cb1d5c92abad5de120abc70769fa9c  0076-isr2-01-a
 ca78e7dee5a7bb87eeee98c80a293076602e2a9b54d111828b248c410c310017  0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md
 9c57556860c947089879a0b7b1f1483c75f1b106b4cc9e297f581dadf45877a6  0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md
 b19941c7efb5169610c6ac8f36fce4ffae4bad7f22fc2a5209b4ea81fff89a7a  0080-the-approval-registry-durable-requests-and-atomic-consumption.md
+e16082f6ae9e2702c611b0a057c54b7fe898ca425fe58481e3ec1f191e84c38c  0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md
+bd03ad00d4f0ee2779dd1f39e9954015bed1c8595fd90e3764f718925df090cb  0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md

@@ -82,12 +82,19 @@ getrandom = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["process"] }
 # The kernel's peer credentials (ADR-0049, amending ADR-0019, ADR-0035 and
-# ADR-0041): `SO_PEERCRED` through `nix`'s `socket` feature, and nothing
-# else of `nix`. It reads the kernel's `ucred` as it is -- a pid of 0, which
-# the kernel reports for a peer in a pid namespace this process cannot see,
-# included -- where `rustix` 1.1.5's typed read is undefined behaviour for
-# that peer. Only `crate::server::peer` may use it (TX043).
-nix = { workspace = true, features = ["socket"] }
+# ADR-0041): `SO_PEERCRED` through `nix`'s `socket` feature. It reads the
+# kernel's `ucred` as it is -- a pid of 0, which the kernel reports for a
+# peer in a pid namespace this process cannot see, included -- where
+# `rustix` 1.1.5's typed read is undefined behaviour for that peer. Only
+# `crate::server::peer` may use it for that (TX043).
+#
+# M6.3.2 (ADR-0083, Proposed) adds `signal` -- which needs `process`, code
+# and no crate -- for the operator's stop: `SIGTERM` and `SIGINT` blocked
+# with `pthread_sigmask` and taken by one thread with `sigwait`, both safe,
+# in `crate::server::signals` alone (TX043, TX075). No signal handler is
+# installed. The probe crate enables the same features, so the lockfile and
+# the authority's crate closure are unchanged.
+nix = { workspace = true, features = ["socket", "signal"] }
 # The Linux keychain backend (M4e): the kernel keyring. Only
 # `crate::secret::backend` may use it (TX025).
 linux-keyutils = { workspace = true }

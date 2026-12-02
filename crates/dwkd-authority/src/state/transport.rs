@@ -208,6 +208,17 @@ pub enum TransportEvent {
         /// How many records were withheld.
         count: u64,
     },
+    /// The orderly stop's count for a window that had not ended (M6.3.2,
+    /// ADR-0083): the records of one class the rate limit withheld in it,
+    /// written once as the server stops instead of when the window would
+    /// have ended. The same record as [`TransportEvent::Suppressed`], marked
+    /// `window: final`.
+    FinalSuppressed {
+        /// Which class.
+        class: TransportClass,
+        /// How many records were withheld.
+        count: u64,
+    },
 }
 
 impl TransportEvent {
@@ -222,7 +233,7 @@ impl TransportEvent {
             Self::ApproverRefused { .. } => Some(TransportClass::ApproverRefused),
             Self::ApproverAuthenticated { .. } => Some(TransportClass::ApproverAuthenticated),
             Self::ApproverRequestRefused { .. } => Some(TransportClass::ApproverRequestRefused),
-            Self::Suppressed { .. } => None,
+            Self::Suppressed { .. } | Self::FinalSuppressed { .. } => None,
         }
     }
 
@@ -311,6 +322,13 @@ impl TransportEvent {
                 Fields::new()
                     .text("class", class.as_str())
                     .int("count", count),
+            ),
+            Self::FinalSuppressed { class, count } => (
+                AuditEvent::TransportAuditSuppressed,
+                Fields::new()
+                    .text("class", class.as_str())
+                    .int("count", count)
+                    .text("window", "final"),
             ),
         }
     }
@@ -513,9 +531,39 @@ mod tests {
             count: 1,
         };
         assert_eq!(suppressed.class(), None);
+        let last = TransportEvent::FinalSuppressed {
+            class: TransportClass::ProtocolViolation,
+            count: 1,
+        };
+        assert_eq!(last.class(), None);
         for class in TransportClass::ALL {
             assert!(!class.as_str().is_empty());
         }
+    }
+
+    #[test]
+    fn m6_3_2_a_final_count_is_the_suppression_record_marked_final() {
+        // The orderly stop's count (ADR-0083): the same record kind and
+        // fields as a window's count, and one more -- `window: final` -- so
+        // a reader tells a count written when its window ended from one
+        // written because the server stopped before it did.
+        let (kind, fields) = TransportEvent::Suppressed {
+            class: TransportClass::ApproverRefused,
+            count: 5,
+        }
+        .record();
+        let (final_kind, final_fields) = TransportEvent::FinalSuppressed {
+            class: TransportClass::ApproverRefused,
+            count: 5,
+        }
+        .record();
+        assert_eq!(kind, AuditEvent::TransportAuditSuppressed);
+        assert_eq!(final_kind, kind);
+        assert_eq!(
+            format!("{:?}", fields.text("window", "final")),
+            format!("{final_fields:?}")
+        );
+        assert!(format!("{final_fields:?}").contains("\"final\""));
     }
 
     #[test]
