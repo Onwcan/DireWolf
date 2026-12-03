@@ -593,3 +593,19 @@ are done. Item 4, this report and the M6 plan brought to the closed state,
 waits for M6.3.2's own CI run; M6.3.2's report is
 [M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md)
 (ADR-0083, Proposed). M6.4 has not started.
+
+## Follow-up, 2026-12-02: the closeout package
+
+M6.3.2 was committed as `c04121c` and hosted-verified in CI #238 (run
+46887149984). In that run:
+
+- `authority boundary` ran the four-identity suite again (11 cases) and the
+  22 registry cases;
+- `sandbox workload` ran the production approval again, 7 cases, real OCI,
+  two identities;
+- the macOS `make test` never ran.
+
+ADR-0083 was accepted 2026-12-02. §27's item 4 is
+[M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md). M6.3's formal closure
+waits for two things: a hosted run with every job passed, and an independent
+review of M6.3.2's authority change. M6.4 has not started.

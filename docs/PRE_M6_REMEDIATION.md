@@ -99,8 +99,9 @@ platforms.
   accepted 2026-12-01, in the plan and
   [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md);
   [ADR-0083](adr/0083-the-authoritys-orderly-stop.md) (M6.3.2's orderly
-  stop), Proposed, in the plan and
-  [M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md). ADR-0064 (F-02), this
+  stop), accepted 2026-12-02, in the plan,
+  [M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md) and
+  [M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md). ADR-0064 (F-02), this
   ledger's, was accepted on 2026-11-27, as written, on hosted evidence from
   CI #201 to CI #228: M6.2's revocation and run- and lease-end races (CI
   #227) and M6.2.1's lease takeover against an open approval and the

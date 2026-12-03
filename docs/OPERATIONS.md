@@ -250,14 +250,18 @@ that expires counts as nothing and ends nothing.
 ### Stopping the authority
 
 `SIGTERM` or `SIGINT` (a service manager's stop, or Ctrl-C) stops `serve` in
-order ([ADR-0083](adr/0083-the-authoritys-orderly-stop.md), Proposed;
-[M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md)):
+order ([ADR-0083](adr/0083-the-authoritys-orderly-stop.md), accepted
+2026-12-02; [M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md)):
 no new connection is accepted and no new request is begun; a request already
 being decided ends as it would have; the transport records already queued are
 written, each rate-limited class's withheld records counted in one
 `transport.audit_suppressed` record marked `window: final`; both sockets are
 removed. A launch still running is not waited for: it is `UNKNOWN` at the
-next start and its environment destroyed then. It takes at most 30 seconds:
+next start and its environment destroyed then. The stop's own steps are
+bounded at 30 seconds from the signal; a request already being decided can
+delay them by up to that request's own deadlines, and a stop that runs past
+the 30 seconds is reported incomplete. It is not a bound on when the process
+exits:
 
 | exit | means |
 |---|---|

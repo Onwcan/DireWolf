@@ -1,4 +1,5 @@
-"""M6.3.2 (ADR-0083, Proposed): the authority's orderly stop -- the record.
+"""M6.3.2 (ADR-0083, accepted 2026-12-02): the authority's orderly stop -- the
+record.
 
 What these tests hold, each from the code or the task runner rather than from
 the mutation table:
@@ -16,7 +17,11 @@ the mutation table:
 * **The surface**: `nix` gains its `signal` feature and nothing else; the
   lockfile's `nix` is the one it was.
 * **CI and the record**: the evidence runs in `authority boundary`; ADR-0083
-  is Proposed, indexed, counted and not accepted.
+  is accepted (2026-12-02), indexed, counted and its digest recorded, its
+  amendments of ADR-0041 and ADR-0049 in the index; M6.3's closeout names
+  every case of the evidence contract at its level and stop, and keeps what
+  is still pending -- the macOS `make test` CI #238 never ran, the
+  independent review -- pending.
 """
 
 from __future__ import annotations
@@ -275,20 +280,67 @@ def test_each_mutants_anchor_is_in_its_file_once() -> None:
         assert f"\ndef {name}(" in _read(Path(__file__)), name
 
 
-def test_adr_0083_is_proposed_indexed_counted_and_not_accepted() -> None:
+def test_adr_0083_is_accepted_indexed_counted_and_its_digest_recorded() -> None:
+    """ADR-0083, accepted 2026-12-02 on the owner's authorization: OD-1 to
+    OD-6 as written, each marked; the deadline's limits (§12) kept, and no
+    unconditional bound on the process's exit claimed; its amendments of
+    ADR-0041 and ADR-0049 in the index; one digest recorded."""
     text = _read(ADR)
     assert text.startswith("# ADR-0083:")
-    assert re.search(r"^\*\*Status:\*\* Proposed · ", text, re.M)
-    for decision in (f"OD-{n}" for n in range(1, 7)):
-        assert f"**{decision}**" in text, decision
+    assert re.search(r"^\*\*Status:\*\* Accepted · \*\*Date:\*\* 2026-12-02 ", text, re.M)
+    assert "nothing here is accepted" not in text
+    assert "**Would amend" not in text and "**Amends:** [ADR-0041]" in text
+    decisions = text[text.index("## Owner decisions") : text.index("## Evidence")]
+    items = re.split(r"\n- ", decisions)[1:]
+    assert len(items) == 6
+    for number, item in enumerate(items, start=1):
+        item = " ".join(item.split())
+        assert item.startswith(f"**OD-{number}**"), number
+        assert "**Accepted 2026-12-02" in item, number
+    assert "A stop reached late" in text
+    assert "No unconditional bound on the process's exit is claimed." in " ".join(text.split())
     index = _read(REPO_ROOT / "docs" / "adr" / "README.md")
-    assert re.search(
-        r"^\| \[0083\]\(0083-[^)]+\.md\) \| .*\(\*\*Proposed\*\*; M6\.3\.2\)", index, re.M
+    row = next(line for line in index.splitlines() if "[0083]" in line)
+    assert row.startswith("| **[0083]")
+    assert "(**Proposed**" not in row and "would amend" not in row
+    assert "accepted 2026-12-02" in row and "CI #238" in row
+    for amended in ("0041", "0049"):
+        amended_row = next(line for line in index.splitlines() if f"[{amended}]" in line)
+        assert "by 0083" in amended_row, amended
+    manifest = _read(REPO_ROOT / "docs" / "adr" / "accepted.sha256")
+    assert (
+        len(re.findall(r"^[0-9a-f]{64}  0083-the-authoritys-orderly-stop\.md$", manifest, re.M))
+        == 1
     )
-    accepted = _read(REPO_ROOT / "docs" / "adr" / "accepted.sha256")
-    assert "0083-" not in accepted
     readme = _read(REPO_ROOT / "README.md")
     assert "84 architecture decision records (0000" + chr(0x2013) + "0083)" in readme
+
+
+def test_the_m6_3_closeout_names_every_case_and_keeps_what_is_pending() -> None:
+    """The closeout's hosted table is the evidence contract: every case at its
+    level and with its stop, none more; and what is not done stays named."""
+    closeout = _read(REPO_ROOT / "docs" / "M6_3_FORMAL_CLOSEOUT.md")
+    rows = re.findall(
+        r"^\| `([a-z0-9-]+)` \| (component|in-process|real-process) \| "
+        r"(complete|incomplete|killed|poisoned) \|",
+        closeout,
+        re.M,
+    )
+    assert {case: level for case, level, _ in rows} == dw.SHUTDOWN_CASES
+    assert {case: stop for case, _, stop in rows} == dw.SHUTDOWN_STOPS
+    assert len(rows) == len(dw.SHUTDOWN_CASES) == 36
+    for words in (
+        "CI #238 MACOS MAKE TEST: NOT RUN",
+        "CI #238 AGGREGATE CONCLUSION: FAILURE",
+        "BACKPRESSURE ORIGINAL ROOT CAUSE: NOT ESTABLISHED",
+        "INDEPENDENT HUMAN REVIEW: PENDING",
+        "M6.3 FORMAL CLOSEOUT: PENDING",
+        "M6.4 IMPLEMENTATION STARTED: NO",
+        "STANDING GRANTS ENABLED: NO",
+        "A2 PRESENCE FACTOR ENABLED: NO",
+    ):
+        assert words in closeout, words
+    assert "M6.3 FORMAL CLOSEOUT: COMPLETE" not in closeout
 
 
 def test_the_report_keeps_what_was_not_established() -> None:

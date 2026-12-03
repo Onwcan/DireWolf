@@ -643,3 +643,21 @@ ADR-0081: ACCEPTED (OD-3, OD-4 answered by ADR-0082)
 ADR-0082: ACCEPTED (OD-1 to OD-9)
 M6.3 FORMAL CLOSEOUT: PENDING M6.3.2'S HOSTED VERIFICATION
 ```
+
+## 30. Follow-up, 2026-12-02: M6.3.2 committed and hosted-verified
+
+M6.3.2 was committed as `c04121c`. Its CI #238 (run 46887149984) ran this
+change's evidence again in `authority boundary`:
+
+- approval hardening, 57 cases in 22 tests (component 54,
+  end-to-end-fake-broker 3);
+- the revocation identities, 9 cases, four identities;
+- the registry, 34 cases;
+- the real-process crash matrix, 56 cases.
+
+`sandbox workload` ran the production hardening, 11 cases (3 real OCI, 8 real
+production where nothing ran), three identities. The run's macOS `make test`
+never ran. ADR-0083 was accepted 2026-12-02. §28's item 5 is
+[M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md), whose closure waits for a
+hosted run with every job passed and an independent review of M6.3.2's
+authority change.

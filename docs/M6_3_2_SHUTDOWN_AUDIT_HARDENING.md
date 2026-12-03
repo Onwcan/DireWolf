@@ -626,3 +626,43 @@ COMMIT CREATED: NO
 PUSH PERFORMED: NO
 BRANCH CREATED OR SWITCHED: NO
 ```
+
+## Follow-up, 2026-12-02: committed, hosted-verified, ADR-0083 accepted
+
+The sections above, the final status among them, are M6.3.2 as it was
+delivered on 2026-12-01; this one records what has happened since.
+
+- **Committed** as `c04121c` (parent `01c373b`): this change byte for byte,
+  beside PR #36's one file.
+- **Hosted:** CI #238 (run 46887149984) at `c04121c`.
+  - `authority boundary`: `make authority-shutdown-evidence`, 36 cases in
+    14 + 6 tests, each once -- component 21, in-process 6, real-process 9;
+    stops complete 31, incomplete 3, killed 1, poisoned 1 -- every case of
+    §6-§17 named. The same job ran the four transport stress tests, the
+    corrected backpressure test among them (`response-backpressure`
+    contained).
+  - 31 of 33 jobs passed. The macOS `make test` was never acquired by a
+    hosted runner, in either attempt, and did not run; the aggregate failed
+    for that alone.
+  - CodeQL, Push #52 (run 46887148771): 4 of 4.
+- **PR #34's root cause** stays not established; the corrected test passed
+  hosted.
+- **ADR-0083 accepted 2026-12-02**, OD-1 to OD-6 as written, on the owner's
+  authorization; its digest is recorded.
+- **§24's closeout:**
+  - item 1 is done;
+  - item 2 is done for every evidence job, but not for the macOS
+    `make test`, which never ran;
+  - item 3 needs nothing more, ADR-0083 being accepted;
+  - item 4, the independent review, is pending;
+  - item 5 is [M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md).
+
+```
+M6.3.2 HOSTED EVIDENCE: VERIFIED (CI #238 at c04121c: 36 cases in authority boundary)
+CI #238 MACOS MAKE TEST: NOT RUN (never acquired by a hosted runner)
+ADR-0083: ACCEPTED (OD-1 to OD-6, 2026-12-02)
+BACKPRESSURE ROOT CAUSE: NOT ESTABLISHED
+INDEPENDENT HUMAN REVIEW: PENDING
+M6.3 FORMAL CLOSEOUT: PENDING (a hosted run with every job passed; the independent review)
+READY FOR M6.4: NO
+```

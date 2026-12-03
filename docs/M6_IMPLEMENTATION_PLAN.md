@@ -304,7 +304,7 @@ checkpoint's exit holds.
 | New | the authority cut-off; the audit gate and the worker's last job; the final count (`window: final`); `settle`, one stop for `serve` and the harness; `SIGTERM`/`SIGINT` by one `sigwait` thread; exit codes 0 and 5; TX075, TX076 |
 | Store / protocol | unchanged: schema 16, DWKP, approver protocol 1, the private protocol; `nix`'s `signal` feature, no new crate |
 | Tests | the worker's queue in a chosen order on a real store; a held worker, a full queue, blocked senders, a deadline, a poisoned store, a parked launch; the approver endpoint and the harness's door on real sockets; the released `serve` under `SIGTERM`, `SIGINT`, `SIGKILL` |
-| Mutation | `authority-shutdown-mutations` (27) |
+| Mutation | `authority-shutdown-mutations` (28) |
 | Hosted | `authority-shutdown-evidence` in `authority boundary` |
 | Exit | the stop PASS on hosted evidence; ADR-0083's decisions the owner's |
 | Forbidden | a signal handler; a stop operation on a socket; authority work begun after the stop; a drain past the rate limit; a stop reported complete that was not |
@@ -314,6 +314,17 @@ checkpoint's exit holds.
 [M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md) is
 the report. M6.3's formal closeout waits for its CI run; M6.4 has not
 started.
+
+**State (2026-12-02): committed as `c04121c` and hosted-verified; ADR-0083
+accepted.** CI #238 (run 46887149984) at `c04121c`: `authority boundary` ran
+`authority-shutdown-evidence` -- 36 named cases, each once (component 21,
+in-process 6, real-process 9; stops complete 31, incomplete 3, killed 1,
+poisoned 1) -- and the four transport stress tests; 31 of 33 jobs passed. The
+macOS `make test` was never acquired by a hosted runner, in either attempt,
+and did not run, so the run's aggregate failed. **ADR-0083 accepted
+2026-12-02**, OD-1 to OD-6 as written. This checkpoint's exit holds; the
+closeout and what it still waits for are in
+[M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md).
 
 ADR-0078 OD-3 keeps the presence factor out of M6. If a later decision brings
 it in, **M6.3b** is its own checkpoint here: the factor's ADR and dependency
@@ -419,10 +430,27 @@ and M6.4 and M6.6 gain their A2 exits.
 | F-12 artifact capture | M8 | its storage exists; until then `require_artifact_capture` refuses |
 | M5e.2 | -- | partially completed, tracked by its existing issue |
 | domain fronting, the shared kernel | accepted residuals | not closed |
+| M6.3.2's authority change without a second reviewer | CONTRIBUTING.md's security-sensitive rule | a reviewer other than its author has reviewed `c04121c`'s authority change and the review is recorded |
+| RUSTSEC-2026-0620, a reviewed exception | engineering; [issue #37](https://github.com/Onwcan/DireWolf/issues/37) | a release of `age` takes a fixed `curve25519-dalek`, and the exception is removed |
 
 ## 10. Next engineering task
 
-**M6.3's formal closeout (2026-12-01): pending M6.3.2's hosted run.** M6.3
+**M6.3's formal closeout (2026-12-02): the package is complete; the closure
+waits for two conditions.** M6.3, M6.3.1 and M6.3.2 are implemented and their
+focused hosted evidence is verified; ADR-0081, ADR-0082 and ADR-0083 are
+accepted ([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md)). The closure
+waits for:
+
+1. a hosted run in which every job passes, the macOS `make test` among them,
+   at `c04121c` or a later revision with the same production code -- CI #238's
+   macOS job was never acquired by a runner;
+2. the independent review of M6.3.2's authority change that CONTRIBUTING.md
+   requires, recorded.
+
+The closeout commit's own CI run can satisfy the first. **M6.4 -- standing
+grants -- is not started** and starts only after that closure (§5).
+
+*Before 2026-12-02:* **M6.3's formal closeout (2026-12-01): pending M6.3.2's hosted run.** M6.3
 and M6.3.1 are hosted-verified ([M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md),
 [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)), and
 [ADR-0081](adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md)

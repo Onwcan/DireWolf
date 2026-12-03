@@ -1,6 +1,6 @@
 # ADR-0083: The authority's orderly stop -- `SIGTERM` and `SIGINT` taken by one thread, no authority work begun after the request, every queued transport record written or counted, the windows' last counts written once, within a bound
 
-**Status:** Proposed · **Date:** 2026-12-01 (proposed for M6.3.2; built and reviewed locally 2026-12-01, not committed; hosted evidence pending; nothing here is accepted) · **Builds on:** [ADR-0041](0041-m3e-authenticated-dwkp-transport.md) (§9 the bounds, §10 the one worker, §11 the transport audit and its rate limit, §12 the command line and exit codes), [ADR-0049](0049-peer-credentials-read-soundly-through-nix.md) (`nix` in the authority, by file), [ADR-0052](0052-m5d-sandboxed-process-exec.md) §8 (a parked launch the server drops is `UNKNOWN` at the next start), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (the gate every end of authority passes), [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) and [ADR-0081](0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) (the approver endpoint) · **Would amend (on acceptance):** [ADR-0041](0041-m3e-authenticated-dwkp-transport.md) §11 (`transport.audit_suppressed` gains `window: final` for the count the stop writes), §12 (`SIGTERM` and `SIGINT` stop `serve` in order; exit codes 0 and 5) and its explicit limitation "No graceful shutdown"; [ADR-0049](0049-peer-credentials-read-soundly-through-nix.md) (the authority enables `nix`'s `signal` feature, in `server/signals.rs` alone) · **Leaves unchanged:** DWKP, the approver protocol (version 1), the private broker protocol, store schema 16, the audit chain's format, the rate limit's numbers (32 records per class per 60 s), `SIGKILL`, every accepted decision
+**Status:** Accepted · **Date:** 2026-12-02 (proposed 2026-12-01 for M6.3.2; committed as `c04121c`; hosted-verified by CI #238 (run 46887149984) at `c04121c` -- `make authority-shutdown-evidence` in `authority boundary`, 36 named cases, each once: component 21, in-process 6, real-process 9; stops complete 31, incomplete 3, killed 1, poisoned 1 -- that run's aggregate failing only because its macOS `make test` was never acquired by a hosted runner; accepted 2026-12-02 on the owner's authorization, OD-1 to OD-6 as written) · **Builds on:** [ADR-0041](0041-m3e-authenticated-dwkp-transport.md) (§9 the bounds, §10 the one worker, §11 the transport audit and its rate limit, §12 the command line and exit codes), [ADR-0049](0049-peer-credentials-read-soundly-through-nix.md) (`nix` in the authority, by file), [ADR-0052](0052-m5d-sandboxed-process-exec.md) §8 (a parked launch the server drops is `UNKNOWN` at the next start), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (the gate every end of authority passes), [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) and [ADR-0081](0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) (the approver endpoint) · **Amends:** [ADR-0041](0041-m3e-authenticated-dwkp-transport.md) §11 (`transport.audit_suppressed` gains `window: final` for the count the stop writes), §12 (`SIGTERM` and `SIGINT` stop `serve` in order; exit codes 0 and 5) and its explicit limitation "No graceful shutdown"; [ADR-0049](0049-peer-credentials-read-soundly-through-nix.md) (the authority enables `nix`'s `signal` feature, in `server/signals.rs` alone) · **Leaves unchanged:** DWKP, the approver protocol (version 1), the private broker protocol, store schema 16, the audit chain's format, the rate limit's numbers (32 records per class per 60 s), `SIGKILL`, every accepted decision
 
 > **A stop the operator asks for begins no authority work after it is asked,
 > and loses no transport record the server had already queued.** The worker
@@ -259,25 +259,50 @@ authority's measured crate closure are unchanged, and the crate keeps
 - **OD-1** The operator's stop as §10: `SIGTERM` and `SIGINT`, blocked before
   the first server thread, taken by one `sigwait` thread, no handler; `nix`'s
   `signal` feature in `server/signals.rs` alone (TX043, TX075, TX076).
+  **Accepted 2026-12-02.**
 - **OD-2** The two cut-offs as §2-§4: authority work refused once the stop is
   asked for, the job in hand finished; the transport audit closed after both
   accept loops have ended, every admitted event queued and accounted for.
+  **Accepted 2026-12-02.**
 - **OD-3** The final count as §5: one `transport.audit_suppressed`, `window:
   final`, per class that withheld records; the rate limit unchanged while
-  draining.
+  draining. **Accepted 2026-12-02.**
 - **OD-4** The bound as §6: thirty seconds; a stop not done in time is
-  incomplete.
+  incomplete. **Accepted 2026-12-02**, with §12's limits on when the stop's
+  steps can begin.
 - **OD-5** Exit codes 0 and 5 as §11; 4 for a poisoned store, even during a
-  stop.
+  stop. **Accepted 2026-12-02.**
 - **OD-6** Hosted evidence before acceptance: `make authority-shutdown-evidence`
   in `authority boundary`, every case named, at its level, with its stop.
+  **Accepted 2026-12-02, on CI #238's 36 named cases.**
 
 ## Evidence
 
 Local, 2026-12-01 (WSL2, Linux): see
 [M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](../M6_3_2_SHUTDOWN_AUDIT_HARDENING.md).
-Hosted: pending the owner's commit; this record stays Proposed until the owner
-accepts it after that run.
+
+Hosted: CI #238 ([run 46887149984](https://github.com/Onwcan/DireWolf/actions/runs/46887149984))
+at `c04121c`, `authority boundary` (attempt 1, job 143481187389; listed again
+in attempt 2 as job 143514791306, the same log): `orderly stop: 36 cases in
+14 + 6 tests, each once (component 21, in-process 6, real-process 9; stops
+complete 31, incomplete 3, killed 1, poisoned 1)`. Every case is named once;
+the three incomplete stops, the one killed and the one poisoned are the cases
+that show a stop is never reported complete when it was not. The same job ran
+the four transport stress tests (`response-backpressure` contained). The run's
+aggregate did not pass: its macOS `make test` was not acquired by a hosted
+runner in either attempt and never ran; every other job passed.
+
+Acceptance, 2026-12-02, on the owner's authorization, after the committed code
+was read against §1-§11: the cut-off is checked as the worker takes each job;
+a sender is counted before it looks at the gate, both sides sequentially
+consistent; `Finish` is queued only once the gate has closed and emptied; the
+final counts are handed out once; a stop is complete only with every step
+done and nothing unwritten; the exit codes are §11's. The thirty seconds bound
+the stop's own waits and its verdict. How soon its steps can begin -- an
+accept loop, or a wake-up connection to one, held behind the job in hand -- is
+bounded by that job's own deadlines (§12), not by the stop's. No unconditional
+bound on the process's exit is claimed. The closeout is
+[M6_3_FORMAL_CLOSEOUT.md](../M6_3_FORMAL_CLOSEOUT.md).
 
 ## Revisit if
 
