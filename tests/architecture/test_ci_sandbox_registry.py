@@ -26,13 +26,18 @@ job's alone: nothing here downloads, builds or runs a registry tool.
 
 from __future__ import annotations
 
+import email.message
 import hashlib
+import http.client
 import inspect
 import io
 import json
 import re
+import socket
+import ssl
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -714,6 +719,157 @@ def test_an_oversized_or_misplaced_download_fails_closed(
         with pytest.raises(dw.TaskError, match="is not https on"):
             tool = "node" if misplaced == URL else "pip"
             dw._fetch_verified(tool, misplaced, "0" * 64, tmp_path, opener=_Opener(b""))
+    assert list(tmp_path.iterdir()) == []
+
+
+# The network failing, as CI #239's `sandbox registry evidence` met it (run
+# 47094414833): one TLS handshake with nodejs.org timed out.
+class _FlakyOpener(_Opener):
+    """Each open raises the next of `failures` (an exception, or a response
+    whose read raises it), then answers `data`."""
+
+    def __init__(
+        self, data: bytes, failures: list[BaseException], *, mid_read: bool = False
+    ) -> None:
+        super().__init__(data)
+        self.failures, self.mid_read, self.opened = failures, mid_read, 0
+
+    def open(self, request: urllib.request.Request, timeout: int) -> _Response:
+        self.opened += 1
+        if self.failures:
+            failure = self.failures.pop(0)
+            if not self.mid_read:
+                raise failure
+            return _BreakingResponse(self.data[:3], request.full_url, failure)
+        return super().open(request, timeout)
+
+
+class _BreakingResponse(_Response):
+    """Answers `data`, then fails the next read with `failure`."""
+
+    def __init__(self, data: bytes, url: str, failure: BaseException) -> None:
+        super().__init__(data, url)
+        self.failure = failure
+
+    def read(self, size: int | None = -1) -> bytes:
+        got = super().read(size)
+        if got:
+            return got
+        raise self.failure
+
+
+def _http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(URL, code, "status", email.message.Message(), None)
+
+
+TRANSIENT = [
+    urllib.error.URLError(TimeoutError("_ssl.c:1063: The handshake operation timed out")),
+    TimeoutError("timed out"),
+    ConnectionResetError(104, "Connection reset by peer"),
+    urllib.error.URLError(ConnectionRefusedError(111, "Connection refused")),
+    urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution")),
+    urllib.error.URLError(ssl.SSLError("UNEXPECTED_EOF_WHILE_READING")),
+    http.client.IncompleteRead(b"partial"),
+    _http_error(503),
+    _http_error(429),
+    _http_error(408),
+]
+TRANSIENT_IDS = [
+    "tls-handshake-timeout",
+    "read-timeout",
+    "connection-reset",
+    "connection-refused",
+    "dns-temporary",
+    "tls-eof",
+    "incomplete-read",
+    "http-503",
+    "http-429",
+    "http-408",
+]
+
+
+@pytest.mark.parametrize("failure", TRANSIENT, ids=TRANSIENT_IDS)
+def test_a_network_failure_is_tried_again_and_the_retry_still_checked_whole(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], failure: BaseException
+) -> None:
+    data = b"pinned bytes"
+    pauses: list[float] = []
+    opener = _FlakyOpener(data, [failure])
+    got = dw._fetch_verified(
+        "pip", URL, hashlib.sha256(data).hexdigest(), tmp_path, opener=opener, pause=pauses.append
+    )
+    assert got.read_bytes() == data
+    assert opener.opened == 2 and pauses == [dw.REGISTRY_FETCH_PAUSES_SECONDS[0]]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [got.name]
+    assert f"attempt 1 of {dw.REGISTRY_FETCH_ATTEMPTS} failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("failure", TRANSIENT[:3], ids=TRANSIENT_IDS[:3])
+def test_a_download_broken_mid_read_starts_again_from_nothing(
+    tmp_path: Path, failure: BaseException
+) -> None:
+    data = b"pinned bytes"
+    opener = _FlakyOpener(data, [failure], mid_read=True)
+    got = dw._fetch_verified(
+        "pip", URL, hashlib.sha256(data).hexdigest(), tmp_path, opener=opener, pause=lambda _s: None
+    )
+    assert got.read_bytes() == data and opener.opened == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == [got.name]
+
+
+def test_a_network_that_keeps_failing_fails_closed_after_the_last_attempt(
+    tmp_path: Path,
+) -> None:
+    attempts = dw.REGISTRY_FETCH_ATTEMPTS
+    assert attempts == 3 and len(dw.REGISTRY_FETCH_PAUSES_SECONDS) == attempts - 1
+    pauses: list[float] = []
+    opener = _FlakyOpener(b"pinned bytes", [TimeoutError("timed out") for _ in range(attempts)])
+    with pytest.raises(dw.TaskError, match=f"could not be fetched after {attempts} attempts"):
+        dw._fetch_verified("pip", URL, "0" * 64, tmp_path, opener=opener, pause=pauses.append)
+    assert opener.opened == attempts and pauses == list(dw.REGISTRY_FETCH_PAUSES_SECONDS)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        _http_error(404),
+        _http_error(403),
+        urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed")),
+        urllib.error.URLError("unknown url type: x"),
+        PermissionError(13, "Permission denied"),
+    ],
+    ids=["http-404", "http-403", "certificate-not-verified", "not-a-network-failure", "local"],
+)
+def test_a_failure_another_attempt_cannot_change_fails_at_once(
+    tmp_path: Path, failure: BaseException
+) -> None:
+    pauses: list[float] = []
+    opener = _FlakyOpener(b"pinned bytes", [failure])
+    with pytest.raises(dw.TaskError, match="could not be fetched: "):
+        dw._fetch_verified("pip", URL, "0" * 64, tmp_path, opener=opener, pause=pauses.append)
+    assert opener.opened == 1 and pauses == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("data", "final", "said"),
+    [
+        (b"other bytes", None, "not the pinned"),
+        (b"pinned bytes", "https://evil.example/pip.whl", "answered from"),
+    ],
+    ids=["digest-mismatch", "foreign-final-host"],
+)
+def test_a_refusal_is_never_tried_again(
+    tmp_path: Path, data: bytes, final: str | None, said: str
+) -> None:
+    pauses: list[float] = []
+    opener = _FlakyOpener(data, [])
+    opener.final = final
+    pinned = hashlib.sha256(b"pinned bytes").hexdigest()
+    with pytest.raises(dw.TaskError, match=said):
+        dw._fetch_verified("pip", URL, pinned, tmp_path, opener=opener, pause=pauses.append)
+    assert opener.opened == 1 and pauses == []
     assert list(tmp_path.iterdir()) == []
 
 

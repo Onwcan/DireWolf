@@ -560,3 +560,48 @@ A2 PRESENCE FACTOR ENABLED: NO
 STANDING GRANTS ENABLED: NO
 HOST-LOCAL EXECUTION ENABLED: NO
 ```
+
+## Follow-up, 2026-12-03: CI #239
+
+This closeout was committed as `229b33a`. Its CI #239,
+[run 47094414833](https://github.com/Onwcan/DireWolf/actions/runs/47094414833)
+at `229b33a`, attempt 1:
+
+- **The macOS `make test` ran and passed** (job 144211456826): cargo 1,123
+  passed, 0 failed, 8 ignored; pytest 2,242 passed, 66 skipped. It is the
+  first macOS run of M6.3.2's code, since `229b33a`'s production code is
+  `c04121c`'s. §6's gap is closed.
+- **30 of 33 jobs passed.** `sandbox registry evidence` (job 144211456934)
+  failed before any case ran. Its download of the pinned Node.js archive from
+  nodejs.org failed on a TLS handshake that timed out (`<urlopen error
+  _ssl.c:1063: The handshake operation timed out>`), and the harness made one
+  attempt. The M5 gate, which judges that job's bundle, was skipped, and the
+  aggregate failed. No DireWolf code failed: the probe and relay built, and
+  the runtime answered.
+- **The correction is in the harness** (`scripts/dw.py`, `_fetch_verified`).
+  A failure of the network is tried again: at most three attempts, 5 s and
+  15 s apart, each attempt from nothing and checked whole against its pin.
+  The following still fail at once:
+  - a refusal: the scheme, a host, a redirect, the size, the digest;
+  - a certificate that does not verify;
+  - any HTTP status but 408, 429 and 5xx;
+  - a local error.
+- **Its evidence, local.** A real TLS handshake that times out, reproduced
+  against 127.0.0.1, raises what CI #239's did, and is tried again. The 21
+  new tests fail against the previous `dw.py`. No production code changes.
+
+The closure now waits for:
+
+1. a hosted run in which every job passes -- this correction's own CI run;
+2. the independent review of M6.3.2's authority change (§11, §16),
+   recorded.
+
+```
+CI #239 MACOS MAKE TEST: PASS (229b33a; production code c04121c's)
+CI #239 SANDBOX REGISTRY EVIDENCE: FAILURE (one TLS handshake to nodejs.org timed out; one attempt made)
+CI #239 AGGREGATE CONCLUSION: FAILURE (that job, and the M5 gate skipped behind it)
+REGISTRY ARCHIVE DOWNLOAD: CORRECTED (bounded retry of network failures; refusals never retried)
+INDEPENDENT HUMAN REVIEW: PENDING
+M6.3 FORMAL CLOSEOUT: PENDING (a hosted run with every job passed; the independent review)
+M6.4 IMPLEMENTATION STARTED: NO
+```

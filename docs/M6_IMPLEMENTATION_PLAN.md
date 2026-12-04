@@ -450,6 +450,16 @@ waits for:
 The closeout commit's own CI run can satisfy the first. **M6.4 -- standing
 grants -- is not started** and starts only after that closure (§5).
 
+*Since 2026-12-03:* the closeout was committed as `229b33a`. Its CI #239
+(run 47094414833) ran the macOS `make test`, and it passed. The run's
+aggregate still failed. `sandbox registry evidence` made one attempt to
+download the pinned Node.js archive, and a TLS handshake with nodejs.org
+timed out; the M5 gate behind it was skipped. The harness now tries a
+network failure again, at most three times, each attempt checked whole
+against its pin ([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md)).
+The first condition waits for that correction's CI run; the second, the
+independent review, is unchanged.
+
 *Before 2026-12-02:* **M6.3's formal closeout (2026-12-01): pending M6.3.2's hosted run.** M6.3
 and M6.3.1 are hosted-verified ([M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md),
 [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)), and

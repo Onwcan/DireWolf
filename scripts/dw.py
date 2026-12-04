@@ -5128,6 +5128,12 @@ REGISTRY_TOOL_HOSTS: dict[str, tuple[str, ...]] = {
     "node": ("nodejs.org",),
 }
 REGISTRY_ARCHIVE_LIMIT = 256 * 1024 * 1024
+# A download the network failed is tried again: at most this many attempts
+# in all, after these pauses. A refusal -- the scheme, a host, a redirect, the
+# size, the digest -- is never tried again. (CI #239, run 47094414833: one TLS
+# handshake with nodejs.org timed out, and the required job failed on it.)
+REGISTRY_FETCH_ATTEMPTS = 3
+REGISTRY_FETCH_PAUSES_SECONDS = (5.0, 15.0)
 # Where the registry tools image holds each tool.
 REGISTRY_PYTHON_HOME = "/opt/direwolf/python"
 REGISTRY_NODE_HOME = "/opt/direwolf/node"
@@ -5235,16 +5241,49 @@ def _registry_redirects(tool: str) -> type:
     return Redirects
 
 
+def _fetch_failure_is_transient(exc: BaseException) -> bool:
+    """A failure of the network that another attempt may not meet: a timeout,
+    a connection reset, refused or ended early, a name the resolver could not
+    answer, a TLS failure other than verification, a server's 408, 429 or 5xx.
+    Not a certificate that did not verify, any other HTTP status or a local
+    file error: those fail at once."""
+    import http.client
+    import socket
+    import ssl
+    import urllib.error
+
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in (408, 429) or 500 <= exc.code <= 599
+    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, BaseException):
+        exc = exc.reason
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return False
+    return isinstance(
+        exc,
+        (TimeoutError, ConnectionError, socket.gaierror, ssl.SSLError, http.client.HTTPException),
+    )
+
+
 def _fetch_verified(
-    tool: str, url: str, sha256: str, into: Path, *, opener: object | None = None
+    tool: str,
+    url: str,
+    sha256: str,
+    into: Path,
+    *,
+    opener: object | None = None,
+    pause: Callable[[float], None] = time.sleep,
 ) -> Path:
     """`url`'s bytes as a new file in `into`, once their SHA-256 is `sha256`.
 
     https only, from the tool's hosts only, redirects included; at most
     REGISTRY_ARCHIVE_LIMIT bytes. Any other answer, or a byte that differs,
     raises TaskError and leaves no file behind: a mismatch fails closed, and
-    nothing reads an archive before its digest is checked. The disposable
-    runner's only download (`opener` is the tests')."""
+    nothing reads an archive before its digest is checked. A failure of the
+    network (`_fetch_failure_is_transient`) is tried again, at most
+    REGISTRY_FETCH_ATTEMPTS times in all, each attempt from nothing and
+    checked whole, a line on stderr each time; a refusal never is. The
+    disposable runner's only download (`opener` and `pause` are the tests')."""
+    import http.client
     import urllib.request
 
     asked = urllib.parse.urlsplit(url)
@@ -5255,31 +5294,45 @@ def _fetch_verified(
         raise TaskError(f"{tool}: {url} names no file")
     target = into / name
     partial = into / f"{name}.partial"
-    hasher = hashlib.sha256()
-    size = 0
     fetch = opener or urllib.request.build_opener(_registry_redirects(tool))
     # https on the tool's own host, checked above; every redirect and the
     # final answer are checked again.
     request = urllib.request.Request(  # noqa: S310
         url, headers={"User-Agent": "direwolf-registry-evidence"}
     )
-    try:
-        with fetch.open(request, timeout=120) as response, partial.open("xb") as out:  # type: ignore[attr-defined]
-            final = urllib.parse.urlsplit(response.geturl())
-            if final.scheme != "https" or final.hostname not in REGISTRY_TOOL_HOSTS[tool]:
-                raise TaskError(f"{tool}: answered from {final.scheme}://{final.hostname}")
-            while chunk := response.read(1 << 20):
-                size += len(chunk)
-                if size > REGISTRY_ARCHIVE_LIMIT:
-                    raise TaskError(f"{tool}: {name} is over {REGISTRY_ARCHIVE_LIMIT} bytes")
-                hasher.update(chunk)
-                out.write(chunk)
-    except TaskError:
-        partial.unlink(missing_ok=True)
-        raise
-    except OSError as exc:
-        partial.unlink(missing_ok=True)
-        raise TaskError(f"{tool}: {url} could not be fetched: {exc}") from exc
+    attempt = 0
+    while True:
+        attempt += 1
+        hasher = hashlib.sha256()
+        size = 0
+        try:
+            with fetch.open(request, timeout=120) as response, partial.open("xb") as out:  # type: ignore[attr-defined]
+                final = urllib.parse.urlsplit(response.geturl())
+                if final.scheme != "https" or final.hostname not in REGISTRY_TOOL_HOSTS[tool]:
+                    raise TaskError(f"{tool}: answered from {final.scheme}://{final.hostname}")
+                while chunk := response.read(1 << 20):
+                    size += len(chunk)
+                    if size > REGISTRY_ARCHIVE_LIMIT:
+                        raise TaskError(f"{tool}: {name} is over {REGISTRY_ARCHIVE_LIMIT} bytes")
+                    hasher.update(chunk)
+                    out.write(chunk)
+            break
+        except TaskError:
+            partial.unlink(missing_ok=True)
+            raise
+        except (OSError, http.client.HTTPException) as exc:
+            partial.unlink(missing_ok=True)
+            if attempt >= REGISTRY_FETCH_ATTEMPTS or not _fetch_failure_is_transient(exc):
+                tried = f" after {attempt} attempts" if attempt > 1 else ""
+                raise TaskError(f"{tool}: {url} could not be fetched{tried}: {exc}") from exc
+            wait = REGISTRY_FETCH_PAUSES_SECONDS[attempt - 1]
+            print(
+                f"dw: {tool}: {url}: attempt {attempt} of {REGISTRY_FETCH_ATTEMPTS} failed "
+                f"({exc}); trying again in {wait:g} s",
+                file=sys.stderr,
+                flush=True,
+            )
+            pause(wait)
     got = hasher.hexdigest()
     if got != sha256:
         partial.unlink(missing_ok=True)
