@@ -11716,8 +11716,11 @@ APPROVER_UNIT_SUITES: tuple[tuple[str, tuple[str, ...], int], ...] = (
         ("cargo", "test", "--locked", "-p", "direwolf-cli", "--bin", "direwolf", "--", "approve::"),
         # M6.3's fifteen, and M6.3.1's `revoke`: its typed words, a deliberate
         # revocation, every failure to revoke, an ended approval not offered,
-        # a refused or lost one never reported as one (ADR-0082 §10).
-        20,
+        # a refused or lost one never reported as one (ADR-0082 §10); and the
+        # scripted test endpoint's own test, that endpoints made at one
+        # instant never share a directory (CI #240) and their sockets' paths
+        # fit macOS (CI #241).
+        21,
     ),
 )
 # The hosted half: four genuine identities -- this runner (the authority), the

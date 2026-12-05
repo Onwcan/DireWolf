@@ -469,6 +469,18 @@ together shared one. The test helper now adds a per-process count
 ([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md)). The first condition
 waits for that correction's CI run.
 
+*Since 2026-12-05:* the test correction was committed as `c54351b`. Its
+CI #241 (run 47513226418) failed in two jobs, both because of it:
+
+- macOS's test endpoint socket path no longer fitted `sun_path`
+  (104 bytes, under a 49-byte temporary directory);
+- `approver-operations-evidence` refused the trusted client's suite at
+  21 tests, where it requires 20.
+
+The name is now short, and the count is 21
+([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md)). The first condition
+waits for that correction's CI run.
+
 *Before 2026-12-02:* **M6.3's formal closeout (2026-12-01): pending M6.3.2's hosted run.** M6.3
 and M6.3.1 are hosted-verified ([M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md),
 [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)), and

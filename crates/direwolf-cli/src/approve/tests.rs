@@ -191,21 +191,43 @@ mod endpoint {
     }
 
     /// An endpoint's own directory name: the process, a count no other
-    /// endpoint of this process shares, and the time `nanos`. The time alone
-    /// was not enough: macOS's clock counts microseconds, and tests started
-    /// together read the same one, so two endpoints shared a directory and the
-    /// second bind found the first's socket (CI #240, run 47327350042).
+    /// endpoint of this process shares, and the low 32 bits of the time
+    /// `nanos`, in hex. The time alone was not enough: macOS's clock counts
+    /// microseconds, and tests started together read the same one, so two
+    /// endpoints shared a directory and the second bind found the first's
+    /// socket (CI #240, run 47327350042). And the name is short: a socket's
+    /// path must fit `sun_path` (104 bytes on macOS, whose temporary directory
+    /// alone is 49), which the name with the whole time in decimal did not
+    /// (CI #241, run 47513226418).
+    fn endpoint_name(pid: u32, n: u64, nanos: u128) -> String {
+        format!("dwa-{pid}-{n}-{:x}", nanos & 0xffff_ffff)
+    }
+
     fn endpoint_dir(nanos: u128) -> std::path::PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::env::temp_dir().join(format!("dw-approve-cli-{}-{n}-{nanos}", std::process::id()))
+        std::env::temp_dir().join(endpoint_name(std::process::id(), n, nanos))
     }
+
+    /// `sun_path` on macOS, the shortest of the platforms these tests run on
+    /// (Linux's is 108), and macOS's temporary directory,
+    /// `/var/folders/<2>/<30>/T/`.
+    const SUN_PATH_MACOS: usize = 104;
+    const TMPDIR_MACOS: usize = "/var/folders/xx/".len() + 30 + "/T/".len();
 
     #[test]
     fn endpoints_made_at_the_same_instant_never_share_a_directory() {
         // The same clock reading, as two tests on macOS can see it.
         let (one, two) = (endpoint_dir(1_000), endpoint_dir(1_000));
         assert_ne!(one, two);
+        // The longest name there can be still leaves its socket's path, under
+        // macOS's temporary directory, shorter than `sun_path`.
+        let longest = endpoint_name(u32::MAX, u64::from(u32::MAX), u128::MAX);
+        assert_eq!(TMPDIR_MACOS, 49);
+        assert!(
+            TMPDIR_MACOS + longest.len() + "/approver.sock".len() < SUN_PATH_MACOS,
+            "{longest}"
+        );
         // Made together on many threads, each binds its own socket.
         let start = Arc::new(std::sync::Barrier::new(8));
         let made: Vec<_> = (0..8)

@@ -658,3 +658,61 @@ INDEPENDENT HUMAN REVIEW: PENDING
 M6.3 FORMAL CLOSEOUT: PENDING (a hosted run with every job passed; the independent review)
 M6.4 IMPLEMENTATION STARTED: NO
 ```
+
+## Follow-up, 2026-12-05: CI #241
+
+The test correction was committed as `c54351b`. Its CI #241,
+[run 47513226418](https://github.com/Onwcan/DireWolf/actions/runs/47513226418)
+at `c54351b`, attempt 1, passed 30 of 33 jobs. Two failed, both because of
+that correction:
+
+- **macOS `make test`** (job 145652986254). 12 of the approver client's 13
+  endpoint tests failed where the test endpoint binds its socket: "path must
+  be shorter than SUN_LEN". A socket's path must fit `sun_path`, 104 bytes on
+  macOS, and macOS's temporary directory alone is 49 bytes. Adding a count
+  to the pid and the whole time in decimal made the name too long. The name
+  before it had fitted by about a byte. The correction's local runs were on
+  Linux, whose temporary directory is short.
+- **`authority boundary`** (job 145652986330).
+  `approver-operations-evidence` requires the trusted client's suite
+  (`approve::`) to run exactly 20 tests. The correction's new test made it
+  21, every one passing, and the count refused the suite. The job's later
+  steps did not run:
+  - approval hardening;
+  - the orderly stop;
+  - the write probe;
+  - the registry and its crash evidence;
+  - the `authority-security` eval.
+
+**The corrections:**
+
+- The test endpoint's name is short: `dwa-{pid}-{count}-{time}`, where the
+  time is its low 32 bits in hex. That is at most 48 bytes with the socket's
+  file name, so 97 under macOS's temporary directory. The helper's test now
+  also shows that the longest name there can be fits macOS's `sun_path`.
+- The suite's count is 21, with the helper's test named among its reasons.
+
+**Reproduced locally**, on Linux, with a temporary directory as long as
+macOS's relative to `sun_path`: 53 bytes, since Linux's `sun_path` is 108.
+
+- The committed tests failed 5 of 5 runs, each on "SUN_LEN".
+- The corrected tests failed 0 of 5. With the clock in whole microseconds as
+  well, they failed 0 of 40 on 3 threads and 0 of 40 on 24.
+- The client suite runs 21 tests.
+
+The closure waits for:
+
+1. this correction's CI run, with every job passed;
+2. the independent review of M6.3.2's authority change (§11, §16),
+   recorded.
+
+```
+CI #241 MACOS MAKE TEST: FAILURE (the test endpoint's socket path past macOS's sun_path)
+CI #241 AUTHORITY BOUNDARY: FAILURE (the client suite's pinned count, 20, against 21 passing; later steps skipped)
+CI #241 AGGREGATE CONCLUSION: FAILURE
+TEST ENDPOINT NAMES: CORRECTED (unique per process, and short enough for macOS)
+TRUSTED CLIENT SUITE COUNT: 21
+INDEPENDENT HUMAN REVIEW: PENDING
+M6.3 FORMAL CLOSEOUT: PENDING (a hosted run with every job passed; the independent review)
+M6.4 IMPLEMENTATION STARTED: NO
+```
