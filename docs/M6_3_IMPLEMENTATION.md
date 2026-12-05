@@ -609,3 +609,21 @@ ADR-0083 was accepted 2026-12-02. §27's item 4 is
 [M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md). M6.3's formal closure
 waits for two things: a hosted run with every job passed, and an independent
 review of M6.3.2's authority change. M6.4 has not started.
+
+## Follow-up, 2026-12-05: M6.3 closed
+
+CI #242 (run 47521301876) at `4a938a8` passed every job, 33 of 33, on Linux,
+Windows and macOS. `4a938a8`'s production code is `c04121c`'s. In that run:
+
+- `authority boundary`: the trusted client's 21 tests; the 22 registry cases
+  (component 15, end-to-end-fake-broker 7); the four-identity suite, 11
+  cases;
+- `sandbox workload`: the production approval, 7 cases, real OCI, two
+  identities.
+
+M6.3 is closed by the sole maintainer's decision. The independent review of
+M6.3.2's authority change is deferred and has not been performed. No review
+of this report's change (`acfc9c0`) by a person other than its author is
+recorded either. CONTRIBUTING.md's rule is unchanged.
+[M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md), last follow-up, is the
+record. M6.4 is next and has not started.

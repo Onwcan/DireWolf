@@ -1,5 +1,10 @@
 # M6 implementation plan: Approvals and budgets
 
+**Current state (2026-12-05).** M6.0 to M6.3.2 are complete. M6.3 is closed
+by the sole maintainer's decision, with its independent review deferred and
+not performed. M6.4 is next and has not started (§10). The rest of this
+introduction is the plan as written for M6.0.
+
 **As of 2026-11-24 (M6.0).** The bounded plan for M6
 ([ROADMAP.md](ROADMAP.md): binding hash; approval registry with scopes,
 expiry and single-use burn; standing grants with the 90-day cap and
@@ -341,8 +346,8 @@ anywhere.
 | New | grant records (principal, agent profile, scope, `not_after` ≤ 90 days, uses); `grant.*` audit kinds; `StandingGrantState` gains its first real variant (`policy/context.rs`) |
 | Tests | no grant from a prompt; the cap enforced at creation and use; `require_untainted_run` default; revoked or expired never used; a scope never widened |
 | Adversarial | creating a grant through DWKP; a grant spent by another principal or profile; a grant surviving a policy change it should not |
-| Exit | the above; creating a grant for an A2 class needs A2, so stays refused (ADR-0078) |
-| Forbidden | an implicit grant; a grant with no expiry |
+| Exit | the above; creating any standing grant on the approver endpoint is an A2 act (ADR-0078 §1), and A2 is not in M6, so creation stays refused through M6 |
+| Forbidden | an implicit grant; a grant with no expiry; an A1 path to a grant's creation |
 
 ### M6.5 -- hierarchical budgets
 
@@ -430,13 +435,55 @@ and M6.4 and M6.6 gain their A2 exits.
 | F-12 artifact capture | M8 | its storage exists; until then `require_artifact_capture` refuses |
 | M5e.2 | -- | partially completed, tracked by its existing issue |
 | domain fronting, the shared kernel | accepted residuals | not closed |
-| M6.3.2's authority change without a second reviewer | CONTRIBUTING.md's security-sensitive rule | a reviewer other than its author has reviewed `c04121c`'s authority change and the review is recorded |
+| M6.3.2's authority change without a second reviewer; deferred 2026-12-05 by the sole maintainer's decision, not performed. M6.3's and M6.3.1's (`acfc9c0`, `2a3543c`) have none recorded either | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed `c04121c`'s authority change and the review is recorded; to revisit when a qualified reviewer is available, and before any stronger assurance or production-readiness claim |
 | RUSTSEC-2026-0620, a reviewed exception | engineering; [issue #37](https://github.com/Onwcan/DireWolf/issues/37) | a release of `age` takes a fixed `curve25519-dalek`, and the exception is removed |
 
 ## 10. Next engineering task
 
-**M6.3's formal closeout (2026-12-02): the package is complete; the closure
-waits for two conditions.** M6.3, M6.3.1 and M6.3.2 are implemented and their
+**M6.4 -- standing grants -- is next (2026-12-05), and has not started.** It
+starts once M6.3's final closeout records are committed and their CI passes.
+
+**M6.3 is closed** by the sole maintainer's decision, with its independent
+review deferred and not performed
+([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md), the last follow-up).
+
+- **Hosted verification is complete.** CI #242 (run 47521301876) at
+  `4a938a8` passed 33 of 33 jobs, macOS `make test` among them, with every
+  named case of M6.3, M6.3.1 and M6.3.2. CodeQL's Push #56 passed 4 of 4.
+  `4a938a8`'s production code is `c04121c`'s.
+- **The independent review that CONTRIBUTING.md requires of `c04121c`'s
+  authority change has not been performed.** The repository has one
+  maintainer, who decided to close M6.3 instead of waiting. That decision is
+  not compliance with the rule, which is unchanged, and it exempts no later
+  change (§9).
+
+| phase | state |
+|---|---|
+| M6.0 | complete |
+| M6.1 | complete |
+| M6.2 | complete |
+| M6.2.1 | complete |
+| M6.3 | complete; closed by the sole maintainer's decision, its independent review deferred and not performed |
+| M6.3.1 | complete |
+| M6.3.2 | complete |
+| M6.4 | next; not started |
+| M6.5 | not started |
+| M6.6 | not started |
+| M6.7 | not started |
+
+M6 itself is not complete.
+
+M6.4's entry is the closeout's last follow-up. In short:
+
+- ADR-0078 makes every standing grant's creation an A2 act. A2 is not in M6,
+  so creation stays refused, and M6.4 adds no A1 path to it.
+- Under its own ADR (grants across a policy change, not yet written), M6.4
+  may build the grant's record, lifecycle, matching, expiry, revocation,
+  policy-revision handling and refusals.
+
+*Earlier, from 2026-12-02 to CI #241:* **M6.3's formal closeout
+(2026-12-02): the package is complete; the closure waits for two
+conditions.** M6.3, M6.3.1 and M6.3.2 are implemented and their
 focused hosted evidence is verified; ADR-0081, ADR-0082 and ADR-0083 are
 accepted ([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md)). The closure
 waits for:

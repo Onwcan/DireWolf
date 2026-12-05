@@ -19,9 +19,11 @@ the mutation table:
 * **CI and the record**: the evidence runs in `authority boundary`; ADR-0083
   is accepted (2026-12-02), indexed, counted and its digest recorded, its
   amendments of ADR-0041 and ADR-0049 in the index; M6.3's closeout names
-  every case of the evidence contract at its level and stop, and keeps what
-  is still pending -- the macOS `make test` CI #238 never ran, the
-  independent review -- pending.
+  every case of the evidence contract at its level and stop. It keeps the
+  history: the macOS `make test` CI #238 never ran. Its closure (2026-12-05)
+  records CI #242's every job passed, and the independent review deferred by
+  the sole maintainer's decision, not performed. The closure is never called
+  compliant or complete, and CONTRIBUTING.md's review rule stays as it was.
 """
 
 from __future__ import annotations
@@ -316,9 +318,13 @@ def test_adr_0083_is_accepted_indexed_counted_and_its_digest_recorded() -> None:
     assert "84 architecture decision records (0000" + chr(0x2013) + "0083)" in readme
 
 
-def test_the_m6_3_closeout_names_every_case_and_keeps_what_is_pending() -> None:
+def test_the_m6_3_closeout_names_every_case_and_keeps_the_review_deferred() -> None:
     """The closeout's hosted table is the evidence contract: every case at its
-    level and with its stop, none more; and what is not done stays named."""
+    level and with its stop, none more. Its history stays as it happened. Its
+    last follow-up is the current state: CI #242's every job passed, the
+    independent review deferred by the sole maintainer's decision and not
+    performed, the closure qualified, never compliant or complete, and
+    nothing of M6.4 enabled."""
     closeout = _read(REPO_ROOT / "docs" / "M6_3_FORMAL_CLOSEOUT.md")
     rows = re.findall(
         r"^\| `([a-z0-9-]+)` \| (component|in-process|real-process) \| "
@@ -332,15 +338,56 @@ def test_the_m6_3_closeout_names_every_case_and_keeps_what_is_pending() -> None:
     for words in (
         "CI #238 MACOS MAKE TEST: NOT RUN",
         "CI #238 AGGREGATE CONCLUSION: FAILURE",
+        "CI #241 AGGREGATE CONCLUSION: FAILURE",
         "BACKPRESSURE ORIGINAL ROOT CAUSE: NOT ESTABLISHED",
-        "INDEPENDENT HUMAN REVIEW: PENDING",
-        "M6.3 FORMAL CLOSEOUT: PENDING",
+    ):
+        assert words in closeout, words
+    current = closeout[closeout.rindex("\n## Follow-up, ") :]
+    assert current.startswith("\n## Follow-up, 2026-12-05: CI #242, and M6.3 closed\n")
+    for words in (
+        "BASELINE REVISION: 4a938a8e30ca010a9eb9480c91522234703469e8",
+        "CI #242: PASS (33/33)",
+        "MACOS MAKE TEST: PASS",
+        "ORDERLY SHUTDOWN EVIDENCE: 36/36",
+        "PRODUCTION IMPLEMENTATION: UNCHANGED (c04121c's)",
+        "ACCEPTED DIGEST MANIFEST: UNCHANGED",
+        "BACKPRESSURE ORIGINAL ROOT CAUSE: NOT ESTABLISHED",
+        "INDEPENDENT HUMAN REVIEW: DEFERRED BY SOLE-MAINTAINER DECISION; NOT PERFORMED",
+        "REVIEW PACKAGE: PRESERVED",
+        "GLOBAL REVIEW POLICY: UNCHANGED",
+        "GOVERNANCE COMPLIANCE: NOT MET",
+        "M6.3 FORMAL CLOSEOUT: CLOSED BY OWNER DECISION; INDEPENDENT REVIEW DEFERRED",
+        "FINAL CLOSEOUT COMMIT HOSTED CI: PENDING",
         "M6.4 IMPLEMENTATION STARTED: NO",
         "STANDING GRANTS ENABLED: NO",
         "A2 PRESENCE FACTOR ENABLED: NO",
+        "RUNTIME SELF-APPROVAL ENABLED: NO",
+        "c04121c85c4e9977a3abeb2a8b41339ef68f8856",
     ):
-        assert words in closeout, words
-    assert "M6.3 FORMAL CLOSEOUT: COMPLETE" not in closeout
+        assert words in current, words
+    flat = " ".join(current.split())
+    assert "The independent human review has not been performed" in flat
+    assert "an exemption for any later change" in flat
+    assert "INDEPENDENT HUMAN REVIEW: PENDING" not in current
+    for claim in ("COMPLETE", "PERFORMED", "DONE", "PASS", "RECORDED", "SATISFIED"):
+        assert f"INDEPENDENT HUMAN REVIEW: {claim}" not in closeout, claim
+    for claim in ("COMPLETE", "CLOSED\n", "CLOSED (", "COMPLIANT"):
+        assert f"M6.3 FORMAL CLOSEOUT: {claim}" not in closeout, claim
+    assert "GOVERNANCE COMPLIANCE: MET" not in closeout
+    assert "GOVERNANCE COMPLIANCE: PASS" not in closeout
+    # The rule the decision defers, not removes: CONTRIBUTING.md and
+    # SECURITY.md keep it word for word.
+    contributing = " ".join(_read(REPO_ROOT / "CONTRIBUTING.md").split())
+    assert (
+        "1. **A change to `crates/dwkd-authority/`, `crates/dwkd-broker/` or "
+        "`crates/dwk-proto/` requires a reviewer other than the author.** No "
+        "exceptions for small changes; the dangerous ones are always small."
+    ) in contributing
+    security = " ".join(_read(REPO_ROOT / "SECURITY.md").split())
+    assert (
+        "A change to `crates/dwkd-authority/` or `crates/dwkd-broker/` requires a "
+        "reviewer other than the author"
+    ) in security
 
 
 def test_the_report_keeps_what_was_not_established() -> None:

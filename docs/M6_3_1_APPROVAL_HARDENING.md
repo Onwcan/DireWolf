@@ -661,3 +661,31 @@ never ran. ADR-0083 was accepted 2026-12-02. §28's item 5 is
 [M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md), whose closure waits for a
 hosted run with every job passed and an independent review of M6.3.2's
 authority change.
+
+## 31. Follow-up, 2026-12-05: M6.3 closed
+
+CI #242 (run 47521301876) at `4a938a8` passed every job, 33 of 33, on Linux,
+Windows and macOS. `4a938a8`'s production code is `c04121c`'s. It ran this
+change's evidence again:
+
+- `authority boundary`: approval hardening, 57 cases in 22 tests (component
+  54, end-to-end-fake-broker 3); the revocation identities, 9 cases, four
+  identities; the registry, 34 cases; the real-process crash matrix, 56
+  cases.
+- `sandbox workload`: the production hardening, 11 cases (3 real OCI, 8 real
+  production where nothing ran), three identities.
+
+§28's item 5 is done by the closeout's last follow-up. M6.3 is closed by the
+sole maintainer's decision. The independent review of M6.3.2's authority
+change is deferred and has not been performed. No review of this report's
+change (`2a3543c`) by a person other than its author is recorded either.
+
+```
+M6.3.1 IMPLEMENTATION: COMPLETE
+M6.3.1 HOSTED SECURITY EVIDENCE: VERIFIED (again in CI #242 at 4a938a8)
+APPROVAL FATIGUE DEFENSE: PASS
+REVOCATION INTEGRATION: PASS
+INDEPENDENT HUMAN REVIEW: DEFERRED BY SOLE-MAINTAINER DECISION; NOT PERFORMED
+M6.3 FORMAL CLOSEOUT: CLOSED BY OWNER DECISION; INDEPENDENT REVIEW DEFERRED
+M6.4 IMPLEMENTATION STARTED: NO
+```

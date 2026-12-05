@@ -666,3 +666,44 @@ INDEPENDENT HUMAN REVIEW: PENDING
 M6.3 FORMAL CLOSEOUT: PENDING (a hosted run with every job passed; the independent review)
 READY FOR M6.4: NO
 ```
+
+## Follow-up, 2026-12-05: every job passed, and M6.3 closed
+
+The closeout's corrections, each in the harness or a test, ran through CI
+#239 to CI #241 ([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md)). None
+changed production code. CI #242 (run 47521301876) at `4a938a8`, whose
+production code is `c04121c`'s, passed every job, 33 of 33.
+
+- **macOS `make test` passed**, as it did in CI #239. This change's
+  Unix-but-not-Linux side has now run on macOS twice.
+- **`authority boundary`:** `orderly stop: 36 cases in 14 + 6 tests, each
+  once (component 21, in-process 6, real-process 9; stops complete 31,
+  incomplete 3, killed 1, poisoned 1)`. The four transport stress tests
+  passed, with `response-backpressure` contained.
+
+§24's items now stand as follows:
+
+- items 1, 2, 3 and 5 are done;
+- item 4, the independent review, is deferred by the sole maintainer's
+  decision and has not been performed. The model review of §18 is not a
+  human one. CONTRIBUTING.md's rule is unchanged and exempts no later
+  change.
+
+The limits are unchanged:
+
+- the thirty seconds bound the stop's steps and its verdict, not the
+  process's exit under any external blocking;
+- `SIGKILL` and power loss drain nothing held in memory;
+- PR #34's root cause is not established.
+
+```
+M6.3.2 IMPLEMENTATION: COMPLETE
+M6.3.2 HOSTED EVIDENCE: VERIFIED (CI #238 at c04121c; again in CI #242 at 4a938a8, every job passed)
+SHUTDOWN AND TRANSPORT AUDIT HARDENING: PASS
+MACOS MAKE TEST: PASS (CI #239, CI #242)
+BACKPRESSURE ROOT CAUSE: NOT ESTABLISHED
+INDEPENDENT HUMAN REVIEW: DEFERRED BY SOLE-MAINTAINER DECISION; NOT PERFORMED
+M6.3 FORMAL CLOSEOUT: CLOSED BY OWNER DECISION; INDEPENDENT REVIEW DEFERRED
+M6.4 HANDOFF: READY (M6.4 starts after the closeout records' commit and CI)
+M6.4 IMPLEMENTATION STARTED: NO
+```

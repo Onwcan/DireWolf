@@ -1,18 +1,27 @@
 # M6.3 -- formal closeout: approval at A1, fatigue and revocation, the orderly stop
 
-**Status (2026-12-02):** this is the closeout package. M6.3, M6.3.1 and
-M6.3.2 are implemented. Their focused hosted security evidence is verified at
-`c04121c`. [ADR-0081](adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md),
+**Status (2026-12-05): closed by the sole maintainer's decision, with the
+independent review deferred and not performed.** M6.3, M6.3.1 and M6.3.2 are
+implemented, and their hosted verification is complete:
+
+- CI #242 at `4a938a8` passed every job, 33 of 33, on Linux, Windows and
+  macOS;
+- CodeQL's Push #56 passed 4 of 4.
+
+[ADR-0081](adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md),
 [ADR-0082](adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md)
 and [ADR-0083](adr/0083-the-authoritys-orderly-stop.md) are accepted.
-**M6.3's formal closure is pending** two conditions (§14):
 
-1. a hosted run in which every job passes -- CI #238's macOS `make test` was
-   never acquired by a runner;
-2. the independent review of M6.3.2's authority change that CONTRIBUTING.md
-   requires.
+CONTRIBUTING.md requires an independent review of M6.3.2's authority change.
+**That review has not been performed.** The repository has one maintainer,
+who decided to close M6.3 with the review deferred rather than wait for an
+independent reviewer. The closure is that decision, not compliance with the
+review rule, and the rule is unchanged. M6.4 is next and has not started.
+The current record is the last follow-up, "CI #242, and M6.3 closed".
 
-M6.4 has not started.
+§1 to §16 and their final status are the package as delivered on 2026-12-02.
+Where they say "pending", they mean pending on that date. The dated
+follow-ups record what has happened since.
 
 ## 1. Scope and governing records
 
@@ -403,7 +412,8 @@ For a reviewer other than the author.
 
 **Revision.** `c04121c85c4e9977a3abeb2a8b41339ef68f8856` (parent `01c373b`).
 The change to review is `git diff cc917f6 c04121c`, less
-`.github/actions/setup/uv-requirements.txt` (PR #36).
+`.github/actions/setup/uv-requirements.txt` (PR #36). `main` at `4a938a8`
+has the same production code (the last follow-up).
 
 **Production files.**
 
@@ -478,13 +488,16 @@ and mutations are in `scripts/dw.py`, and the CI wiring in
    store worse than any crash would?
 6. Does every reader of the audit log accept `window: final` on
    `transport.audit_suppressed`?
-7. The `cfg` gates for macOS: CI has not run them (§6).
+7. The `cfg` gates for macOS. CI #238 did not run them (§6). CI #239 and
+   CI #242 ran macOS's `make test`, and it passed both times. That shows
+   they build and their tests pass there, not that each gate is the right
+   one.
 
 **Provenance.** The change was written in an AI-assisted session and
 committed by the repository's owner. Its only review so far is the model
 review above.
 
-## Final status
+## Final status, as delivered on 2026-12-02
 
 ```
 BASELINE REVISION: c04121c85c4e9977a3abeb2a8b41339ef68f8856
@@ -715,4 +728,380 @@ TRUSTED CLIENT SUITE COUNT: 21
 INDEPENDENT HUMAN REVIEW: PENDING
 M6.3 FORMAL CLOSEOUT: PENDING (a hosted run with every job passed; the independent review)
 M6.4 IMPLEMENTATION STARTED: NO
+```
+
+## Follow-up, 2026-12-05: CI #242, and M6.3 closed
+
+The short socket-path correction was committed as `4a938a8`
+(`4a938a8e30ca010a9eb9480c91522234703469e8`). On 2026-12-05 it was
+`origin/main`.
+
+### The revision and its production code
+
+| revision | what |
+|---|---|
+| `229b33a` | ADR-0083 accepted; this closeout package |
+| `c0c6cf5` | the registry archive download tried again on a network failure |
+| `c54351b` | the approver test endpoint's directory unique per process |
+| `4a938a8` | that endpoint's socket path short; the client suite counted at 21 |
+
+From `c04121c` to `4a938a8`, 18 files differ:
+
+- documentation, the ADR index and the digest manifest;
+- two architecture tests: the M6.3.2 record and the registry download's
+  retry;
+- the harness, `scripts/dw.py`;
+- one test module, `crates/direwolf-cli/src/approve/tests.rs`, compiled only
+  under `cfg(test)`.
+
+At both revisions, the trees of `dwkd-authority`, `dwkd-broker`, `dwk-proto`,
+`dwk-sandbox-probe`, `dwk-sandbox-profile` and `dwk-sandbox-relay` are the
+same Git objects. So are `Cargo.lock`, `fuzz/Cargo.lock`, `uv.lock`, both
+`deny.toml` files and `schemas/`. The production code CI #242 tested is
+`c04121c`'s.
+
+### CI #242
+
+[CI #242](https://github.com/Onwcan/DireWolf/actions/runs/47521301876), run
+47521301876, at `4a938a8`, push to `main`, attempt 1: **33 of 33 jobs
+succeeded.** None failed, was cancelled or was skipped. The aggregate `CI`
+job (145682653069) reports "all 30 required CI jobs succeeded"; the three
+`make test` jobs count as one requirement.
+
+| job | id | result |
+|---|---|---|
+| `tests (make test) (ubuntu-latest)` | 145678063008 | success: cargo 1,900 passed, 0 failed, 132 ignored; pytest 2,309 passed, 20 skipped |
+| `tests (make test) (windows-latest)` | 145678063091 | success: cargo 1,066 passed, 0 failed, 8 ignored; pytest 2,247 passed, 82 skipped |
+| `tests (make test) (macos-latest)` | 145678063131 | success: cargo 1,124 passed, 0 failed, 8 ignored; pytest 2,263 passed, 66 skipped |
+| `authority boundary` | 145678063004 | success: the named evidence below |
+| `sandbox workload` | 145678063424 | success: the production evidence below |
+| `sandbox registry evidence` | 145678063398 | success: 20 cases, `dwkp-end-to-end` |
+| `dependencies` | 145678063380 | success: both workspaces "advisories ok, bans ok, licenses ok, sources ok"; pip-audit "No known vulnerabilities found" |
+| `release build` | 145678063105 | success: "approval registry separation: 7 release artifacts, no test-only seam" |
+| `evals` | 145678063029 | success: 24 passed, 0 pending, 0 skipped, 0 not exercised |
+| `M5 gate` | 145682573944 | success: inventory COMPLETE, 14 bundles of run 47521301876 attempt 1 at `4a938a8e30ca`, each from its job on a GitHub-hosted runner; 675 of 675 cases judged again; acceptance READY. Its evals: 2 passed, 2 pending, 0 skipped, 0 not exercised |
+
+The cargo counts are the sums of each job's `test result` lines. A skipped
+or ignored test is neither a pass nor a failure, and the M5 gate's two
+pending evals are not passes. Its READY verdict leaves every documented
+limitation in place.
+
+Every pinned download in `sandbox registry evidence` succeeded at its first
+attempt: the log shows no failed attempt. So CI #239's retry was not
+exercised in this run.
+
+### The named evidence: `authority boundary`
+
+| evidence | the job's line |
+|---|---|
+| trusted client | `trusted client: 21 tests` (21 passed, 0 failed) |
+| approver protocol and endpoint | `approver protocol: 10 tests`; `approver endpoint: 9 tests` |
+| approver operations | `approver operations: 22 registry cases, each once (component 15, end-to-end-fake-broker 7)` |
+| approver identities | `approver identities: 1 test, 11 cases contained, four identities` |
+| revocation identities | `approver revocation identities: 1 test, 9 cases contained, four identities` |
+| approval hardening | `approval hardening: 57 cases in 22 tests, each once (component 54, end-to-end-fake-broker 3)` |
+| orderly stop | `orderly stop: 36 cases in 14 + 6 tests, each once (component 21, in-process 6, real-process 9; stops complete 31, incomplete 3, killed 1, poisoned 1)` |
+| registry | `approval registry evidence: 34 cases, each once` |
+| registry crash | `approval registry crash evidence: 56 cases, each a real process killed at its window by this supervisor and recovered by another` |
+| transport | `cross-uid evidence: 3 tests, 7 cases contained`; `approver evidence: 1 test, 6 cases contained, three identities`; the four transport stress tests passed, `response-backpressure` contained |
+| `authority-security` eval | 5 passed, 0 pending, 0 skipped, 0 not exercised |
+
+The orderly stop's 36 cases are §5's, each at the level and with the stop
+that §5's table names. The three incomplete stops, the killed process and the
+poisoned store are cases that passed: each stop was reported as what it was.
+
+| evidence level | cases |
+|---|---:|
+| component | 21 |
+| in-process | 6 |
+| real-process | 9 |
+| total | 36 |
+
+| stop | cases |
+|---|---:|
+| complete | 31 |
+| incomplete | 3 |
+| killed | 1 |
+| poisoned | 1 |
+
+The levels stay distinct:
+
+- component and end-to-end-fake-broker cases run the authority's own code,
+  the latter against a fake broker;
+- the identity cases run as genuine OS identities on the hosted runner;
+- the crash cases are real processes killed with `SIGKILL` and recovered by
+  another;
+- the real-process stop cases are the released `serve` under real signals.
+
+None of these runs a production workload. The production evidence is
+`sandbox workload`'s.
+
+### The production evidence: `sandbox workload`
+
+- `approver production: 7 cases, real OCI, the released serve, broker and
+  trusted client, two identities`.
+- `approval hardening production: 11 cases (3 real OCI, 8 real production,
+  nothing run), the released serve, broker and trusted client, three
+  identities`. Three run through a real OCI environment:
+  `revoke-after-partial-spend`, `repetition-environment-destroyed` and
+  `unrelated-run-continues`. The other eight run the released binaries with
+  no workload launched: the two revocations, the revocation's audit
+  provenance, `revoked-approval-not-spent`, the rate limit, the repetition
+  fault, the refusal of the faulted run's later effects, and the audit
+  chain. Not all eleven executed a container.
+
+An unauthorized action never ran. A changed action and an exhausted approval
+were each answered `APPROVAL_REQUIRED` in a real OCI environment, and a
+revoked approval was answered `APPROVAL_REQUIRED` in production.
+
+### CodeQL
+
+[Push #56](https://github.com/Onwcan/DireWolf/actions/runs/47521301425), run
+47521301425, at `4a938a8`, attempt 1: 4 of 4 analysis jobs succeeded (Rust,
+Python, JavaScript/TypeScript, GitHub Actions). A job that succeeds is not a
+scan without alerts. Read on 2026-12-05 (read-only), `main` has **64 open
+code-scanning alerts**, none dismissed:
+
+| rule | open |
+|---|---:|
+| `rust/cleartext-logging` | 48 |
+| `rust/cleartext-storage-database` | 7 |
+| `py/clear-text-logging-sensitive-data` | 8 |
+| `py/clear-text-storage-sensitive-data` | 1 |
+
+The second security review of 2026-11-22
+([INDEPENDENT_SECURITY_REREVIEW_2026-11-22.md](INDEPENDENT_SECURITY_REREVIEW_2026-11-22.md))
+revalidated the alerts open that day one by one. Seven have opened since,
+#65 to #71 (2026-11-26 to 2026-11-29). All seven are in test modules
+compiled only under `cfg(test)`: `state/approval_route_tests.rs`,
+`server/approver_tests.rs` and `state/hardening_route_tests.rs`. No record
+triages them one by one yet. This follow-up changes no alert. CodeQL is not a
+security audit, and it does not stand in for the independent review.
+
+**Correction.** §6 called Push #52 "a clean scan". Its four analysis jobs
+passed, but its alerts were not zero. Every alert open now was first opened
+by 2026-11-29, before `c04121c`.
+
+### CI #238 to CI #242
+
+| run | revision | jobs passed | what failed, and why | correction |
+|---|---|---|---|---|
+| CI #238 | `c04121c` | 31 of 33 | macOS `make test` cancelled, never acquired by a hosted runner; the aggregate failed | none needed; M6.3.2's 36 shutdown cases passed |
+| CI #239 | `229b33a` | 30 of 33 | `sandbox registry evidence`: one TLS handshake to nodejs.org timed out, in a single attempt; the M5 gate was skipped. The network cause is not established | `c0c6cf5`: a bounded retry of network failures |
+| CI #240 | `c0c6cf5` | 31 of 33 | macOS `make test`: two client tests shared a test endpoint directory on macOS's microsecond clock | `c54351b`: a per-process count |
+| CI #241 | `c54351b` | 30 of 33 | macOS `make test`: the longer name passed macOS's `sun_path`. `authority boundary`: the client suite's pinned count, 20, against 21 passing | `4a938a8`: a short name; the count 21 |
+| CI #242 | `4a938a8` | **33 of 33** | nothing | -- |
+
+Each correction was in the harness or a test. None changed production code.
+The follow-ups above record each failed run as it happened.
+
+### What the hosted run settles
+
+§14's first pending condition is met by CI #242: a hosted run with every job
+passed, macOS `make test` included. macOS ran M6.3.2's code in CI #239 and
+CI #242, and passed both times; §16's question 7 now says so. No hosted
+verification of M6.3 is outstanding. This follow-up's own commit has not run
+in CI yet.
+
+### The independent review: deferred by the sole maintainer's decision
+
+CONTRIBUTING.md's rule for security-sensitive changes is unchanged. A change
+to `crates/dwkd-authority/`, `crates/dwkd-broker/` or `crates/dwk-proto/`
+"requires a reviewer other than the author", with no exceptions for small
+changes. SECURITY.md says the same. No record of the repository provides a
+way to waive it.
+
+The facts:
+
+- `c04121c` was pushed to `main` with no pull request and no review recorded.
+  Its only review is M6.3.2's context-separated model review: six findings,
+  four fixed, two documented. A model review is not a review by a person
+  other than the author.
+- M6.3's and M6.3.1's authority changes (`acfc9c0`, `2a3543c`) have no review
+  by another person recorded either.
+- The repository has one maintainer. No independent reviewer is available.
+
+**The decision (2026-12-05).** The sole maintainer decided that M6.3 closes
+now, with the independent review of M6.3.2's authority change deferred
+instead of awaited. It covers:
+
+- the authority change at `c04121c85c4e9977a3abeb2a8b41339ef68f8856`, as §16
+  describes it;
+- the decision to close M6.3.
+
+It is not:
+
+- a review. **The independent human review has not been performed**, and
+  none is recorded;
+- an independent review by the maintainer. The maintainer committed the
+  change and is not counted as its reviewer;
+- a reclassification of the model review as a human one;
+- an exemption for any later change. Every later change to the authority,
+  the broker, the protocol or a dependency of authority code still needs a
+  reviewer other than its author;
+- a change to CONTRIBUTING.md, SECURITY.md, CI's security gates or any
+  repository setting. None is changed.
+
+**Compliance.** The closure is the maintainer's decision, not compliance with
+the review rule. For `c04121c`, the rule's requirement stands and is unmet:
+a recorded variance. The decision names `c04121c` alone. `acfc9c0` and
+`2a3543c` are under the same rule and remain as they were: unreviewed by
+another person.
+
+What remains is a reviewer other than the author reviewing `c04121c`'s
+authority change, with §16's package, and the review being recorded. Revisit
+it when a qualified independent reviewer becomes available, and before any
+claim of stronger security assurance or of production readiness. §16's
+package is kept as it is.
+
+### M6.3's closure
+
+| condition | state |
+|---|---|
+| M6.3, M6.3.1 and M6.3.2 implemented | done |
+| their focused hosted evidence, every case named | done; again in CI #242 |
+| ADR-0081, ADR-0082 and ADR-0083 accepted, digests recorded | done; `accepted.sha256` unchanged since `229b33a`, 72 entries |
+| a hosted run with every job passed, macOS `make test` included | **done**: CI #242, 33 of 33 |
+| the records brought to the closed state together | this follow-up, once committed |
+| an independent review of M6.3.2's authority change, recorded | **deferred by the sole maintainer's decision; not performed** |
+| this follow-up's own CI | pending the commit and push |
+
+### Mutation evidence
+
+As §7 records, and not re-run for this follow-up, which changes no code:
+
+- M6.3.2 28 of 28 and M6.3 37 of 37, on M6.3.2's final tree;
+- M6.3.1 29 of 29 and F-18 13 of 13, on the tree before M6.3.2's last two
+  test-only `cfg(test)` attributes.
+
+That is 107 mutants across four campaigns, each counted once. M6.2's 54 were
+last run during M6.3.1. No production file has changed since `c04121c`.
+
+### Limitations and residuals
+
+§12's limitations stand, every one. The residuals now:
+
+- the independent review: deferred, not performed (above);
+- the 64 open code-scanning alerts, the seven newest not yet triaged one by
+  one (above);
+- RUSTSEC-2026-0620: the reviewed exception of §13. The affected
+  `curve25519-dalek` 4.1.3 is still in the graph, and its removal is tracked
+  in [issue #37](https://github.com/Onwcan/DireWolf/issues/37), which is
+  still open;
+- PR #34's original timeout: no established root cause;
+- CI #239's TLS handshake timeout: no established network cause. The retry
+  bounds it, and was not exercised in CI #242.
+
+### M6.4's entry
+
+**M6.4 -- standing grants** is the next engineering task. It has not started,
+and it starts after this follow-up is committed and its CI passes.
+
+- **The assurance floor is kept.** ADR-0078 §1 makes a standing grant's
+  creation on the approver endpoint an A2 act. A2 is not available in M6
+  (ADR-0078 OD-3), so creating any standing grant stays refused through M6.
+  M6.4 adds no A1 path to it, builds no presence factor and lowers no floor.
+- **What M6.4 may build**, under its own ADR, not yet written:
+  - the grant's record: principal, agent profile, scope, `not_after` of at
+    most 90 days, and uses;
+  - its lifecycle, matching at spend, expiry and revocation;
+  - its revalidation across a policy change, and `require_untainted_run`;
+  - the `grant.*` audit kinds;
+  - its refusals: a grant made from a prompt or through DWKP, one spent by
+    another principal or profile, one widened, and one surviving a policy
+    change it should not.
+
+  While creation is refused, these are foundations: no grant can be made, so
+  none can be spent.
+- **Its first record** is that ADR, which decides grants across a policy
+  change (the plan's §9). Its decisions are its own, not this closeout's.
+- **Not in M6.4:** A2, a remote approval channel, broad-scope consumption,
+  budgets (M6.5) and host execution (M6.6).
+
+### Final status
+
+```
+BASELINE REVISION: 4a938a8e30ca010a9eb9480c91522234703469e8
+BASELINE BRANCH: main
+
+CI #242: PASS (33/33)
+CI #242 ATTEMPT: 1
+CODEQL PUSH #56: PASS (4/4 analysis jobs; 64 alerts open on main, none changed here)
+
+LINUX MAKE TEST: PASS (cargo 1,900 passed, 132 ignored; pytest 2,309 passed, 20 skipped)
+WINDOWS MAKE TEST: PASS (cargo 1,066 passed, 8 ignored; pytest 2,247 passed, 82 skipped)
+MACOS MAKE TEST: PASS (cargo 1,124 passed, 8 ignored; pytest 2,263 passed, 66 skipped)
+SANDBOX REGISTRY EVIDENCE: PASS (no retry exercised)
+AUTHORITY BOUNDARY: PASS
+DEPENDENCY SECURITY: PASS
+RELEASE BUILD: PASS
+M5 INTEGRATED GATE: READY (evals: 2 passed, 2 pending)
+
+TRUSTED CLIENT SUITE: 21/21
+APPROVER OPERATIONS: 22/22
+APPROVER IDENTITY EVIDENCE: 11/11
+REVOCATION IDENTITY EVIDENCE: 9/9
+APPROVAL HARDENING EVIDENCE: 57/57
+APPROVAL REGISTRY EVIDENCE: 34/34
+REAL-PROCESS REGISTRY CRASH EVIDENCE: 56/56
+ORDERLY SHUTDOWN EVIDENCE: 36/36
+REAL-PROCESS SHUTDOWN EVIDENCE: 9/9
+PRODUCTION APPROVAL EVIDENCE: 7/7
+PRODUCTION HARDENING EVIDENCE: 11/11 (3 real OCI, 8 real production, nothing run)
+RELEASE ARTIFACT SEPARATION: 7/7
+BACKPRESSURE ORIGINAL ROOT CAUSE: NOT ESTABLISHED
+
+M6.3 IMPLEMENTATION: COMPLETE
+M6.3 HOSTED SECURITY EVIDENCE: VERIFIED
+M6.3.1 IMPLEMENTATION: COMPLETE
+APPROVAL FATIGUE DEFENSE: PASS
+REVOCATION INTEGRATION: PASS
+M6.3.1 HOSTED SECURITY EVIDENCE: VERIFIED
+M6.3.2 IMPLEMENTATION: COMPLETE
+SHUTDOWN AND TRANSPORT AUDIT HARDENING: PASS
+M6.3.2 HOSTED SECURITY EVIDENCE: VERIFIED
+
+ADR-0081: ACCEPTED
+ADR-0082: ACCEPTED
+ADR-0083: ACCEPTED
+ADR TOTAL: 84
+ADR ACCEPTED: 68
+ADR PROPOSED: 12
+ADR SUPERSEDED: 4
+ACCEPTED DIGEST ENTRIES: 72
+ACCEPTED DIGEST MANIFEST: UNCHANGED
+
+PRODUCTION IMPLEMENTATION: UNCHANGED (c04121c's)
+STORE SCHEMA: 16
+DEPENDENCY BASELINE: PRESERVED
+PROTOCOL BOUNDARIES: PRESERVED
+
+RUSTSEC-2026-0620: REVIEWED EXCEPTION PRESERVED
+PERMANENT REMEDIATION: TRACKED IN ISSUE #37
+
+SOLE-MAINTAINER DECISION: RECORDED
+INDEPENDENT HUMAN REVIEW: DEFERRED BY SOLE-MAINTAINER DECISION; NOT PERFORMED
+REVIEW PACKAGE: PRESERVED
+GLOBAL REVIEW POLICY: UNCHANGED
+GOVERNANCE RESIDUAL: DOCUMENTED
+GOVERNANCE COMPLIANCE: NOT MET (the review rule unmet for c04121c; a recorded variance)
+
+M6.3 ENGINEERING IMPLEMENTATION: COMPLETE
+M6.3 HOSTED TECHNICAL VERIFICATION: COMPLETE
+M6.3 FORMAL CLOSEOUT PACKAGE: COMPLETE
+M6.3 FORMAL CLOSEOUT: CLOSED BY OWNER DECISION; INDEPENDENT REVIEW DEFERRED
+FINAL CLOSEOUT COMMIT HOSTED CI: PENDING
+
+NEXT ENGINEERING TASK: M6.4 STANDING GRANTS
+M6.4 HANDOFF: READY
+M6.4 IMPLEMENTATION STARTED: NO
+NEW IMPLEMENTATION SUBPHASE CREATED: NO
+
+RUNTIME SELF-APPROVAL ENABLED: NO
+UNAUTHORIZED REVOCATION ENABLED: NO
+A2 PRESENCE FACTOR ENABLED: NO
+REMOTE APPROVAL CHANNEL ENABLED: NO
+STANDING GRANTS ENABLED: NO
+POSITIVE BROAD-SCOPE CONSUMPTION ENABLED: NO
+HOST-LOCAL EXECUTION ENABLED: NO
 ```
