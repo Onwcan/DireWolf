@@ -190,17 +190,51 @@ mod endpoint {
         Request::decode_frame_body(&body).unwrap()
     }
 
+    /// An endpoint's own directory name: the process, a count no other
+    /// endpoint of this process shares, and the time `nanos`. The time alone
+    /// was not enough: macOS's clock counts microseconds, and tests started
+    /// together read the same one, so two endpoints shared a directory and the
+    /// second bind found the first's socket (CI #240, run 47327350042).
+    fn endpoint_dir(nanos: u128) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("dw-approve-cli-{}-{n}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn endpoints_made_at_the_same_instant_never_share_a_directory() {
+        // The same clock reading, as two tests on macOS can see it.
+        let (one, two) = (endpoint_dir(1_000), endpoint_dir(1_000));
+        assert_ne!(one, two);
+        // Made together on many threads, each binds its own socket.
+        let start = Arc::new(std::sync::Barrier::new(8));
+        let made: Vec<_> = (0..8)
+            .map(|_| {
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    start.wait();
+                    let endpoint = Endpoint::new(Vec::new());
+                    endpoint.socket.clone()
+                })
+            })
+            .collect();
+        let mut sockets: Vec<_> = made.into_iter().map(|t| t.join().unwrap()).collect();
+        sockets.sort();
+        sockets.dedup();
+        assert_eq!(sockets.len(), 8, "every endpoint had a socket of its own");
+    }
+
     impl Endpoint {
         fn new(script: Vec<Script>) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "dw-approve-cli-{}-{}",
-                std::process::id(),
+            let dir = endpoint_dir(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
+                    .as_nanos(),
+            );
+            // A directory of its own, never one found: a name shared by
+            // mistake fails here, at once, not at the socket.
+            std::fs::create_dir(&dir).unwrap();
             let socket = dir.join("approver.sock");
             let listener = UnixListener::bind(&socket).unwrap();
             let seen = Arc::new(Mutex::new(Vec::new()));

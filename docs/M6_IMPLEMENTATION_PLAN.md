@@ -460,6 +460,15 @@ against its pin ([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md)).
 The first condition waits for that correction's CI run; the second, the
 independent review, is unchanged.
 
+*Since 2026-12-04:* the correction was committed as `c0c6cf5`. Its CI #240
+(run 47327350042) passed 31 of 33 jobs, `sandbox registry evidence` and
+the M5 gate among them. The macOS `make test` failed in two of the
+approver client's tests: their test endpoint named its directory by
+process id and time, and on macOS's microsecond clock two tests started
+together shared one. The test helper now adds a per-process count
+([M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md)). The first condition
+waits for that correction's CI run.
+
 *Before 2026-12-02:* **M6.3's formal closeout (2026-12-01): pending M6.3.2's hosted run.** M6.3
 and M6.3.1 are hosted-verified ([M6_3_IMPLEMENTATION.md](M6_3_IMPLEMENTATION.md),
 [M6_3_1_APPROVAL_HARDENING.md](M6_3_1_APPROVAL_HARDENING.md)), and

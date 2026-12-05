@@ -605,3 +605,56 @@ INDEPENDENT HUMAN REVIEW: PENDING
 M6.3 FORMAL CLOSEOUT: PENDING (a hosted run with every job passed; the independent review)
 M6.4 IMPLEMENTATION STARTED: NO
 ```
+
+## Follow-up, 2026-12-04: CI #240
+
+The registry correction was committed as `c0c6cf5`. Its CI #240,
+[run 47327350042](https://github.com/Onwcan/DireWolf/actions/runs/47327350042)
+at `c0c6cf5`, attempt 1:
+
+- **31 of 33 jobs passed.** `sandbox registry evidence` passed: every pinned
+  download succeeded at its first attempt. The M5 gate passed too, and so
+  did every evidence job.
+- **The macOS `make test` failed** (job 145021811387). Two of the approver
+  client's 54 unit tests failed at the same line (`tests.rs:205`), where the
+  test endpoint binds its socket: "File exists". The two tests were
+  `a_decided_request_is_shown_and_not_offered` and
+  `an_ended_or_ungranted_approval_is_not_offered_for_revocation`.
+  `make test` stops at the first failing binary, so no other macOS test ran.
+  CI #239's macOS run, on the same production code, passed.
+- **The cause is in the test.** The test endpoint named its directory by
+  process id and wall-clock time. macOS's clock counts microseconds, so
+  tests started together on the runner's threads read the same time and
+  shared one directory, and the second bind found the first's socket. The
+  client was not at fault.
+- **Reproduced, local.** The tests ran with the Linux clock rounded to whole
+  microseconds (an `LD_PRELOAD` shim), 40 runs each:
+  - the committed tests failed 25 of 40 runs on 3 threads and 19 of 40 on
+    24, every failure on an existing path;
+  - the corrected tests failed none, on either thread count, nor on the
+    nanosecond clock.
+- **The correction, test only** (`crates/direwolf-cli/src/approve/tests.rs`):
+  - a count no other endpoint of the process shares is added to the name;
+  - the directory is made with `create_dir`, never adopted;
+  - a new test shows that two endpoints made at the same instant never
+    share one.
+- **Not changed:** four other test helpers name a directory the same way
+  (`dwkd-authority`'s approver tests and `secret_evidence.rs`, and
+  `dwkd-broker`'s listener tests and `permission_model.rs`). All four are
+  compiled for Linux only, whose clock counts nanoseconds.
+
+The closure waits for:
+
+1. this correction's CI run, with every job passed;
+2. the independent review of M6.3.2's authority change (§11, §16),
+   recorded.
+
+```
+CI #240 SANDBOX REGISTRY EVIDENCE: PASS
+CI #240 MACOS MAKE TEST: FAILURE (two approver-client tests shared a directory on macOS's microsecond clock)
+CI #240 AGGREGATE CONCLUSION: FAILURE (that job alone)
+TEST ENDPOINT DIRECTORY NAMES: CORRECTED (a per-process count; create_dir)
+INDEPENDENT HUMAN REVIEW: PENDING
+M6.3 FORMAL CLOSEOUT: PENDING (a hosted run with every job passed; the independent review)
+M6.4 IMPLEMENTATION STARTED: NO
+```
