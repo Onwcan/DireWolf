@@ -249,8 +249,9 @@ that expires counts as nothing and ends nothing.
 
 ### Standing grants
 
-Since M6.4 ([ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), Proposed;
-[M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md)):
+Since M6.4 ([ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), accepted 2026-12-06;
+[M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md),
+[M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)):
 
 ```sh
 direwolf grant list --socket /run/dw-approve/approver.sock

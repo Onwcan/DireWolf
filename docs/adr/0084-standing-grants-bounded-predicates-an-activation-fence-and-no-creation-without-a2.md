@@ -1,6 +1,6 @@
 # ADR-0084: Standing grants -- durable bounded predicates, a policy-activation fence, transactional use, and no creation without a verified A2
 
-**Status:** Proposed · **Date:** 2026-12-06 (proposed for M6.4; built locally on `52270e5`, hosted evidence pending; its decisions are the owner's, OD-1 to OD-12 below) · **Builds on:** [ADR-0078](0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md) (a standing grant's creation is an A2 act; no presence factor in M6), [ADR-0038](0038-policy-evaluation-phases-and-composition.md) (two phases; `StandingGrantState` the one way `unless.standing_grant` is answered), [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (the registry's clock, its use-with-intent discipline), [ADR-0082](0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md) (the grantor's revocation under the ending section), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (the gate), [ADR-0063](0063-principal-ownership-of-sessions-workspaces-and-profiles.md) (principals, profile and workspace grants), [ADR-0062](0062-taint-follows-delivered-content.md) (the run's taint), [ADR-0079](0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md) (the binding's members and encoding), [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 and [ADR-0081](0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) (the approver endpoint and its closed vocabulary), [ADR-0083](0083-the-authoritys-orderly-stop.md) (the stop every operation passes) · **Amends:** [ADR-0039](0039-durable-authority-state.md) (store schema 17); [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 (the approver vocabulary gains `grant.list`, `grant.revoke` and a refusal-only `grant.create`); [ADR-0038](0038-policy-evaluation-phases-and-composition.md) (`StandingGrantState` gains a second variant; phase one never reads it) · **Refines:** [ADR-0079](0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md) OD-4 (the `executable_and_argv` allowlist's source); [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) "Revisit if" (standing grants share its clock, not its tables) · **Leaves unchanged:** DWKP and every runtime operation, the private broker protocol, `direwolf.approval.binding.v1`, ADR-0078's classes and its OD-2/OD-3, every ordinary approval's record and meaning, the shipped policy packs, the approver protocol's version (1) and every message it already had, the dependency set
+**Status:** Accepted · **Date:** 2026-12-06 (proposed 2026-12-06 for M6.4 and built on `52270e5`; committed as `ef82273`; hosted-verified by CI #245 (run 47660644807) at `07d3005`, whose only change after `ef82273` is `uv.lock` -- `make test` on Linux, macOS and Windows; in `authority boundary`, 36 standing-grant cases in 37 tests (component 19, end-to-end with a fake broker 13, isolated positive 2, structural 2), 24 DWKP refusals, 13 cases across four OS identities and 20 real-process crash cases; in `release build`, seven artifacts with no standing-grant seam; accepted 2026-12-06 on the owner's authorization, OD-1 to OD-12 as written; no standing grant can be created or spent in any shipped build) · **Builds on:** [ADR-0078](0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md) (a standing grant's creation is an A2 act; no presence factor in M6), [ADR-0038](0038-policy-evaluation-phases-and-composition.md) (two phases; `StandingGrantState` the one way `unless.standing_grant` is answered), [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (the registry's clock, its use-with-intent discipline), [ADR-0082](0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md) (the grantor's revocation under the ending section), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (the gate), [ADR-0063](0063-principal-ownership-of-sessions-workspaces-and-profiles.md) (principals, profile and workspace grants), [ADR-0062](0062-taint-follows-delivered-content.md) (the run's taint), [ADR-0079](0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md) (the binding's members and encoding), [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 and [ADR-0081](0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md) (the approver endpoint and its closed vocabulary), [ADR-0083](0083-the-authoritys-orderly-stop.md) (the stop every operation passes) · **Amends:** [ADR-0039](0039-durable-authority-state.md) (store schema 17); [ADR-0067](0067-f18-approver-endpoint-identity-boundary.md) §7 (the approver vocabulary gains `grant.list`, `grant.revoke` and a refusal-only `grant.create`); [ADR-0038](0038-policy-evaluation-phases-and-composition.md) (`StandingGrantState` gains a second variant; phase one never reads it) · **Refines:** [ADR-0079](0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md) OD-4 (the `executable_and_argv` allowlist's source); [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) "Revisit if" (standing grants share its clock, not its tables) · **Leaves unchanged:** DWKP and every runtime operation, the private broker protocol, `direwolf.approval.binding.v1`, ADR-0078's classes and its OD-2/OD-3, every ordinary approval's record and meaning, the shipped policy packs, the approver protocol's version (1) and every message it already had, the dependency set
 
 > **A standing grant is a durable, bounded predicate bound to one
 > principal, one agent profile revision, one workspace, one policy
@@ -482,40 +482,43 @@ separation scan reads the release artifacts for every test-only trace.
 
 ## Owner decisions
 
-Each is Proposed, with the recommended answer. None is accepted.
+Each was proposed with the answer "accept". The owner accepted all twelve on
+2026-12-06, as written, after the hosted evidence below passed.
 
 - **OD-1 record and identity.** A separate `standing_grant` record bound to
   beneficiary principal, profile and revision, workspace, rule, activation;
-  grantor ≠ beneficiary; no `AgentId`. *Recommended: accept.*
+  grantor ≠ beneficiary; no `AgentId`. **Accepted 2026-12-06.**
 - **OD-2 predicate and kinds.** `direwolf.standing_grant.predicate.v1` (§3);
   `executable_and_argv` the only creatable kind; `path_set`,
   `host_and_methods`, `credential_use` component foundations; `path_subtree`
-  and `exact_action` refused. *Recommended: accept.*
+  and `exact_action` refused. **Accepted 2026-12-06**; no kind is creatable
+  in a shipped build.
 - **OD-3 the argv source (ADR-0079 OD-4).** No policy field; at most 8
-  exact vectors of at most 16 `ArgvToken`s; equality only. *Recommended:
-  accept.*
+  exact vectors of at most 16 `ArgvToken`s; equality only. **Accepted
+  2026-12-06**: the grant's own exact vectors, not a policy allowlist field.
 - **OD-4 life, clock, limits.** 7 776 000 000 ms cap; the registry clock;
   totals 1..=10 000 and daily 1..=1 000, zero refused; UTC day from the
-  mark; no refund. *Recommended: accept.*
+  mark; no refund. **Accepted 2026-12-06**, with the store's `seq` bound
+  (10 000 uses in a grant's life) applying when no total is set.
 - **OD-5 conditions.** `max_taint` `NONE` by default, `LOCAL_UNVERIFIED`
   only explicitly, `EXTERNAL_UNTRUSTED` never; `interactive_only` on the
-  stored origin. *Recommended: accept.*
+  stored origin. **Accepted 2026-12-06.**
 - **OD-6 policy change.** Option A: the activation fence, irreversible.
-  *Recommended: accept.*
+  **Accepted 2026-12-06**; Options B and C rejected.
 - **OD-7 evaluation.** Phase one grant-free; the cover per action and
   primary rule, test-only constructor; at most `REQUIRE_APPROVAL`.
-  *Recommended: accept.*
+  **Accepted 2026-12-06.**
 - **OD-8 revocation and ends.** Grantor-only, under the ending section;
-  five states, terminal once; no administrative revoker. *Recommended:
-  accept.*
+  five states, terminal once; no administrative revoker. **Accepted
+  2026-12-06.**
 - **OD-9 schema 17 and the use.** §15 and §10; one authority per
-  invocation. *Recommended: accept.*
+  invocation. **Accepted 2026-12-06.**
 - **OD-10 the approver protocol and client.** §13, §14; `grant.create`
-  refusal-only until a presence-factor ADR. *Recommended: accept.*
-- **OD-11 audit.** §16. *Recommended: accept.*
+  refusal-only until a presence-factor ADR. **Accepted 2026-12-06.**
+- **OD-11 audit.** §16. **Accepted 2026-12-06.**
 - **OD-12 production unavailability and evidence.** §12, §17; the required
   hosted evidence below; no positive production evidence required or
-  possible. *Recommended: accept after the hosted evidence passes.*
+  possible. **Accepted 2026-12-06, on CI #245's named hosted evidence.**
 
 ## Evidence
 
@@ -530,6 +533,53 @@ refused at A1 for every identity, the runtime's grant claims undecodable on
 DWKP, an empty listing, an unknown revocation); the existing approval,
 revocation, shutdown and OCI regressions unchanged. Local evidence is
 [M6_4_IMPLEMENTATION.md](../M6_4_IMPLEMENTATION.md).
+
+Hosted: CI #245 ([run 47660644807](https://github.com/Onwcan/DireWolf/actions/runs/47660644807)),
+attempt 1, at `07d3005`, 33 of 33 jobs. `07d3005` differs from `ef82273`,
+the commit that built this record, only in `uv.lock` (`filelock` 4.3.3); every
+production source is `ef82273`'s. CI #244, at `ef82273` itself, was
+cancelled before its last three jobs finished, its `dependencies` job failing
+on `filelock` 4.2.4's advisories; it is not this record's evidence.
+
+- `make test` passed on Linux, macOS and Windows.
+- `authority boundary` (job 146117262791): `standing grants: 36 cases in 37
+  tests, each once (component 19, end-to-end-fake-broker 13,
+  isolated-positive 2, structural 2)`; `standing grant DWKP: 1 test, 24
+  cases contained`; `standing grant identities: 1 test, 13 cases contained,
+  four identities`; `standing grant crash evidence: 20 cases, each a real
+  process killed at its window by this supervisor and recovered by
+  another`, every audit chain verified. The same job's approval, approver,
+  revocation and orderly-stop suites passed with their earlier counts, and
+  the 56 approval-registry crash cases recovered at schema 17.
+- `release build` (job 146117262898): `standing grant separation: 7 release
+  artifacts, no test-only seam`, none of the twelve standing-grant
+  test-only traces in any of them.
+- `sandbox workload` (job 146117263000): the production approval at A1 (7
+  cases, real OCI) and its hardening (11 cases: 3 real OCI, 8 real
+  production with nothing run) unchanged.
+
+No case is a positive production grant: the positive cases run in test
+builds, through the test-only presence fixture, against a fake broker or a
+real process killed and recovered; the production cases are refusals.
+
+Acceptance, 2026-12-06, on the owner's authorization, after the committed
+code was read against §1-§17: the schema's `CHECK`s and triggers are §15's
+(the cap, `A2` only, grantor ≠ beneficiary, the limits' ranges, `seq` at
+most 10 000, an insert `OPEN` under the latest activation, one end once,
+uses equal to their rows, a use only on its run's `LAUNCHING` intent and
+never beside an approval use); the shipped `consider` reads nothing, the
+shipped `consume` is an invariant failure, and no shipped build can tell a
+grant `usable`; the cover's constructor, the context's builder, the presence
+fixture and the creation are compiled into test builds alone; `grant.create`
+is refused `ASSURANCE_UNAVAILABLE` with nothing read; `grant.list` names
+only the approver's own grants, at most 16, and their total; `grant.revoke`
+is the grantor's alone, its digest echoed, inside ADR-0064's ending
+section; the fence runs in the activation's own transaction. Two readings
+are recorded rather than changed: a grant the fence finds already past its
+life ends `EXPIRED`, not `POLICY_INVALIDATED` (§9's end for a grant
+observed past its life; terminal either way); and a revocation of a grant
+that is not `OPEN` is answered `NOT_REVOCABLE`, one of §13's reused codes.
+The closeout is [M6_4_FORMAL_CLOSEOUT.md](../M6_4_FORMAL_CLOSEOUT.md).
 
 ## Revisit if
 

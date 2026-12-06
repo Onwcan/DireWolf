@@ -60,7 +60,7 @@ and the broker's.
 | I8 | TX061 on the runtime endpoint | a terminal proof | a runtime-controlled pty answering a prompt | no terminal anywhere; a trusted approver client recommended | ADR-0067 §5 | TX061, TX065, `transport_hostile` descriptor test | **design only** |
 | I9 | ADR-0021 binding | requester principal in the binding | an approval spent for another principal | proposed for M6's ADR | ADR-0067 §7 | M6 | **deferred** |
 | I10 | none | approval registry, nonce, expiry, single use, restart | no approval can exist | M6, inside F-02's gate | ADR-0067 §7 | M6 | **deferred** |
-| I11 | `StandingGrantState::Unavailable` | grants | none: no grant can be held in a shipped build; since M6.4 (ADR-0084, Proposed) a second variant whose cover only test builds can make | M6, a separate operator act | ADR-0067 §7 | `context.rs`; mutant P13; TX078; M6.4's G05, G06 | **preserved** |
+| I11 | `StandingGrantState::Unavailable` | grants | none: no grant can be held in a shipped build; since M6.4 (ADR-0084, accepted 2026-12-06) a second variant whose cover only test builds can make | M6, a separate operator act | ADR-0067 §7 | `context.rs`; mutant P13; TX078; M6.4's G05, G06 | **preserved** |
 | I12 | none | kernel-rendered prompt | agent text impersonating authority text | M6, with ANSI/bidi/control stripping and an untrusted region | ADR-0067 §7 | M6 | **deferred** |
 | I13 | none | approval lifecycle audit | an unrecorded decision | M6's `approval.*` kinds | ADR-0067 §7 | M6 | **deferred** |
 

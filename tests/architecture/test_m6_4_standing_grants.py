@@ -1,4 +1,4 @@
-"""M6.4 (ADR-0084, Proposed): standing grants -- the record.
+"""M6.4 (ADR-0084, accepted 2026-12-06): standing grants -- the record.
 
 What these tests hold, each from the code or the task runner rather than from
 the mutation table:
@@ -14,14 +14,22 @@ the mutation table:
   registry's and the route tests', the runtime's door, the identities, the
   crash table -- and each suite is its tests.
 * **The bounds are constants**, the approver protocol still version 1, the
-  store at schema 17, and the record -- ADR-0084, Proposed -- indexed and
-  counted, its digest not in the accepted manifest, each decision open.
+  store at schema 17.
+* **The record is accepted and nothing else moved.** ADR-0084 accepted, each
+  of OD-1 to OD-12 recorded, indexed and counted; its digest the one line
+  added to the accepted manifest, the 72 before it unchanged.
+* **The closeout claims only what the evidence shows**: its counts are the
+  task runner's contract, every positive case is a test build's, and it
+  never says that A2 exists, that a grant can be created or spent, that the
+  independent review was performed, or that M6.5 has begun.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -38,6 +46,10 @@ ADR_NAME = (
     "0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md"
 )
 ADR = REPO_ROOT / "docs" / "adr" / ADR_NAME
+CLOSEOUT = REPO_ROOT / "docs" / "M6_4_FORMAL_CLOSEOUT.md"
+# The 72 digests recorded before ADR-0084's acceptance, hashed as their lines
+# in manifest order: the acceptance adds one line and changes none of these.
+EARLIER_DIGESTS_SHA256 = "94c564576a497f7878f9122a0a6159180fb88e160a995a868143fb31e9c07cee"
 
 
 def _read(path: Path) -> str:
@@ -366,34 +378,160 @@ def test_the_bounds_are_constants_and_the_protocol_is_still_version_one() -> Non
 
 
 @pytest.mark.parametrize("decision", [f"OD-{n}" for n in range(1, 13)])
-def test_adr_0084_is_proposed_and_each_decision_is_open(decision: str) -> None:
+def test_adr_0084_is_accepted_and_each_decision_recorded(decision: str) -> None:
     text = _read(ADR)
     assert text.startswith("# ADR-0084:")
-    assert re.search(r"^\*\*Status:\*\* Proposed · \*\*Date:\*\* 2026-12-06 ", text, re.M)
+    assert re.search(r"^\*\*Status:\*\* Accepted · \*\*Date:\*\* 2026-12-06 ", text, re.M)
+    status = next(line for line in text.splitlines() if line.startswith("**Status:**"))
+    for words in (
+        "committed as `ef82273`",
+        "CI #245 (run 47660644807) at `07d3005`",
+        "accepted 2026-12-06 on the owner's authorization, OD-1 to OD-12 as written",
+        "no standing grant can be created or spent in any shipped build",
+    ):
+        assert words in status, words
     decisions = text[text.index("## Owner decisions") : text.index("## Evidence")]
-    assert "None is accepted." in decisions
-    assert f"**{decision} " in decisions, decision
-    assert "**Accepted" not in decisions
+    assert "None is accepted." not in decisions
+    assert "Recommended" not in decisions
+    item = decisions[decisions.index(f"- **{decision} ") :]
+    following = item.find("\n- **OD-", 1)
+    item = " ".join((item if following < 0 else item[:following]).split())
+    assert "**Accepted 2026-12-06" in item, decision
+    evidence = " ".join(text[text.index("## Evidence") : text.index("## Revisit if")].split())
+    for words in (
+        "CI #245",
+        "36 cases in 37 tests",
+        "24 cases contained",
+        "13 cases contained, four identities",
+        "20 cases, each a real process killed",
+        "7 release artifacts, no test-only seam",
+        "No case is a positive production grant",
+    ):
+        assert words in evidence, words
 
 
-def test_adr_0084_is_indexed_counted_and_not_accepted() -> None:
+def _statuses() -> Counter[str]:
+    """Each record's status word, read as `dwcheck adr` reads it."""
+    found: Counter[str] = Counter()
+    for path in sorted((REPO_ROOT / "docs" / "adr").glob("[0-9][0-9][0-9][0-9]-*.md")):
+        match = re.search(r"^\*\*Status:\*\*\s*(?P<status>[^·\n]+)", _read(path), re.M)
+        assert match, path
+        found[match.group("status").strip().strip("*").strip().split()[0].lower()] += 1
+    return found
+
+
+def test_adr_0084_is_indexed_counted_and_its_digest_added_alone() -> None:
     index = _read(REPO_ROOT / "docs" / "adr" / "README.md")
-    assert re.search(r"^\| \[0084\]\(0084-[^)]+\.md\) \| .*\*\*Proposed\*\*", index, re.M)
-    assert not re.search(r"^\| \*\*\[0084\]", index, re.M)
-    accepted = _read(REPO_ROOT / "docs" / "adr" / "accepted.sha256")
-    assert "0084-" not in accepted
-    entries = re.findall(r"^[0-9a-f]{64}  \d{4}-[^\s]+\.md$", accepted, re.M)
-    assert len(entries) == 72
+    row = next(line for line in index.splitlines() if "[0084]" in line)
+    assert row.startswith("| **[0084](0084-")
+    assert "**Proposed**" not in row and "would amend" not in row
+    assert "accepted 2026-12-06, OD-1 to OD-12" in row and "CI #245" in row
+    for amended, words in (
+        ("0038", "a second variant by 0084"),
+        ("0039", "schema version 17, the standing grants, by 0084"),
+        ("0067", "`grant.create` by 0084"),
+        ("0079", "given its source for standing grants by 0084"),
+        ("0080", "shared by 0084's standing grants"),
+    ):
+        amended_row = next(line for line in index.splitlines() if f"[{amended}](" in line)
+        assert words in amended_row, amended
+        assert "0084 (Proposed)" not in amended_row, amended
+    manifest = (REPO_ROOT / "docs" / "adr" / "accepted.sha256").read_bytes().decode("utf-8")
+    entries = re.findall(r"^[0-9a-f]{64}  \d{4}-[^\s]+\.md$", manifest, re.M)
+    assert len(entries) == 73
+    ours = [entry for entry in entries if entry.endswith("  " + ADR_NAME)]
+    assert len(ours) == 1
+    actual = hashlib.sha256(ADR.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert ours[0].split()[0] == actual
+    earlier = "\n".join(entry for entry in entries if entry not in ours) + "\n"
+    assert hashlib.sha256(earlier.encode("utf-8")).hexdigest() == EARLIER_DIGESTS_SHA256
+    assert _statuses() == {"accepted": 69, "proposed": 12, "superseded": 4}
     readme = _read(REPO_ROOT / "README.md")
-    assert "85 architecture decision records (0000" + chr(0x2013) + "0084)" in readme
-    assert "68 accepted" in readme
-    assert "13 Proposed" in readme
+    dash = chr(0x2013)
+    assert f"85 architecture decision records (0000{dash}0084): 69 accepted" in readme
+    assert f"12 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074)." in readme
     report = _read(REPO_ROOT / "docs" / "M6_4_IMPLEMENTATION.md")
     for phrase in (
         "ADR-0084",
-        "Proposed",
         "A2",
         "NOT EXERCISED",
         "no standing grant can be created",
+        "## Follow-up, 2026-12-06: committed, hosted-verified and accepted",
     ):
         assert phrase in report, phrase
+
+
+def test_the_closeout_counts_are_the_evidence_contract() -> None:
+    text = _read(CLOSEOUT)
+    flat = " ".join(text.split())
+    levels = Counter(dw.GRANT_EVIDENCE_CASES.values())
+    assert levels == {
+        "component": 19,
+        "end-to-end-fake-broker": 13,
+        "isolated-positive": 2,
+        "structural": 2,
+    }
+    assert (
+        "standing grants: 36 cases in 37 tests, each once (component 19, "
+        "end-to-end-fake-broker 13, isolated-positive 2, structural 2)"
+    ) in text
+    for case in dw.GRANT_EVIDENCE_CASES:
+        assert f"`{case}`" in text, case
+    assert "**None of these is production evidence of a standing grant.**" in text
+    assert len(dw.STANDING_GRANT_IDENTITY_CASES) == 13
+    assert "standing grant identities: 1 test, 13 cases contained, four identities" in text
+    for case in dw.STANDING_GRANT_IDENTITY_CASES:
+        assert f"`{case}`" in text, case
+    assert len(dw.GRANT_DWKP_CASES) == 24
+    assert "standing grant DWKP: 1 test, 24 cases contained" in text
+    for case in dw.GRANT_DWKP_CASES:
+        if not case.startswith("grant-claim-"):
+            assert f"`{case}`" in text, case
+    for claim in dw.GRANT_DWKP_CLAIMS:
+        assert f"`{claim}`" in text, claim
+    assert len(dw.GRANT_CRASH_CASES) == 20
+    for case, _operation, point, durable in dw.GRANT_CRASH_CASES:
+        row = f"| `{case}` | {point} | {'yes' if durable else 'no'} |"
+        assert row in text, case
+    assert "These are process kills, not power loss" in flat
+    assert "standing grant separation: 7 release artifacts, no test-only seam" in text
+
+
+def test_the_closeout_claims_no_a2_no_usable_grant_no_review_and_no_m6_5() -> None:
+    text = _read(CLOSEOUT)
+    block = text[text.index("## Final status") :]
+    for line in (
+        "ADR-0084: ACCEPTED (OD-1 TO OD-12)",
+        "ACCEPTED DIGEST ENTRIES: 73 (1 NEW; 72 PRESERVED)",
+        "POSITIVE PRODUCTION STANDING-GRANT EVIDENCE: NONE (NOT POSSIBLE WITHOUT A2)",
+        "INDEPENDENT HUMAN REVIEW: NOT PERFORMED",
+        "GOVERNANCE COMPLIANCE: NOT MET",
+        "GLOBAL REVIEW POLICY: UNCHANGED",
+        "PRODUCTION STANDING GRANT CREATION: DISABLED",
+        "PRODUCTION STANDING GRANT CONSUMPTION: DISABLED",
+        "A2 PRESENCE FACTOR ENABLED: NO",
+        "HIERARCHICAL BUDGET LEDGER IMPLEMENTED: NO",
+        "M6.5 IMPLEMENTATION STARTED: NO",
+        "FINAL CLOSEOUT COMMIT HOSTED CI: PENDING",
+    ):
+        assert f"\n{line}\n" in block, line
+    for claim in (
+        "A2 PRESENCE FACTOR ENABLED: YES",
+        "PRODUCTION STANDING GRANT CREATION: ENABLED",
+        "PRODUCTION STANDING GRANT CONSUMPTION: ENABLED",
+        "INDEPENDENT HUMAN REVIEW: PERFORMED",
+        "INDEPENDENT HUMAN REVIEW: COMPLETE",
+        "GOVERNANCE COMPLIANCE: MET",
+        "M6.5 IMPLEMENTATION STARTED: YES",
+        "HIERARCHICAL BUDGET LEDGER IMPLEMENTED: YES",
+    ):
+        assert claim not in text, claim
+    flat = " ".join(text.split())
+    for words in (
+        "**The independent human review of `ef82273` has not been performed**",
+        "an exemption for any later change",
+        "**Compliance: not met.**",
+        "No record 0085 exists.",
+        "Nothing of it is started here: no ADR for it, no table, no code.",
+    ):
+        assert words in flat, words

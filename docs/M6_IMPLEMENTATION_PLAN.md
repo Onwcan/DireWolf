@@ -1,10 +1,11 @@
 # M6 implementation plan: Approvals and budgets
 
-**Current state (2026-12-06).** M6.0 to M6.3.2 are complete. M6.3 is closed
-by the sole maintainer's decision, with its independent review deferred and
-not performed. M6.4 is built locally -- not committed, hosted evidence
-pending, ADR-0084 Proposed (§10). The rest of this introduction is the plan
-as written for M6.0.
+**Current state (2026-12-06).** M6.0 to M6.4 are complete. M6.3 and M6.4
+are each closed by the sole maintainer's decision, with no independent
+review performed. M6.4 is committed as `ef82273` and hosted-verified by
+CI #245 at `07d3005`, 33 of 33; ADR-0084 is accepted. No standing grant can
+be created or spent in any shipped build. M6.5 is next and has not started
+(§10). The rest of this introduction is the plan as written for M6.0.
 
 **As of 2026-11-24 (M6.0).** The bounded plan for M6
 ([ROADMAP.md](ROADMAP.md): binding hash; approval registry with scopes,
@@ -350,9 +351,12 @@ anywhere.
 | Exit | the above; creating any standing grant on the approver endpoint is an A2 act (ADR-0078 §1), and A2 is not in M6, so creation stays refused through M6 |
 | Forbidden | an implicit grant; a grant with no expiry; an A1 path to a grant's creation |
 
-**State (2026-12-06): built locally, not committed; hosted evidence pending.**
-[ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md) (Proposed) is the record;
-[M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md) is the report. The grant's
+**State (2026-12-06): complete; committed as `ef82273`, hosted-verified by
+CI #245 (run 47660644807) at `07d3005`, 33 of 33; ADR-0084 accepted; closed
+by the sole maintainer's decision, with no independent review performed.**
+[ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md) (accepted 2026-12-06, OD-1 to OD-12) is the record;
+[M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md) is the report and
+[M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md) the closeout. The grant's
 record (schema 17), its predicate, limits, life and conditions, the
 activation fence (Option A: a policy change ends every grant, never to
 reopen), the grantor's revocation, an approver's own listing and the use
@@ -439,7 +443,7 @@ and M6.4 and M6.6 gain their A2 exits.
 
 | Risk | Owner of the decision | Closed when |
 |---|---|---|
-| standing grants across a policy change | ADR-0084 OD-6 (Proposed): Option A, the activation fence | OD-6 accepted |
+| standing grants across a policy change | ADR-0084 OD-6, accepted 2026-12-06: Option A, the activation fence | closed: OD-6 accepted |
 | no presence factor: the four A2 classes `DENY` through M6 | ADR-0078 OD-3 (accepted) | a factor's ADR, after M6 |
 | casefold filesystem evidence | engineering | the hosted plan in the handoff §G runs |
 | ISR2-07 branch protection | the owner | a ruleset, or a recorded decision |
@@ -448,17 +452,61 @@ and M6.4 and M6.6 gain their A2 exits.
 | M5e.2 | -- | partially completed, tracked by its existing issue |
 | domain fronting, the shared kernel | accepted residuals | not closed |
 | M6.3.2's authority change without a second reviewer; deferred 2026-12-05 by the sole maintainer's decision, not performed. M6.3's and M6.3.1's (`acfc9c0`, `2a3543c`) have none recorded either | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed `c04121c`'s authority change and the review is recorded; to revisit when a qualified reviewer is available, and before any stronger assurance or production-readiness claim |
+| M6.4's authority change (`ef82273`) without a second reviewer; its closure the sole maintainer's decision of 2026-12-06, a recorded variance for that revision alone | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed `ef82273`'s authority change and the review is recorded ([M6_4_FORMAL_CLOSEOUT](M6_4_FORMAL_CLOSEOUT.md) §14) |
+| six code-scanning alerts opened by M6.4's analysis (#72 to #77, `rust/cleartext-logging` and `rust/cleartext-storage-database` in the test-only `state/grant_route_tests.rs`) | engineering | each triaged; none dismissed by this record |
 | RUSTSEC-2026-0620, a reviewed exception | engineering; [issue #37](https://github.com/Onwcan/DireWolf/issues/37) | a release of `age` takes a fixed `curve25519-dalek`, and the exception is removed |
 
 ## 10. Next engineering task
 
-**M6.4 -- standing grants -- is built locally (2026-12-06): not committed;
-hosted evidence pending.** [ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md)
-(Proposed) is the record and [M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md)
-the report. M6.3's final closeout records, committed as `52270e5`, passed
-CI #243 (run 47544368001, 33 of 33) and CodeQL #57 (4 of 4). No standing
-grant can be created in any build: creation is an A2 act, and M6 has no
-presence factor. M6.5 has not started.
+**M6.5 -- hierarchical budgets -- is the next engineering task. It has not
+started**, and it starts once M6.4's closeout records are committed and
+their CI passes.
+
+**M6.4 is closed** (2026-12-06) by the sole maintainer's decision, with no
+independent review performed ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)).
+
+- **Committed and hosted-verified.** `ef82273` built it; CI #245 (run
+  47660644807) at `07d3005`, which changes only `uv.lock` after it, passed
+  33 of 33 jobs: `make test` on three platforms, 36 standing-grant cases, 24
+  DWKP refusals, 13 cases across four identities, 20 real-process crash
+  cases and seven release artifacts with no test-only seam. CodeQL's Push #59
+  passed 4 of 4.
+- **ADR-0084 is accepted**, OD-1 to OD-12 as written.
+- **No standing grant can be created or spent in any shipped build.**
+  Creation is an A2 act and M6 has no presence factor; the positive path is
+  evidenced in test builds alone.
+- **The independent review CONTRIBUTING.md requires of `ef82273`'s authority
+  change has not been performed.** The closure is the maintainer's decision
+  for that revision, not compliance with the rule, which is unchanged, and it
+  exempts no later change (§9).
+
+| phase | state |
+|---|---|
+| M6.0 | complete |
+| M6.1 | complete |
+| M6.2 | complete |
+| M6.2.1 | complete |
+| M6.3 | complete; closed by the sole maintainer's decision, its independent review deferred and not performed |
+| M6.3.1 | complete |
+| M6.3.2 | complete |
+| M6.4 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0084 accepted |
+| M6.5 | next; not started |
+| M6.6 | not started |
+| M6.7 | not started |
+
+M6 itself is not complete.
+
+M6.5's entry is [M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md) §17. In
+short: a subtractive ledger -- a child's reservation taken from its parent's,
+durable spends, a settlement that never returns more than was reserved --
+in checked arithmetic, under its own ADR (expected to be the next record,
+0085: budget units and accounting), with the existing route bounds as its consumers, not
+replacements for it. A standing grant's use counters are not budgets.
+
+*Earlier (2026-12-06, before the commit):* M6.4 was built locally, not
+committed, its hosted evidence pending and ADR-0084 Proposed. M6.3's final
+closeout records, committed as `52270e5`, passed CI #243 (run 47544368001,
+33 of 33) and CodeQL #57 (4 of 4).
 
 *Earlier (2026-12-05):* M6.4 was next and had not started; it started once
 M6.3's final closeout records were committed and their CI passed.
@@ -476,22 +524,6 @@ review deferred and not performed
   maintainer, who decided to close M6.3 instead of waiting. That decision is
   not compliance with the rule, which is unchanged, and it exempts no later
   change (§9).
-
-| phase | state |
-|---|---|
-| M6.0 | complete |
-| M6.1 | complete |
-| M6.2 | complete |
-| M6.2.1 | complete |
-| M6.3 | complete; closed by the sole maintainer's decision, its independent review deferred and not performed |
-| M6.3.1 | complete |
-| M6.3.2 | complete |
-| M6.4 | built locally; not committed; hosted evidence pending; ADR-0084 Proposed |
-| M6.5 | not started |
-| M6.6 | not started |
-| M6.7 | not started |
-
-M6 itself is not complete.
 
 M6.4's entry is the closeout's last follow-up. In short:
 

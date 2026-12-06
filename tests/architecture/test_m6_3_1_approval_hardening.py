@@ -140,7 +140,7 @@ def test_the_crash_matrix_holds_the_revocation_and_the_fault() -> None:
     assert by["endpoint-revoke"] == set("AKBCDFG")
     assert by["repetition"] == set("AJBCDFLlG")
     assert by["rate-window"] == set("BC")
-    # Schema 17 since M6.4 (ADR-0084, Proposed); 16 is still M6.3.1's.
+    # Schema 17 since M6.4 (ADR-0084, accepted); 16 is still M6.3.1's.
     assert dw.APPROVAL_CRASH_SCHEMA == 17
 
 

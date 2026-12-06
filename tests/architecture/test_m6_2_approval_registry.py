@@ -49,7 +49,7 @@ def test_the_record_is_accepted_and_names_its_schema() -> None:
     schema = _read(STATE / "schema.rs")
     # Schema 15 is the registry's (ADR-0080); M6.3.1 (ADR-0082) added 16 --
     # the fault record and the fatigue indexes -- and M6.4 (ADR-0084,
-    # Proposed) 17 -- the standing-grant registry -- after it, changing none
+    # accepted) 17 -- the standing-grant registry -- after it, changing none
     # of 15's tables.
     assert "pub(super) const SCHEMA_V15: &str" in schema
     assert "pub(super) const CURRENT_VERSION: i64 = 17;" in schema

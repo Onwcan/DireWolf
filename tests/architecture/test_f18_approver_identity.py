@@ -11,7 +11,7 @@ protocol alone -- no dispatch, no subject, no decision seam of its own
 **The runtime's endpoint is unchanged.** TX061 and TX063 still cover the whole
 server directory with no exemption, every runtime admission is `api`, and
 no shipped build can make a `StandingGrantState` that holds a grant: since
-M6.4 (ADR-0084, Proposed) its second variant's cover and the context's
+M6.4 (ADR-0084, accepted 2026-12-06) its second variant's cover and the context's
 builder are compiled into test builds alone.
 
 **It builds where the server does not run.** The endpoint and its start-up
@@ -85,7 +85,7 @@ def test_the_runtime_endpoint_rules_still_cover_the_whole_server() -> None:
         "crates/dwkd-authority/src/state/approvals.rs",
         "crates/dwkd-authority/src/state/schema.rs",
         "crates/dwkd-authority/src/state/approval_route_tests.rs",
-        # M6.4 (ADR-0084, Proposed): an approval's use on a standing grant's
+        # M6.4 (ADR-0084, accepted): an approval's use on a standing grant's
         # invocation, made raw by its route tests for schema 17 to refuse.
         "crates/dwkd-authority/src/state/grant_route_tests.rs",
     ]
@@ -133,7 +133,7 @@ def test_a_grant_is_held_only_in_test_builds_and_an_admission_has_one_origin() -
     body = re.search(r"pub enum StandingGrantState \{(.*?)\n\}", context, re.S)
     assert body is not None
     variants = re.findall(r"^\s{4}([A-Z]\w*)(\([^)]*\))?,", body.group(1), re.M)
-    # M6.4 (ADR-0084, Proposed): the second variant holds a cover, and only a
+    # M6.4 (ADR-0084, accepted): the second variant holds a cover, and only a
     # test build can make one -- the cover's one constructor and the
     # context's one builder are each compiled into test builds alone, and the
     # cover has no public field.

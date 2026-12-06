@@ -80,3 +80,4 @@ b19941c7efb5169610c6ac8f36fce4ffae4bad7f22fc2a5209b4ea81fff89a7a  0080-the-appro
 e16082f6ae9e2702c611b0a057c54b7fe898ca425fe58481e3ec1f191e84c38c  0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md
 bd03ad00d4f0ee2779dd1f39e9954015bed1c8595fd90e3764f718925df090cb  0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md
 01213ae470f182a3bc0263c3f251979fa040344fd40377c005e5a5f11e40773a  0083-the-authoritys-orderly-stop.md
+7c029caf219a7c7ca4eb19454ad3ea06e796e13e308aa2a1554e15b309cbb41e  0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md

@@ -794,7 +794,7 @@ One-shot, cron and interval jobs, plus **Standing Intents** — durable "watch X
 
 Because unattended runs are the highest-risk category (nobody is watching), the default profile for scheduler-origin runs is stricter: `REQUIRE_APPROVAL` degrades to `DENY` unless the intent carries an explicit, pre-authorised standing grant.
 
-*As built (M6.4, [ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), Proposed):* the grant that could answer such a requirement is a record bound to one principal, profile revision, workspace, rule and policy activation, read in policy evaluation's phase two only, for its own action and rule. No build can create one -- its creation is an A2 act and M6 has no presence factor -- so the unattended `DENY` stands in every shipped build.
+*As built (M6.4, [ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), accepted 2026-12-06):* the grant that could answer such a requirement is a record bound to one principal, profile revision, workspace, rule and policy activation, read in policy evaluation's phase two only, for its own action and rule. No build can create one -- its creation is an A2 act and M6 has no presence factor -- so the unattended `DENY` stands in every shipped build.
 
 ## 26. Gateway
 

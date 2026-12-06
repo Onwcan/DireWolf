@@ -273,7 +273,7 @@ def _recovery_output(
 def test_the_expectations_follow_the_case() -> None:
     spend = dw.approval_crash_expected(CASE)
     assert (spend["requests"], spend["approvals"], spend["uses"], spend["intents"]) == (1, 1, 1, 1)
-    # Schema 17 since M6.4 (ADR-0084, Proposed): every recovery reads it.
+    # Schema 17 since M6.4 (ADR-0084, accepted): every recovery reads it.
     assert spend["version"] == 17 and spend["fenced"] == "refused" and spend["durable"] is True
     undone = dw.approval_crash_expected(dw.APPROVAL_CRASH_CASES[2])  # use before commit
     assert (undone["uses"], undone["intents"]) == (0, 0)

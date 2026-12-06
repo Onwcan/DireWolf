@@ -1,9 +1,14 @@
 # M6.4 -- standing grants
 
-**Status:** built and reviewed locally 2026-12-06 (WSL2, Linux); not
-committed; hosted evidence pending. The record is
-[ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md)
-(Proposed). Nothing here is accepted.
+**Status:** built and reviewed locally 2026-12-06 (WSL2, Linux); committed
+as `ef82273`; hosted-verified by CI #245 at `07d3005`; the record,
+[ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md),
+accepted 2026-12-06; M6.4 closed by the sole maintainer's decision with no
+independent review performed
+([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)). §1 to §36 are the
+report as delivered before the commit: where they say "Proposed", "pending"
+or "not committed", they mean on that date. The follow-up at the end records
+what has happened since.
 
 M6.4 builds the standing grant -- the one long-lived approval -- as far as
 M6 allows it to exist: its record, its bounded predicate, its limits, life
@@ -620,3 +625,45 @@ decided ADR-0084's OD-1 to OD-12 and, if accepted, its digest is added to
 `accepted.sha256` in that change; and CONTRIBUTING.md's review rule for the
 authority change is met, or a recorded decision says otherwise. M6.5 starts
 after that, not before.
+
+## Follow-up, 2026-12-06: committed, hosted-verified and accepted
+
+- **Committed.** M6.4 is `ef82273`. Its CI #244 (run 47659372565) was
+  cancelled when `07d3005` was pushed: 29 jobs had passed, `dependencies`
+  had failed on `filelock` 4.2.4's advisories (§32), and three jobs were
+  cancelled. It is not M6.4's hosted evidence.
+- **`filelock`.** `07d3005` changes `uv.lock` alone (`filelock` 4.3.3). §31's
+  `make security` failure and §32's bullet stand as they happened; since
+  `07d3005` the dependency gate passes (`No known vulnerabilities found`;
+  both Cargo workspaces `advisories ok, bans ok, licenses ok, sources ok`).
+- **Hosted-verified.** CI #245 (run 47660644807) at `07d3005`, whose
+  production sources are `ef82273`'s, passed 33 of 33 jobs, and CodeQL's Push
+  #59 4 of 4. §35's evidence, by its hosted lines: `make test` on Linux,
+  macOS and Windows; `standing grants: 36 cases in 37 tests, each once
+  (component 19, end-to-end-fake-broker 13, isolated-positive 2,
+  structural 2)`; `standing grant DWKP: 1 test, 24 cases contained`;
+  `standing grant identities: 1 test, 13 cases contained, four identities`;
+  `standing grant crash evidence: 20 cases`; `standing grant separation: 7
+  release artifacts, no test-only seam`; every approval, revocation,
+  shutdown and real-OCI regression with its earlier count. §26's and §27's
+  hosted-only cases are no longer NOT EXERCISED: they passed in CI #245.
+- **Accepted.** ADR-0084, OD-1 to OD-12 as written, on 2026-12-06, on the
+  owner's authorization; one digest added, 73 in all.
+- **Code scanning.** Push #58 at `ef82273` opened six alerts, #72 to #77,
+  in the test-only `state/grant_route_tests.rs`; 70 are open, none
+  dismissed.
+- **The workload campaign.** §32's five stale `WORKLOAD_MUTATIONS` anchors
+  were traced to M6.2, M5e.5 and M5's acceptance of the npm profile and
+  re-anchored onto the same properties in the current source; no production
+  file changed. `make sandbox-workload-mutations` then ran in full on
+  2026-12-06, from a clean baseline with real OCI environments: **53 of 53
+  killed** (42 by a unit suite, 11 by the real-OCI evidence), none by a
+  compile error or a missing anchor, every file restored byte for byte. A
+  test now fails whenever any campaign's anchor is not in its file exactly
+  once ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md) §11).
+- **Review.** §33 stands: the review of §29 is the implementer's,
+  AI-assisted, not an independent human review. M6.4 is closed by the sole
+  maintainer's decision, a recorded variance for `ef82273` alone
+  ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md) §14).
+- **Unchanged.** No standing grant can be created or spent in any shipped
+  build. M6.5 has not started.
