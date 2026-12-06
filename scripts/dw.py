@@ -6853,21 +6853,23 @@ WORKLOAD_MUTATIONS = (
         '    if state != "READY" {',
         '    if state == "NEVER" {',
     ),
+    # Policy's requirement is met by policy itself or, since M6.2, by an
+    # approval the registry found (and, in test builds, a standing grant).
     (
         "the capability gate is not consulted",
         "crates/dwkd-authority/src/state/workload.rs",
         "    pub(super) fn workload_permits(&self) -> bool {\n"
         "        self.record.capability_satisfied()\n"
-        "            && self.record.policy_satisfied()",
+        "            && (self.record.policy_satisfied() || self.approved())",
         "    pub(super) fn workload_permits(&self) -> bool {\n"
-        "        self.record.policy_satisfied()",
+        "        (self.record.policy_satisfied() || self.approved())",
     ),
     (
         "policy is not consulted",
         "crates/dwkd-authority/src/state/workload.rs",
         "    pub(super) fn workload_permits(&self) -> bool {\n"
         "        self.record.capability_satisfied()\n"
-        "            && self.record.policy_satisfied()\n"
+        "            && (self.record.policy_satisfied() || self.approved())\n"
         "            && self.obligations_enforced",
         "    pub(super) fn workload_permits(&self) -> bool {\n"
         "        self.record.capability_satisfied()\n"
@@ -7035,14 +7037,14 @@ WORKLOAD_MUTATIONS = (
     (
         "the broker ignores the hygiene launch",
         "crates/dwkd-broker/src/sandbox/workload_plan.rs",
-        "    let profile = if workload.launch == WorkloadLaunch::Hygiene {",
-        "    let profile = if false && workload.launch == WorkloadLaunch::Hygiene {",
+        "        WorkloadLaunch::Hygiene => LAUNCH_HYGIENE,\n",
+        "        WorkloadLaunch::Hygiene => LAUNCH_DIRECT,\n",
     ),
     (
         "the launcher sets none of the obligation's variables",
         "crates/dwk-sandbox-probe/src/launch.rs",
-        "        for (variable, value) in profile::HYGIENE_ENVIRONMENT {",
-        "        for (variable, value) in profile::HYGIENE_ENVIRONMENT.iter().take(0) {",
+        "    for (variable, value) in variables.set() {",
+        "    for (variable, value) in variables.set().into_iter().take(0) {",
     ),
     (
         "an invocation that undoes the obligation keeps it",
@@ -7065,7 +7067,7 @@ WORKLOAD_MUTATIONS = (
     (
         "a tool without real-tool evidence keeps the obligation",
         "crates/dwkd-authority/src/resource/exec/hygiene.rs",
-        'const UNEVIDENCED: &[&str] = &["npm", "npx", "pnpm", "yarn", "bun", "cargo"];',
+        'const UNEVIDENCED: &[&str] = &["npx", "pnpm", "yarn", "bun", "cargo"];',
         "const UNEVIDENCED: &[&str] = &[];",
     ),
     # The operator's file (§2a).
