@@ -10,7 +10,9 @@ protocol alone -- no dispatch, no subject, no decision seam of its own
 
 **The runtime's endpoint is unchanged.** TX061 and TX063 still cover the whole
 server directory with no exemption, every runtime admission is `api`, and
-`StandingGrantState` still has one variant.
+no shipped build can make a `StandingGrantState` that holds a grant: since
+M6.4 (ADR-0084, Proposed) its second variant's cover and the context's
+builder are compiled into test builds alone.
 
 **It builds where the server does not run.** The endpoint and its start-up
 helpers are `#[cfg(unix)]`, as `start` is (CI #184's lesson).
@@ -83,6 +85,9 @@ def test_the_runtime_endpoint_rules_still_cover_the_whole_server() -> None:
         "crates/dwkd-authority/src/state/approvals.rs",
         "crates/dwkd-authority/src/state/schema.rs",
         "crates/dwkd-authority/src/state/approval_route_tests.rs",
+        # M6.4 (ADR-0084, Proposed): an approval's use on a standing grant's
+        # invocation, made raw by its route tests for schema 17 to refuse.
+        "crates/dwkd-authority/src/state/grant_route_tests.rs",
     ]
     tx065 = _rule("TX065-the-approver-endpoint-reaches-only-the-approver-protocol")
     assert tx065["paths"] == ["crates/dwkd-authority/src/server/approver.rs"]
@@ -123,12 +128,23 @@ def test_the_endpoint_reaches_only_the_approver_protocol() -> None:
     assert "ApproverPrincipal::kernel_reported(self.uid)" in text
 
 
-def test_a_standing_grant_has_one_value_and_a_runtime_admission_one_origin() -> None:
+def test_a_grant_is_held_only_in_test_builds_and_an_admission_has_one_origin() -> None:
     context = _read(REPO_ROOT / "crates" / "dwkd-authority" / "src" / "policy" / "context.rs")
     body = re.search(r"pub enum StandingGrantState \{(.*?)\n\}", context, re.S)
     assert body is not None
-    variants = re.findall(r"^\s{4}([A-Z]\w*),", body.group(1), re.M)
-    assert variants == ["Unavailable"], variants
+    variants = re.findall(r"^\s{4}([A-Z]\w*)(\([^)]*\))?,", body.group(1), re.M)
+    # M6.4 (ADR-0084, Proposed): the second variant holds a cover, and only a
+    # test build can make one -- the cover's one constructor and the
+    # context's one builder are each compiled into test builds alone, and the
+    # cover has no public field.
+    assert variants == [("Unavailable", ""), ("Covered", "(Box<GrantCover>)")], variants
+    for maker in ("pub(crate) fn from_verified_grant(", "pub(crate) fn with_standing_grant("):
+        assert context.count(maker) == 1, maker
+        assert f"    #[cfg(test)]\n    #[must_use]\n    {maker}" in context, maker
+    assert context.count("Covered(Box::new(") == 1
+    cover = re.search(r"pub struct GrantCover \{(.*?)\n\}", context, re.S)
+    assert cover is not None
+    assert not re.search(r"^\s+pub", cover.group(1), re.M), "a cover's field is public"
     admission = _read(REPO_ROOT / "crates" / "dwkd-authority" / "src" / "state" / "admission.rs")
     assert admission.count("origin: Origin::") == 1
     assert admission.count("        origin: Origin::Api,\n") == 1

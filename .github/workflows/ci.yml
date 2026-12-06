@@ -226,7 +226,8 @@ jobs:
       # M6.3: the approver protocol's, endpoint's and trusted client's suites,
       # each registry route case once at its level, and the approver protocol
       # across the four identities -- the released serve and trusted client;
-      # every case required.
+      # every case required. M6.4 (ADR-0084): the grant operations across
+      # the same identities -- no creation, an approver's own listing.
       - run: make approver-operations-evidence
         env:
           DW_PEER_AS: nobody
@@ -243,6 +244,15 @@ jobs:
       # SIGTERM, SIGINT and SIGKILL; every case once, at its level, with the
       # stop it shows.
       - run: make authority-shutdown-evidence
+      # M6.4 (ADR-0084, Proposed): standing grants on the real authority and
+      # store -- the evaluator's half, the registry's types, the route tests
+      # (the fake broker running nothing) -- each case once at its level, and
+      # the runtime's DWKP door refusing every grant operation and claim.
+      - run: make standing-grant-evidence
+      # M6.4: the grant registry's crash windows with real process
+      # termination -- each child killed with SIGKILL at its window by the
+      # supervisor, the files it left recovered by another process.
+      - run: make standing-grant-crash-evidence
       - run: make authority-write-probe
         env:
           DW_PROBE_AS: nobody
@@ -1011,6 +1021,10 @@ jobs:
       # M6.2.1: no release artifact holds the approval registry's test-only
       # seams (each first found in the unit-test build, the scan's control).
       - run: make approval-registry-separation
+      # M6.4: no release artifact holds the standing grants' test-only seams
+      # -- the presence fixture, the creation, the cover's constructor, the
+      # crash children -- each first found in the unit-test build.
+      - run: make standing-grant-separation
 
   # M5e.6 (G2, G3): the M5 gate. It runs no evidence and starts no container.
   # It downloads the bundles the jobs it needs uploaded in THIS run -- no

@@ -101,7 +101,10 @@ platforms.
   [ADR-0083](adr/0083-the-authoritys-orderly-stop.md) (M6.3.2's orderly
   stop), accepted 2026-12-02, in the plan,
   [M6_3_2_SHUTDOWN_AUDIT_HARDENING.md](M6_3_2_SHUTDOWN_AUDIT_HARDENING.md) and
-  [M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md). ADR-0064 (F-02), this
+  [M6_3_FORMAL_CLOSEOUT.md](M6_3_FORMAL_CLOSEOUT.md);
+  [ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md) (M6.4's
+  standing grants, which no build can create without A2), Proposed, in the
+  plan and [M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md). ADR-0064 (F-02), this
   ledger's, was accepted on 2026-11-27, as written, on hosted evidence from
   CI #201 to CI #228: M6.2's revocation and run- and lease-end races (CI
   #227) and M6.2.1's lease takeover against an open approval and the

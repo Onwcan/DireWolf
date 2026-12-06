@@ -160,6 +160,20 @@ pub enum CrashPoint {
     /// environment -- is durable, in one transaction; the broker has been
     /// told nothing.
     RepetitionAfterIntent,
+    /// M6.4 (ADR-0084): inside a standing grant's creation transaction --
+    /// the test builds' presence fixture's -- every check held, before the
+    /// grant is written: nothing committed.
+    GrantBeforeCreate,
+    /// M6.4: inside a launch's intent transaction, after its intent and
+    /// before the standing grant's use spent on it -- neither committed.
+    GrantBeforeUse,
+    /// M6.4: inside a grantor's revocation transaction, every check held,
+    /// before the grant is ended -- nothing committed.
+    GrantBeforeRevoke,
+    /// M6.4: inside the start's activation transaction, the new activation
+    /// written, before the earlier activation's open grants are ended --
+    /// nothing committed.
+    GrantBeforeFence,
 }
 
 impl CrashPoint {
@@ -222,6 +236,10 @@ impl CrashPoint {
             Self::ApprovalBeforeFault => 'J',
             Self::ApprovalBeforeRevoke => 'K',
             Self::RepetitionAfterIntent => 'L',
+            Self::GrantBeforeCreate => 'M',
+            Self::GrantBeforeUse => 'N',
+            Self::GrantBeforeRevoke => 'O',
+            Self::GrantBeforeFence => 'P',
         }
     }
 }
@@ -298,6 +316,18 @@ impl CrashPoint {
         Self::ApprovalBeforeRequest,
         Self::ApprovalBeforeFault,
         Self::ApprovalBeforeRevoke,
+    ];
+
+    /// The standing-grant registry's points (M6.4, ADR-0084): inside a
+    /// creation's transaction before the grant, inside a launch's intent
+    /// transaction before the grant's use, inside a revocation's before the
+    /// end, and inside the start's activation before the fence. A stop at
+    /// any leaves nothing of it.
+    pub const GRANT: [Self; 4] = [
+        Self::GrantBeforeCreate,
+        Self::GrantBeforeUse,
+        Self::GrantBeforeRevoke,
+        Self::GrantBeforeFence,
     ];
 
     /// The points of a start that migrates an older store (M6.2.1), in

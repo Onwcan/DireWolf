@@ -10,12 +10,14 @@
 //! cannot work is worse than one that does not exist: it invites callers,
 //! scripts and documentation to form around a shape nobody has designed yet.
 //!
-//! So this binary implements exactly four things, each true today:
+//! So this binary implements exactly five things, each true today:
 //! `--version`, `doctor`, `models` -- the operator's offline model library
 //! (ADR-0072, Proposed), which downloads nothing and serves no inference --
-//! and `approve` (M6.3, ADR-0081, Proposed): the trusted approver client,
-//! which speaks only to the authority's approver endpoint and records an
-//! approval at A1.
+//! `approve` (M6.3, ADR-0081): the trusted approver client, which speaks
+//! only to the authority's approver endpoint and records an approval at A1
+//! -- and `grant` (M6.4, ADR-0084, Proposed): the same client for standing
+//! grants, which lists and revokes them and whose creation the authority
+//! refuses, no presence factor existing.
 //!
 //! Argument parsing is hand-written. With a handful of commands, a dependency
 //! would buy nothing; `clap` is expected at M17 when there is a real
@@ -43,6 +45,8 @@ COMMANDS:
     approve     The trusted approver client: list, show and decide approval
                 requests at the approver endpoint (direwolf approve --help)
     doctor      Report build provenance and host platform facts
+    grant       Standing grants at the approver endpoint: list and revoke
+                them; creation is refused (direwolf grant --help)
     models      The operator's offline model library (direwolf models --help)
 
 OPTIONS:
@@ -83,6 +87,7 @@ fn dispatch(args: &[&str]) -> u8 {
         ["doctor"] => u8::try_from(doctor::run()).unwrap_or(EXIT_USAGE),
         ["models", rest @ ..] => models::run(rest),
         ["approve", rest @ ..] => approve::run(rest),
+        ["grant", rest @ ..] => approve::grant::run(rest),
         [unknown, ..] => {
             eprintln!("direwolf: unknown command or option: {unknown}");
             eprintln!("Try `direwolf --help`.");
@@ -137,6 +142,23 @@ mod tests {
             &["approve", "grant"][..],
             &["approve", "revoke"][..],
             &["approve", "list", "--yes"][..],
+        ] {
+            assert_eq!(dispatch(unknown), EXIT_USAGE, "{unknown:?}");
+        }
+    }
+
+    /// M6.4: `grant` exists -- the same client for standing grants -- and
+    /// has no command or option that would describe or create a grant.
+    #[test]
+    fn grant_is_the_trusted_client_for_standing_grants_and_nothing_else() {
+        assert_eq!(dispatch(&["grant"]), 0, "its usage");
+        assert_eq!(dispatch(&["grant", "--help"]), 0);
+        for unknown in [
+            &["grant", "frobnicate"][..],
+            &["grant", "approve"][..],
+            &["grant", "create", "--yes"][..],
+            &["grant", "create", "--predicate"][..],
+            &["grant", "list", "--all"][..],
         ] {
             assert_eq!(dispatch(unknown), EXIT_USAGE, "{unknown:?}");
         }

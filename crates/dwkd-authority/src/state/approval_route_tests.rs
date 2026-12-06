@@ -1919,14 +1919,16 @@ fn m6_2_1_crash_child() {
     let (hook, armed) = hook_after(case.marker, case.point, move |at| reach.reached(at));
     let scratch = Scratch::kept(assignment.dir().to_owned());
     if case.scenario == Scenario::Migration {
-        // A schema-14 store with a run on it; then a start that migrates it.
+        // A schema-14 store with a run on it -- schema 15 to 17's objects
+        // dropped, nothing else -- then a start that migrates it.
         let mut fx = Fixture::with_declared_in(scratch, case_policy(case), None, DECLARED);
         fx.attach(IMAGE);
         ready_run(&mut fx, "r1");
         drop(fx.authority.take());
         fx.db()
             .execute_batch(
-                "DROP TABLE run_fault; DROP TABLE approval_use; DROP TABLE approval; \
+                "DROP TABLE standing_grant_use; DROP TABLE standing_grant; \
+                 DROP TABLE run_fault; DROP TABLE approval_use; DROP TABLE approval; \
                  DROP TABLE approval_request; DROP TABLE approval_clock; \
                  PRAGMA user_version = 14;",
             )
@@ -2154,8 +2156,8 @@ fn m6_2_1_recovery_child() {
     crash_evidence(case, &left, fenced);
 }
 
-/// The store's schema version since M6.3.1 (ADR-0082): 16.
-const CURRENT_SCHEMA: i64 = 16;
+/// The store's schema version since M6.4 (ADR-0084, Proposed): 17.
+const CURRENT_SCHEMA: i64 = 17;
 
 /// A repetition case's files, read raw: the run's state, the denials of its
 /// one binding, and its faults.

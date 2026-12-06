@@ -134,6 +134,64 @@ fn only_the_exact_typed_words_revoke_and_a_decisions_words_never_do() {
     assert_eq!(interpret("revoke b7c1d2e3\n", code), None);
 }
 
+/// M6.4 (ADR-0084): `direwolf grant`'s command line describes no grant: no
+/// predicate, life, limit, beneficiary or level, and no option that
+/// creates, widens or revokes without asking.
+#[test]
+fn the_grant_command_line_describes_no_grant() {
+    use super::grant::{GrantCommand, parse};
+    let socket = if cfg!(windows) {
+        r"C:\run\a.sock"
+    } else {
+        "/run/a.sock"
+    };
+    assert_eq!(
+        parse("list", &["--socket", socket]).unwrap().1,
+        GrantCommand::List
+    );
+    assert_eq!(
+        parse("create", &["--socket", socket]).unwrap().1,
+        GrantCommand::Create
+    );
+    assert!(matches!(
+        parse("revoke", &["--socket", socket, ID]).unwrap().1,
+        GrantCommand::Revoke(_)
+    ));
+    for flag in [
+        "--yes",
+        "--predicate",
+        "--argv",
+        "--ttl",
+        "--days",
+        "--max-uses",
+        "--beneficiary",
+        "--assurance",
+        "--a2",
+        "--force",
+    ] {
+        let error = parse("create", &["--socket", socket, flag]).unwrap_err();
+        assert!(error.contains("unknown option"), "{flag}: {error}");
+    }
+    for words in [
+        &["--socket", socket, "check", "."][..],
+        &["--socket", socket, ID][..],
+    ] {
+        assert!(parse("create", words).is_err(), "{words:?}");
+        assert!(parse("list", words).is_err(), "{words:?}");
+    }
+    assert!(parse("revoke", &["--socket", socket]).is_err(), "no id");
+    assert!(
+        parse("revoke", &["--socket", socket, "ABC"]).is_err(),
+        "not an id"
+    );
+    assert!(
+        parse("revoke", &["--socket", "a.sock", ID]).is_err(),
+        "relative"
+    );
+    assert!(parse("grant", &["--socket", socket]).is_err());
+    assert_eq!(super::grant::run(&["create", "--yes"]), EXIT_USAGE);
+}
+
 #[cfg(unix)]
 mod endpoint {
     use std::io::{Read as _, Write as _};
@@ -755,6 +813,242 @@ mod endpoint {
             text.contains("may be recorded") && text.contains("approve show"),
             "{text}"
         );
+        assert!(!text.contains("Revoked:"), "{text}");
+    }
+
+    // ------------------------------------------------------------------
+    // M6.4 (ADR-0084): `direwolf grant` against the scripted endpoint.
+    // ------------------------------------------------------------------
+
+    use dwk_proto::approverp::{
+        GrantCount, GrantState, GrantSummaries, GrantSummary, PolicyStatus, PredicateText,
+        Revision, TaintCeiling,
+    };
+
+    const GRANT: &str = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00";
+
+    fn grant_summary(predicate: &str, state: GrantState) -> GrantSummary {
+        let (text, hash) = canonical(predicate);
+        GrantSummary {
+            grant_id: Digest::new(GRANT).unwrap(),
+            beneficiary: Principal::new("uid:1000").unwrap(),
+            granted_by: Principal::new("uid:2001").unwrap(),
+            channel: Channel::ApproverEndpoint,
+            assurance: Assurance::A2,
+            agent_profile: Label::new("operator").unwrap(),
+            agent_profile_revision: Revision::new(1).unwrap(),
+            workspace_id: Label::new("ws").unwrap(),
+            rule_id: Label::new("approve-fixture-shape").unwrap(),
+            scope: Label::new("executable_and_argv").unwrap(),
+            predicate_schema: Label::new("direwolf.standing_grant.predicate.v1").unwrap(),
+            predicate_sha256: Digest::new(hash).unwrap(),
+            predicate: PredicateText::new(text).unwrap(),
+            max_taint: TaintCeiling::None,
+            interactive_only: false,
+            created_ms: Millis::new(1_000).unwrap(),
+            not_after_ms: Millis::new(1_000 + 86_400_000).unwrap(),
+            max_uses_total: Uses::new(5),
+            max_uses_per_day: None,
+            uses: Uses::new(1).unwrap(),
+            uses_today: Uses::new(1).unwrap(),
+            state,
+            policy: PolicyStatus::Current,
+            usable: false,
+        }
+    }
+
+    const PREDICATE: &str = r#"{"schema":"direwolf.standing_grant.predicate.v1","scope":{"kind":"executable_and_argv","argv":[["--check"]]}}"#;
+
+    fn listing(grants: Vec<GrantSummary>) -> Response {
+        let total = u16::try_from(grants.len()).unwrap();
+        Response::grants_listed(
+            GrantCount::new(total).unwrap(),
+            GrantSummaries::new(grants).unwrap(),
+            Millis::new(2_000).unwrap(),
+        )
+    }
+
+    fn grant_id() -> Digest {
+        Digest::new(GRANT).unwrap()
+    }
+
+    #[test]
+    fn a_grant_creation_is_asked_refused_and_nothing_is_offered() {
+        let mut endpoint = Endpoint::new(vec![Script::Answer(Response::Refused(
+            RefusalCode::AssuranceUnavailable,
+        ))]);
+        let mut out = Vec::new();
+        let exit = super::super::grant::create(&endpoint.socket, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(exit, EXIT_NOTHING, "{text}");
+        assert!(
+            text.contains("A2") && text.contains("Nothing was created"),
+            "{text}"
+        );
+        assert!(!text.contains("type"), "no confirmation is offered: {text}");
+        assert_eq!(endpoint.seen(), [Request::GrantCreate]);
+        // An endpoint that answers anything else is not believed.
+        let mut endpoint = Endpoint::new(vec![Script::Answer(listing(Vec::new()))]);
+        let mut out = Vec::new();
+        assert_eq!(
+            super::super::grant::create(&endpoint.socket, &mut out),
+            EXIT_NOTHING
+        );
+        assert!(String::from_utf8(out).unwrap().contains("created nothing"));
+        assert_eq!(endpoint.seen(), [Request::GrantCreate]);
+    }
+
+    #[test]
+    fn a_grant_listing_is_escaped_and_its_predicate_shown_only_verified() {
+        let good = grant_summary(PREDICATE, GrantState::Open);
+        let mut hostile = grant_summary(PREDICATE, GrantState::Revoked);
+        hostile.predicate = PredicateText::new("\u{1b}[2J\u{202e}{\"x\":1}").unwrap();
+        // Strict JSON with its own digest, but not canonical: refused by the
+        // canonical-form check alone.
+        let spaced = "{ \"x\": 1 }";
+        let mut uncanonical = grant_summary(PREDICATE, GrantState::Expired);
+        uncanonical.predicate = PredicateText::new(spaced).unwrap();
+        uncanonical.predicate_sha256 =
+            Digest::new(super::super::hex(&sha2::Sha256::digest(spaced.as_bytes()))).unwrap();
+        // Canonical, but not the text the authority's digest names: refused by
+        // the digest check alone.
+        let mut mismatched = grant_summary(PREDICATE, GrantState::PolicyInvalidated);
+        mismatched.predicate_sha256 = Digest::new("d".repeat(64)).unwrap();
+        let shown = vec![good, hostile, uncanonical, mismatched];
+        let mut endpoint = Endpoint::new(vec![Script::Answer(listing(shown))]);
+        let mut out = Vec::new();
+        let exit = super::super::grant::list(&endpoint.socket, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(exit, EXIT_OK, "{text}");
+        assert_eq!(endpoint.seen(), [Request::GrantList]);
+        assert!(text.contains("4 standing grant(s) you created"), "{text}");
+        assert!(text.contains("executable_and_argv"), "{text}");
+        for why in [
+            "WARNING: the predicate is not strict JSON",
+            "WARNING: the predicate is not in its canonical form",
+            "WARNING: the predicate does not hash to the digest the authority named",
+        ] {
+            assert_eq!(text.matches(why).count(), 1, "{why}: {text}");
+        }
+        assert_eq!(text.matches("WARNING").count(), 3, "{text}");
+        assert!(text.contains("usable    no"), "{text}");
+        assert!(
+            !text.contains('\u{1b}') && !text.contains('\u{202e}'),
+            "a control character reached the terminal: {text:?}"
+        );
+        // An empty registry lists as empty.
+        let mut endpoint = Endpoint::new(vec![Script::Answer(listing(Vec::new()))]);
+        let mut out = Vec::new();
+        assert_eq!(
+            super::super::grant::list(&endpoint.socket, &mut out),
+            EXIT_OK
+        );
+        assert!(String::from_utf8(out).unwrap().contains("(none)"));
+        let _ = endpoint.seen();
+    }
+
+    fn revoking_grant(
+        listed: Response,
+        then: Vec<Script>,
+        typed: Typed,
+    ) -> (u8, String, Vec<Request>) {
+        let mut script = vec![Script::Answer(listed)];
+        script.extend(then);
+        let mut endpoint = Endpoint::new(script);
+        let mut out = Vec::new();
+        let exit = super::super::grant::revoke(&endpoint.socket, &grant_id(), &mut out, |_| typed);
+        let text = String::from_utf8(out).unwrap();
+        (exit, text, endpoint.seen())
+    }
+
+    #[test]
+    fn a_deliberate_grant_revocation_sends_the_shown_grant_and_predicate_and_nothing_else() {
+        let shown = grant_summary(PREDICATE, GrantState::Open);
+        let predicate = shown.predicate_sha256.clone();
+        let answer = Response::grant_revoked(grant_id(), Uses::new(1).unwrap());
+        let (exit, text, seen) = revoking_grant(
+            listing(vec![shown]),
+            vec![Script::Answer(answer)],
+            Typed::Line(format!("revoke {}\n", &GRANT[..8])),
+        );
+        assert_eq!(exit, EXIT_OK, "{text}");
+        assert_eq!(
+            seen,
+            [
+                Request::GrantList,
+                Request::GrantRevoke {
+                    grant_id: grant_id(),
+                    predicate_sha256: predicate,
+                }
+            ]
+        );
+        assert!(text.contains("can never be used again"), "{text}");
+    }
+
+    #[test]
+    fn every_failure_to_revoke_a_grant_deliberately_sends_nothing() {
+        for (name, typed) in [
+            ("empty input", Typed::Line("\n".to_owned())),
+            ("end of input", Typed::Closed),
+            ("timed out", Typed::TimedOut),
+            ("a yes", Typed::Line("yes\n".to_owned())),
+            (
+                "the wrong code",
+                Typed::Line("revoke 00000000\n".to_owned()),
+            ),
+            (
+                "an approval's words",
+                Typed::Line(format!("approve {}\n", &GRANT[..8])),
+            ),
+        ] {
+            let shown = grant_summary(PREDICATE, GrantState::Open);
+            let (exit, text, seen) = revoking_grant(listing(vec![shown]), Vec::new(), typed);
+            assert_eq!(exit, EXIT_NOTHING, "{name}: {text}");
+            assert_eq!(seen, [Request::GrantList], "{name} sent a revocation");
+        }
+        // An ended grant, or one not among this approver's, is not offered.
+        for state in [
+            GrantState::Revoked,
+            GrantState::Expired,
+            GrantState::PolicyInvalidated,
+        ] {
+            let shown = grant_summary(PREDICATE, state);
+            let (exit, text, seen) = revoking_grant(
+                listing(vec![shown]),
+                Vec::new(),
+                Typed::Line(format!("revoke {}\n", &GRANT[..8])),
+            );
+            assert_eq!(exit, EXIT_NOTHING, "{text}");
+            assert_eq!(seen, [Request::GrantList]);
+        }
+        let (exit, text, seen) = revoking_grant(
+            listing(Vec::new()),
+            Vec::new(),
+            Typed::Line(format!("revoke {}\n", &GRANT[..8])),
+        );
+        assert_eq!(exit, EXIT_NOTHING, "{text}");
+        assert!(text.contains("only its grantor"), "{text}");
+        assert_eq!(seen, [Request::GrantList]);
+    }
+
+    #[test]
+    fn a_refused_or_lost_grant_revocation_is_never_reported_as_one() {
+        let typed = || Typed::Line(format!("revoke {}\n", &GRANT[..8]));
+        let (exit, text, _) = revoking_grant(
+            listing(vec![grant_summary(PREDICATE, GrantState::Open)]),
+            vec![Script::Answer(Response::Refused(RefusalCode::NotGrantor))],
+            typed(),
+        );
+        assert_eq!(exit, EXIT_NOTHING, "{text}");
+        assert!(!text.contains("Revoked:"), "{text}");
+        let (exit, text, seen) = revoking_grant(
+            listing(vec![grant_summary(PREDICATE, GrantState::Open)]),
+            vec![Script::Close],
+            typed(),
+        );
+        assert_eq!(exit, EXIT_UNKNOWN, "{text}");
+        assert_eq!(seen.len(), 2, "the revocation was sent once");
+        assert!(text.contains("may be recorded"), "{text}");
         assert!(!text.contains("Revoked:"), "{text}");
     }
 

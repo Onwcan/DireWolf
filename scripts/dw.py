@@ -11280,9 +11280,9 @@ APPROVAL_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
     ("rate-window-last-after-commit", "rate-window", "C", True),
 )
 
-# The store's schema version (ADR-0082, schema 16): what every recovery
-# reads, but a migration case's left before its commit (14).
-APPROVAL_CRASH_SCHEMA = 16
+# The store's schema version (ADR-0084, Proposed, schema 17): what every
+# recovery reads, but a migration case's left before its commit (14).
+APPROVAL_CRASH_SCHEMA = 17
 
 # A rate-window case's requests before its window: one short of the run's
 # allowance (ADR-0082 §2: 16 in any 60 s).
@@ -11373,10 +11373,17 @@ def judge_crash_child(
 
 
 def judge_crash_recovery(
-    case: tuple[str, str, str, bool], returncode: int | None, output: str
+    case: tuple[str, str, str, bool],
+    returncode: int | None,
+    output: str,
+    *,
+    prefix: str = APPROVAL_CRASH_PREFIX,
+    expected: Callable[[tuple[str, str, str, bool]], dict[str, object]] = (approval_crash_expected),
 ) -> dict[str, object]:
     """The recovery child ran its one test, passed, and printed one line for
-    the case whose every field is the case's expectation."""
+    the case whose every field is the case's expectation. `prefix` and
+    `expected` are the approval registry's unless a caller names its own
+    (M6.4: the standing grants')."""
     name = case[0]
     if returncode != 0:
         raise TaskError(f"{name}: the recovery child failed (exit {returncode})")
@@ -11384,9 +11391,7 @@ def judge_crash_recovery(
     if len(summaries) != 1 or not summaries[0].startswith("test result: ok. 1 passed; 0 failed"):
         raise TaskError(f"{name}: the recovery ran no test, or more than one: {summaries}")
     lines = [
-        line[line.index(APPROVAL_CRASH_PREFIX) + len(APPROVAL_CRASH_PREFIX) :]
-        for line in output.splitlines()
-        if APPROVAL_CRASH_PREFIX in line
+        line[line.index(prefix) + len(prefix) :] for line in output.splitlines() if prefix in line
     ]
     if len(lines) != 1:
         raise TaskError(f"{name}: expected one recovery evidence line, found {len(lines)}")
@@ -11396,7 +11401,7 @@ def judge_crash_recovery(
         raise TaskError(f"{name}: an unreadable recovery evidence line") from error
     if not isinstance(record, dict):
         raise TaskError(f"{name}: an unreadable recovery evidence line")
-    for key, value in approval_crash_expected(case).items():
+    for key, value in expected(case).items():
         if record.get(key) != value:
             raise TaskError(
                 f"{name}: the recovery found {key}={record.get(key)!r}, expected {value!r}"
@@ -11404,11 +11409,13 @@ def judge_crash_recovery(
     return record
 
 
-def require_crash_children(listing: str) -> None:
+def require_crash_children(
+    listing: str, children: tuple[str, str] = (APPROVAL_CRASH_CHILD, APPROVAL_RECOVERY_CHILD)
+) -> None:
     """The executable's `--list --ignored` names both children, each once: a
     child renamed, filtered away or no longer ignored is no evidence."""
     lines = listing.splitlines()
-    for child in (APPROVAL_CRASH_CHILD, APPROVAL_RECOVERY_CHILD):
+    for child in children:
         if lines.count(f"{child}: test") != 1:
             raise TaskError(f"NOT EXERCISED: the unit-test executable lists no ignored {child}")
 
@@ -11421,10 +11428,19 @@ def _no_core_dump() -> None:
 
 
 def run_approval_crash_case(
-    executable: Path, case: tuple[str, str, str, bool], base: Path
+    executable: Path,
+    case: tuple[str, str, str, bool],
+    base: Path,
+    *,
+    children: tuple[str, str] = (APPROVAL_CRASH_CHILD, APPROVAL_RECOVERY_CHILD),
+    judge: Callable[[tuple[str, str, str, bool], int | None, str], dict[str, object]] = (
+        judge_crash_recovery
+    ),
 ) -> dict[str, object]:
     """One case: a crash child killed at its window, a recovery child on what
-    it left."""
+    it left. `children` and `judge` are the approval registry's unless a
+    caller names its own (M6.4: the standing grants')."""
+    crash_child, recovery_child = children
     name = case[0]
     work = base / name
     shutil.rmtree(work, ignore_errors=True)
@@ -11440,7 +11456,7 @@ def run_approval_crash_case(
     command = [str(executable), "--ignored", "--exact", "--test-threads=1", "--nocapture"]
     with (work / "crash-child.log").open("wb") as log:
         child = subprocess.Popen(
-            [*command, APPROVAL_CRASH_CHILD],
+            [*command, crash_child],
             cwd=str(work),
             env=child_env,
             stdout=log,
@@ -11473,7 +11489,7 @@ def run_approval_crash_case(
                 child.wait()
     judge_crash_child(case, said, returncode, timed_out)
     recovery = subprocess.run(
-        [*command, APPROVAL_RECOVERY_CHILD],
+        [*command, recovery_child],
         cwd=str(work),
         env={**environ, "DW_M621_RECOVER_CASE": name, "DW_M621_DIR": str(work)},
         capture_output=True,
@@ -11485,7 +11501,7 @@ def run_approval_crash_case(
     )
     output = recovery.stdout + recovery.stderr
     (work / "recovery-child.log").write_text(output, encoding="utf-8")
-    record = judge_crash_recovery(case, recovery.returncode, output)
+    record = judge(case, recovery.returncode, output)
     record["handshake"] = (said or "").strip()
     record["termination"] = f"SIGKILL ({-returncode})"
     record["category"] = "real-process"
@@ -11633,11 +11649,10 @@ def judge_seam_separation(control: bytes, release: Sequence[tuple[str, bytes]]) 
     return lines
 
 
-def task_approval_registry_separation() -> None:
-    """M6.2.1: no release artifact holds the approval registry's test-only
-    seams; the unit-test executable, the scan's control, holds every one."""
-    if not sys.platform.startswith("linux"):
-        raise TaskError("NOT EXERCISED: the control is the Linux unit-test build; run it in WSL2")
+def _separation_inputs(label: str) -> tuple[bytes, list[tuple[str, bytes]]]:
+    """A separation scan's inputs: the unit-test executable (its control) and
+    every release artifact -- each executable, and the authority's release
+    library -- by name, from cargo's own messages."""
     control = select_unit_test_executable(
         _cargo_json("test", "--locked", "-p", "dwkd-authority", "--lib", "--no-run")
     )
@@ -11655,9 +11670,18 @@ def task_approval_registry_separation() -> None:
     names = {path.name for path in artifacts}
     for required in ("dwkd-authority", "direwolf"):
         if required not in names:
-            raise TaskError(f"approval separation: no release `{required}` among {sorted(names)}")
+            raise TaskError(f"{label}: no release `{required}` among {sorted(names)}")
     release = [(path.name, path.read_bytes()) for path in sorted(set(artifacts))]
-    for line in judge_seam_separation(control.read_bytes(), release):
+    return control.read_bytes(), release
+
+
+def task_approval_registry_separation() -> None:
+    """M6.2.1: no release artifact holds the approval registry's test-only
+    seams; the unit-test executable, the scan's control, holds every one."""
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the control is the Linux unit-test build; run it in WSL2")
+    control, release = _separation_inputs("approval separation")
+    for line in judge_seam_separation(control, release):
         print(line)
     print(f"approval registry separation: {len(release)} release artifacts, no test-only seam")
 
@@ -11702,9 +11726,10 @@ APPROVER_UNIT_SUITES: tuple[tuple[str, tuple[str, ...], int], ...] = (
     (
         "approver protocol",
         ("cargo", "test", "--locked", "-p", "dwk-proto", "--lib", "--", "approverp::"),
-        # M6.3's eight, and M6.3.1's revocation's spelling and version 1's
-        # unchanged messages (ADR-0082 §9).
-        10,
+        # M6.3's eight, M6.3.1's revocation's spelling and version 1's
+        # unchanged messages (ADR-0082 §9), and M6.4's grant requests and
+        # responses -- an inconsistent summary never sent (ADR-0084 §13).
+        12,
     ),
     (
         "approver endpoint",
@@ -11719,8 +11744,11 @@ APPROVER_UNIT_SUITES: tuple[tuple[str, tuple[str, ...], int], ...] = (
         # a refused or lost one never reported as one (ADR-0082 §10); and the
         # scripted test endpoint's own test, that endpoints made at one
         # instant never share a directory (CI #240) and their sockets' paths
-        # fit macOS (CI #241).
-        21,
+        # fit macOS (CI #241); and M6.4's `grant`: its command line, a
+        # creation asked and refused, a listing shown only verified, a
+        # deliberate revocation, every failure to revoke, a refused or lost
+        # one never reported as one (ADR-0084 §14).
+        27,
     ),
 )
 # The hosted half: four genuine identities -- this runner (the authority), the
@@ -11731,6 +11759,27 @@ APPROVER_OPERATIONS_TESTS = (
     "linux::the_approver_protocol_answers_the_approver_alone_across_identities",
     # M6.3.1 (ADR-0082): `approver.revoke` across the same identities.
     "linux::a_revocation_reaches_only_an_approver_and_carries_no_identity_of_its_own",
+    # M6.4 (ADR-0084): the grant operations across the same identities.
+    "linux::no_identity_creates_a_standing_grant_and_an_approver_sees_only_its_own",
+)
+# M6.4 (ADR-0084): the grant operations across the four identities -- the
+# runtime and an unrelated uid refused unread for each; the approver's
+# creation refused for its assurance, its claims refused, its listing its
+# own (none), an unknown grant's revocation refused; the client sending a
+# creation that is refused; nothing on the DWKP door.
+STANDING_GRANT_IDENTITY_CASES = (
+    *(
+        f"cross-uid-{who}-cannot-grant-{operation}"
+        for who in ("runtime", "other")
+        for operation in ("create", "list", "revoke")
+    ),
+    "cross-uid-runtime-grant-descriptor-refused",
+    "cross-uid-approver-grant-create-refused-a1",
+    "cross-uid-approver-grant-claims-refused",
+    "cross-uid-approver-lists-no-grant",
+    "cross-uid-approver-unknown-grant-revocation-refused",
+    "cross-uid-client-grant-create-refused",
+    "cross-uid-runtime-no-grant-operation-on-dwkp",
 )
 # M6.3.1 (ADR-0082): the revocation's cases across the four identities -- the
 # runtime, an unrelated uid and the authority refused unread; the approver's
@@ -11894,6 +11943,16 @@ def task_approver_operations_evidence() -> None:
     print(
         f"approver revocation identities: 1 test, "
         f"{len(APPROVER_REVOCATION_IDENTITY_CASES)} cases contained, four identities"
+    )
+    require_contained_cases(
+        output,
+        "standing-grant-identities",
+        STANDING_GRANT_IDENTITY_CASES,
+        "standing grant identities",
+    )
+    print(
+        f"standing grant identities: 1 test, "
+        f"{len(STANDING_GRANT_IDENTITY_CASES)} cases contained, four identities"
     )
 
 
@@ -13399,6 +13458,986 @@ def task_authority_shutdown_mutations() -> None:
     if not sys.platform.startswith("linux"):
         raise TaskError("NOT EXERCISED: the server is Linux's; run it in WSL2")
     shutdown_review()
+
+
+# M6.4 (ADR-0084, Proposed): standing grants. The creation of any standing
+# grant is an A2 act (ADR-0078 §1) and no build has a presence verifier, so a
+# shipped authority refuses every creation and has no grant to honour; what
+# M6.4 builds is the registry, its bounded predicates, its limits, life and
+# conditions, the activation fence, the grantor's revocation, and the use
+# written with its intent -- exercised in test builds through a presence
+# fixture compiled into them alone. One GRANT-EVIDENCE line per case, printed
+# after its assertions, at its level: `component` (a type, a function, or the
+# registry's operation on a real authority and store), `structural` (a
+# property of every value a caller can build, or of a stored row no verifier
+# made), `end-to-end-fake-broker` (a launch through the real workload route --
+# the decision, the intent and the use in one transaction -- on a real
+# authority and store, the fake broker running nothing) or `isolated-positive`
+# (a creation, which exists only in test builds, through the presence
+# fixture). Each case once, at its level, in exactly its tests.
+GRANT_EVIDENCE_PREFIX = "GRANT-EVIDENCE "
+GRANT_EVIDENCE_SUITE = "authority-standing-grant"
+GRANT_EVIDENCE_FILTERS = (
+    "state::grants::",
+    "policy::grant_tests::",
+    "state::workload_route::tests::grant::",
+)
+# The crash children are `#[ignore]`d tests of the route suite; the task
+# filters them out, so the suite's count is its own tests alone.
+GRANT_EVIDENCE_SKIPS = ("m6_4_crash_child", "m6_4_recovery_child")
+GRANT_EVIDENCE_TESTS = 37
+GRANT_EVIDENCE_CASES: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            # The policy evaluator's half (policy/grant_tests.rs).
+            "cover-only-its-action-and-rule",
+            "phase-one-grant-free",
+            "provisional-phase-one",
+            "egress-ceiling-preserved",
+            # The registry's types and functions (state/grants_tests.rs).
+            "exec-exact-vector-membership",
+            "exec-shape-bounded",
+            "predicate-canonical-domain",
+            "environment-bound",
+            "path-set-identity-membership",
+            "host-and-methods-membership",
+            "credential-use-membership",
+            "creatable-kinds",
+            "use-limits-checked",
+            "ninety-day-cap",
+            "daily-window",
+            "taint-and-origin-conditions",
+            # The registry's operations (state/grant_route_tests.rs).
+            "revocation-section-and-life",
+            "database-refusals",
+            "database-sequence-day-and-one-authority",
+        ),
+        "component",
+    ),
+    **dict.fromkeys(
+        (
+            "unattended-denial-without-grant",
+            "stored-a2-label-not-evidence",
+        ),
+        "structural",
+    ),
+    **dict.fromkeys(
+        (
+            "unattended-denied-without-grant",
+            "use-with-intent-until-total",
+            "exact-vectors-only",
+            "principal-profile-isolation",
+            "taint-condition",
+            "daily-and-total-limits",
+            "expiry-boundary",
+            "policy-activation-fence",
+            "grantor-revocation",
+            "ordinary-a1-approval-preserved",
+            "revocation-use-race",
+            "concurrent-total",
+            "no-composite-authority",
+        ),
+        "end-to-end-fake-broker",
+    ),
+    **dict.fromkeys(
+        (
+            "creation-provenance",
+            "endpoint-create-refused-list-own",
+        ),
+        "isolated-positive",
+    ),
+}
+# The runtime's door (ADR-0084 §12-§13): no DWKP operation creates, lists or
+# revokes a grant, no member of a DWKP message claims one, and the approver
+# protocol's grant frames are not DWKP. One test on the production server,
+# every case contained.
+GRANT_DWKP_TEST = "linux::a_runtime_cannot_create_claim_or_spend_a_standing_grant_on_the_wire"
+GRANT_DWKP_CLAIMS = (
+    "standing_grant",
+    "grant_id",
+    "grant_cover",
+    "assurance",
+    "verified_presence",
+    "presence",
+    "beneficiary",
+    "remembered_approval",
+    "permission_mode",
+)
+GRANT_DWKP_CASES = (
+    "grant-create-operation",
+    "grant-revoke-operation",
+    "grant-list-operation",
+    "approver-grant-create-operation",
+    *(
+        f"grant-claim-{field}-in-{placement}"
+        for field in GRANT_DWKP_CLAIMS
+        for placement in ("envelope", "payload")
+    ),
+    "approverp-grant-create-on-dwkp",
+    "approverp-grant-list-on-dwkp",
+)
+
+
+def task_standing_grant_evidence() -> None:
+    """M6.4's evidence (ADR-0084, Proposed): every case of the standing-grant
+    suites once, at its level, in exactly their tests, and the runtime's DWKP
+    door refusing every grant operation and claim. Linux: the route tests
+    and the server are Linux's. The four identities are
+    `approver-operations-evidence`'s hosted half; the crash windows are
+    `standing-grant-crash-evidence`'s.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the route tests are Linux's; run it in WSL2")
+    skips = [arg for name in GRANT_EVIDENCE_SKIPS for arg in ("--skip", name)]
+    output = run_captured(
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "dwkd-authority",
+        "--lib",
+        "--",
+        "--nocapture",
+        *GRANT_EVIDENCE_FILTERS,
+        *skips,
+    )
+    require_suite_count(output, "standing grant", GRANT_EVIDENCE_TESTS)
+    records = require_approver_cases(
+        output,
+        prefix=GRANT_EVIDENCE_PREFIX,
+        suite=GRANT_EVIDENCE_SUITE,
+        cases=GRANT_EVIDENCE_CASES,
+    )
+    levels: dict[str, int] = {}
+    for record in records:
+        level = str(record["level"])
+        levels[level] = levels.get(level, 0) + 1
+    print(
+        f"standing grants: {len(records)} cases in {GRANT_EVIDENCE_TESTS} tests, each once ("
+        + ", ".join(f"{level} {n}" for level, n in sorted(levels.items()))
+        + ")"
+    )
+    output = run_captured(
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "dwkd-authority",
+        "--test",
+        "transport_hostile",
+        "--",
+        "--exact",
+        "--nocapture",
+        GRANT_DWKP_TEST,
+    )
+    require_suite_count(output, "standing grant DWKP", 1)
+    require_contained_cases(output, "standing-grant-dwkp", GRANT_DWKP_CASES, "standing grant DWKP")
+    print(f"standing grant DWKP: 1 test, {len(GRANT_DWKP_CASES)} cases contained")
+
+
+# M6.4: real-process crash evidence for the standing-grant registry, by
+# M6.2.1's supervisor (`run_approval_crash_case`) with the grant children: a
+# creation, a use with its intent, the grantor's revocation, the activation
+# fence and the schema-17 migration, each killed with SIGKILL at its window
+# and recovered by another process. A process kill is not a power loss.
+GRANT_CRASH_PREFIX = "GRANT-CRASH-EVIDENCE "
+GRANT_CRASH_SUITE = "authority-standing-grant-crash"
+GRANT_CRASH_CHILD = "state::workload_route::tests::grant::m6_4_crash_child"
+GRANT_RECOVERY_CHILD = "state::workload_route::tests::grant::m6_4_recovery_child"
+GRANT_CRASH_EVIDENCE_DIR = ROOT / "target" / "m6-4-evidence" / "crash"
+# (case, scenario, point letter, durable): the Rust table's, in its order.
+GRANT_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
+    ("create-before-insert", "create", "M", False),
+    ("create-before-commit", "create", "B", False),
+    ("create-after-commit", "create", "C", True),
+    ("create-mid-audit-record", "create", "D", True),
+    ("create-audit-synced-not-marked", "create", "F", True),
+    ("use-after-intent-before-use", "use", "N", False),
+    ("use-before-commit", "use", "B", False),
+    ("use-after-commit", "use", "C", True),
+    ("use-mid-audit-record", "use", "D", True),
+    ("use-before-dispatch", "use", "q", True),
+    ("revoke-before-end", "revoke", "O", False),
+    ("revoke-before-commit", "revoke", "B", False),
+    ("revoke-after-commit", "revoke", "C", True),
+    ("revoke-answer-lost", "revoke", "G", True),
+    ("fence-before-end", "fence", "P", False),
+    ("fence-before-commit", "fence", "B", False),
+    ("fence-after-commit", "fence", "C", True),
+    ("migration-before-transaction", "migration", "y", False),
+    ("migration-before-commit", "migration", "H", False),
+    ("migration-after-commit", "migration", "I", True),
+)
+# The store's schema since M6.4; a migration case's left before its commit
+# (16).
+GRANT_CRASH_SCHEMA = 17
+
+
+def grant_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, object]:
+    """Every field a grant case's recovery line must carry: what the crash
+    left -- grants, uses, intents, the grant's state -- and the grant's state
+    after the recovery's own invariants."""
+    name, scenario, point, durable = case
+    d = int(durable)
+    opened = "OPEN" if durable else "none"
+    revoked = "REVOKED" if durable else "OPEN"
+    fenced = "POLICY_INVALIDATED" if durable else "OPEN"
+    grants, uses, intents, left, after = {
+        "create": (d, 0, 0, opened, opened),
+        "use": (1, d, d, "OPEN", "OPEN"),
+        "revoke": (1, 0, 0, revoked, revoked),
+        "fence": (1, 0, 0, fenced, "POLICY_INVALIDATED"),
+        "migration": (0, 0, 0, "none", "none"),
+    }[scenario]
+    return {
+        "suite": GRANT_CRASH_SUITE,
+        "case": name,
+        "point": point,
+        "durable": durable,
+        "version": GRANT_CRASH_SCHEMA if scenario != "migration" or durable else 16,
+        "grants": grants,
+        "uses": uses,
+        "intents": intents,
+        "left": left,
+        "after": after,
+        "audit": "verified",
+        "count": 1,
+    }
+
+
+def judge_grant_crash_recovery(
+    case: tuple[str, str, str, bool], returncode: int | None, output: str
+) -> dict[str, object]:
+    """M6.2.1's judgement of a recovery, on the grant children's line."""
+    return judge_crash_recovery(
+        case, returncode, output, prefix=GRANT_CRASH_PREFIX, expected=grant_crash_expected
+    )
+
+
+def task_standing_grant_crash_evidence() -> None:
+    """M6.4's real-process crash evidence (ADR-0084, Proposed): every grant
+    case's child killed at its window by this process, and recovered by
+    another. Linux: the children are the Linux unit-test build's. The record
+    is target/m6-4-evidence/crash/record.json.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the crash children are Linux unit tests; run it in WSL2")
+    executable = select_unit_test_executable(
+        _cargo_json("test", "--locked", "-p", "dwkd-authority", "--lib", "--no-run")
+    )
+    children = (GRANT_CRASH_CHILD, GRANT_RECOVERY_CHILD)
+    listing = subprocess.run(
+        [str(executable), "--list", "--ignored"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    require_crash_children(listing, children)
+    base = GRANT_CRASH_EVIDENCE_DIR / "cases"
+    shutil.rmtree(base, ignore_errors=True)
+    records = []
+    for case in GRANT_CRASH_CASES:
+        record = run_approval_crash_case(
+            executable, case, base, children=children, judge=judge_grant_crash_recovery
+        )
+        print(f"GRANT-CRASH {json.dumps(record, sort_keys=True)}", flush=True)
+        records.append(record)
+        shutil.rmtree(base / case[0], ignore_errors=True)
+    (GRANT_CRASH_EVIDENCE_DIR / "record.json").write_text(
+        json.dumps({"executable": str(executable), "cases": records}, indent=2, sort_keys=True)
+        + "\n",
+        encoding="utf-8",
+    )
+    print(
+        f"standing grant crash evidence: {len(records)} cases, each a real process killed "
+        "at its window by this supervisor and recovered by another"
+    )
+
+
+# M6.4: no release artifact holds the standing grants' test-only seams -- the
+# presence fixture's module and types, the creation and the attachment, the
+# cover's constructor and the context's builder, the crash children -- by
+# M6.2.1's scan (compiled symbols and string literals, never a bare name),
+# each trace first found in the unit-test executable. What a release must
+# show for its scan to count: the registry's compiled code (M6.2.1's symbol
+# control), the predicate's schema and the shipped `consume`'s refusal in the
+# release daemon, and the approver protocol's `grant.create` spoken by both
+# the daemon and the trusted client.
+GRANT_TEST_SYMBOLS: tuple[str, ...] = (
+    "grant_match",
+    "PresenceFixture",
+    "VerifiedPresence",
+    "attach_presence_fixture",
+    "create_standing_grant",
+    "from_verified_grant",
+    "with_standing_grant",
+    "m6_4_crash_child",
+    "m6_4_recovery_child",
+)
+GRANT_TEST_LITERALS: tuple[bytes, ...] = (
+    b"direwolf.test.standing_grant.presence.v1",
+    GRANT_CRASH_CHILD.encode(),
+    GRANT_RECOVERY_CHILD.encode(),
+)
+GRANT_RELEASE_LITERAL_CONTROLS: tuple[bytes, ...] = (
+    b"direwolf.standing_grant.predicate.v1",
+    b"a standing grant cannot be spent in a shipped build",
+)
+GRANT_RELEASE_PROTOCOL_CONTROL = b"grant.create"
+
+
+def grant_test_seams() -> tuple[bytes, ...]:
+    """Every trace the standing grants' separation scan looks for."""
+    return (*(_symbol(name) for name in GRANT_TEST_SYMBOLS), *GRANT_TEST_LITERALS)
+
+
+def judge_grant_separation(control: bytes, release: Sequence[tuple[str, bytes]]) -> list[str]:
+    """Every grant trace in the control, none in a release artifact, and each
+    release-side control in the artifact that must hold it."""
+    seams = grant_test_seams()
+    absent = [seam.decode() for seam in seams if seam not in control]
+    if absent:
+        raise TaskError(f"grant separation: the test build lacks {absent}: the scan is blind")
+    if not release:
+        raise TaskError("grant separation: no release artifact to scan")
+    library = [data for name, data in release if name.endswith(".rlib")]
+    daemon = [data for name, data in release if name == "dwkd-authority"]
+    if not any(APPROVAL_RELEASE_SYMBOL_CONTROL in data for data in library):
+        raise TaskError("grant separation: no release library shows a compiled symbol: blind")
+    for literal in GRANT_RELEASE_LITERAL_CONTROLS:
+        if not any(literal in data for data in daemon):
+            raise TaskError(
+                f"grant separation: the release daemon lacks {literal.decode()!r}: blind"
+            )
+    for speaker in ("dwkd-authority", "direwolf"):
+        if not any(
+            GRANT_RELEASE_PROTOCOL_CONTROL in data for name, data in release if name == speaker
+        ):
+            raise TaskError(
+                f"grant separation: the release {speaker} does not speak `grant.create`: blind"
+            )
+    lines = []
+    for name, data in release:
+        found = [seam.decode() for seam in seams if seam in data]
+        if found:
+            raise TaskError(f"grant separation: {name} holds test-only seams {found}")
+        lines.append(f"{name}: none of {len(seams)} standing-grant test-only traces")
+    return lines
+
+
+def task_standing_grant_separation() -> None:
+    """M6.4: no release artifact holds the standing grants' test-only seams;
+    the unit-test executable, the scan's control, holds every one."""
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the control is the Linux unit-test build; run it in WSL2")
+    control, release = _separation_inputs("grant separation")
+    for line in judge_grant_separation(control, release):
+        print(line)
+    print(f"standing grant separation: {len(release)} release artifacts, no test-only seam")
+
+
+# M6.4 (ADR-0084, Proposed): each guard of the standing grants weakened in
+# turn -- the evaluator's phases and the cover, the predicate's membership and
+# the creatable kinds, the limits, life and conditions, the fence, the
+# grantor's revocation and the endpoint's refusal, the use written with its
+# intent, the fixture registry's match and creation (the route tests'
+# matcher, compiled into test builds alone), the schema's refusals, the
+# protocol's consistency and the trusted client's verification, and the
+# shipped build's stubs. Every mutant must be KILLED by a named failing test;
+# several by the database's own refusal surfacing in a named test, the
+# defence in depth the ADR names. Equivalents are STANDING_GRANT_EQUIVALENT.
+_M64_EVAL = "crates/dwkd-authority/src/policy/eval.rs"
+_M64_CONTEXT = "crates/dwkd-authority/src/policy/context.rs"
+_M64_GRANTS = "crates/dwkd-authority/src/state/grants.rs"
+_M64_MATCH = "crates/dwkd-authority/src/state/grant_match.rs"
+_M64_STATE = "crates/dwkd-authority/src/state/mod.rs"
+_M64_REGISTRY = "crates/dwkd-authority/src/state/approvals.rs"
+_M64_WORKLOAD = "crates/dwkd-authority/src/state/workload.rs"
+_M64_SCHEMA = "crates/dwkd-authority/src/state/schema.rs"
+_M64_PROTOCOL = "crates/dwk-proto/src/approverp.rs"
+_M64_CLIENT = "crates/direwolf-cli/src/approve/grant.rs"
+STANDING_GRANT_MUTATIONS = (
+    # The evaluator (§11).
+    (
+        "G01: phase one reads a standing grant",
+        _M64_EVAL,
+        "        if rule.unless().suppresses(context, None) {\n",
+        "        if rule.unless().suppresses(context, Some((action, rule.id()))) {\n",
+    ),
+    (
+        "G02: phase two reads no standing grant",
+        _M64_EVAL,
+        "                    .suppresses(context, Some((action, primary.id())))\n",
+        "                    .suppresses(context, None)\n",
+    ),
+    (
+        "G03: a cover held for any action",
+        _M64_CONTEXT,
+        "            Self::Covered(cover) => cover.action == *action && cover.rule == *primary,\n",
+        "            Self::Covered(cover) => cover.rule == *primary,\n",
+    ),
+    (
+        "G04: a cover held for any primary rule",
+        _M64_CONTEXT,
+        "            Self::Covered(cover) => cover.action == *action && cover.rule == *primary,\n",
+        "            Self::Covered(cover) => cover.action == *action,\n",
+    ),
+    (
+        "G05: a cover constructible in a shipped build",
+        _M64_CONTEXT,
+        "    #[cfg(test)]\n    #[must_use]\n    pub(crate) fn from_verified_grant(\n",
+        "    #[must_use]\n    pub(crate) fn from_verified_grant(\n",
+    ),
+    (
+        "G06: a context holding a cover in a shipped build",
+        _M64_CONTEXT,
+        "    #[cfg(test)]\n    #[must_use]\n    pub(crate) fn with_standing_grant(",
+        "    #[must_use]\n    pub(crate) fn with_standing_grant(",
+    ),
+    # The predicate (§3-§5).
+    (
+        "G07: an argument vector matched by its prefix",
+        _M64_GRANTS,
+        "                    && argv.iter().any(|vector| vector.as_slice() == *asked)\n",
+        "                    && argv.iter().any(|vector| asked.starts_with(vector.as_slice()))\n",
+    ),
+    (
+        "G08: the executable's digest not compared",
+        _M64_GRANTS,
+        "                    && executable.digest().to_string() == *sha256\n",
+        "                    && !sha256.is_empty()\n",
+    ),
+    (
+        "G09: the environment not compared",
+        _M64_GRANTS,
+        "        if json::to_canonical_bytes(&here) != self.environment {\n",
+        "        if false && json::to_canonical_bytes(&here) != self.environment {\n",
+    ),
+    (
+        "G10: a file of another verb admitted",
+        _M64_GRANTS,
+        "                asked.to_string() == *verb "
+        "&& files.contains(&(file.device(), file.inode()))\n",
+        "                !verb.is_empty() && files.contains(&(file.device(), file.inode()))\n",
+    ),
+    (
+        "G11: a partial address set admitted",
+        _M64_GRANTS,
+        "                    && *addresses == pinned\n",
+        "                    && pinned.iter().all(|a| addresses.contains(a))\n",
+    ),
+    (
+        "G12: a replaced credential admitted",
+        _M64_GRANTS,
+        "                    && current == revision\n",
+        "                    && current >= revision\n",
+    ),
+    (
+        "G13: every scope creatable",
+        _M64_GRANTS,
+        "            Scope::PathSet { .. } | Scope::HostAndMethods { .. } "
+        "| Scope::CredentialUse { .. } => {\n"
+        "                Err(PredicateError::UnsupportedScope)\n",
+        "            Scope::PathSet { .. } | Scope::HostAndMethods { .. } "
+        "| Scope::CredentialUse { .. } => {\n"
+        "                Ok(())\n",
+    ),
+    (
+        "G14: an `exact_action` rule's kind allowed",
+        _M64_GRANTS,
+        "            ApprovalScopeKind::ExactAction => Err(PredicateError::ExactAction),\n",
+        "            ApprovalScopeKind::ExactAction => Ok(()),\n",
+    ),
+    (
+        "G15: a `path_subtree` rule's kind allowed",
+        _M64_GRANTS,
+        "            ApprovalScopeKind::PathSubtree => Err(PredicateError::UnsupportedScope),\n",
+        "            ApprovalScopeKind::PathSubtree => Ok(()),\n",
+    ),
+    (
+        "G16: a predicate decoded against another digest",
+        _M64_GRANTS,
+        "        if hash.to_hex() != digest {\n",
+        "        if false {\n",
+    ),
+    # Life, limits and conditions (§6-§7).
+    (
+        "G17: a life past the ninety-day cap",
+        _M64_GRANTS,
+        "    if life_ms > MAX_STANDING_GRANT_TTL_MS {\n",
+        "    if life_ms > MAX_STANDING_GRANT_TTL_MS * 2 {\n",
+    ),
+    (
+        "G18: one use past the total",
+        _M64_GRANTS,
+        "        next(uses).is_some_and(|n| n <= total)\n",
+        "        next(uses).is_some_and(|n| n <= total.saturating_add(1))\n",
+    ),
+    (
+        "G19: one use past the day",
+        _M64_GRANTS,
+        "                .is_none_or(|day| next(today).is_some_and(|n| n <= day))\n",
+        "                .is_none_or(|day| next(today)"
+        ".is_some_and(|n| n <= day.saturating_add(1)))\n",
+    ),
+    (
+        "G20: the taint ceiling raised",
+        _M64_GRANTS,
+        "            && taint <= self.max_taint\n",
+        "            && taint <= TaintLevel::LocalUnverified\n",
+    ),
+    (
+        "G21: `interactive_only` ignored",
+        _M64_GRANTS,
+        "            && (!self.interactive_only || origin.attended())\n",
+        "            && (!self.interactive_only || true)\n",
+    ),
+    (
+        "G22: an `EXTERNAL_UNTRUSTED` ceiling made",
+        _M64_GRANTS,
+        "        (max_taint != TaintLevel::ExternalUntrusted).then_some(Self {\n",
+        "        true.then_some(Self {\n",
+    ),
+    # The activation fence (§8).
+    (
+        "G23: no fence at activation",
+        _M64_STATE,
+        "            grants::fence(work, id)?;\n",
+        "            let _ = id;\n",
+    ),
+    (
+        "G24: the fence ignores the activation",
+        _M64_GRANTS,
+        "        } else if grant.activation_id != activation {\n",
+        "        } else if false {\n",
+    ),
+    (
+        "G25: the fence never ends a grant past its life",
+        _M64_GRANTS,
+        "        let done = if now >= grant.not_after_ms {\n",
+        "        let done = if false {\n",
+    ),
+    # The grantor's revocation and the endpoint (§9, §13).
+    (
+        "G26: another approver revokes",
+        _M64_GRANTS,
+        "    if revoker != grant.granted_by {\n",
+        "    if false {\n",
+    ),
+    (
+        "G27: the predicate's echo not compared",
+        _M64_GRANTS,
+        "    if predicate_echo != grant.predicate_sha256 {\n",
+        "    if false {\n",
+    ),
+    (
+        "G28: an ended grant revoked again",
+        _M64_GRANTS,
+        "    if grant.state != GrantState::Open {\n"
+        "        return Ok(Err(GrantRevokeRefused::NotRevocable));\n",
+        "    if false {\n        return Ok(Err(GrantRevokeRefused::NotRevocable));\n",
+    ),
+    (
+        "G29: a grant past its life revoked",
+        _M64_GRANTS,
+        "    if now >= grant.not_after_ms {\n        expire(work, &grant, now)?;\n",
+        "    if false {\n        expire(work, &grant, now)?;\n",
+    ),
+    (
+        "G30: a revocation outside its ending section",
+        _M64_GRANTS,
+        '    approvals::ending_held(ending, "a grant revocation outside an ending section")?;\n',
+        "    let _ = ending;\n",
+    ),
+    (
+        "G31: the endpoint enters no ending section for a grant revocation",
+        _M64_REGISTRY,
+        "        } | approverp::Request::Revoke { .. }\n"
+        "            | approverp::Request::GrantRevoke { .. }\n",
+        "        } | approverp::Request::Revoke { .. }\n",
+    ),
+    (
+        "G32: a creation answered as anything but unavailable assurance",
+        _M64_REGISTRY,
+        "        Request::GrantCreate => Ok((\n"
+        "            Response::Refused(RefusalCode::AssuranceUnavailable),\n",
+        "        Request::GrantCreate => Ok((\n"
+        "            Response::Refused(RefusalCode::UnknownGrant),\n",
+    ),
+    (
+        "G33: a listing shows another approver's grants",
+        _M64_GRANTS,
+        '    " FROM standing_grant WHERE granted_by = ?1 ORDER BY created_ms, grant_id LIMIT ?2"\n',
+        '    " FROM standing_grant WHERE (granted_by = ?1 OR 1) '
+        'ORDER BY created_ms, grant_id LIMIT ?2"\n',
+    ),
+    (
+        "G34: a listing calls a grant usable without a verifier",
+        _M64_GRANTS,
+        "            && honourable(work, &grant, now, active);\n",
+        "            ;\n",
+    ),
+    # The use, with its intent (§10).
+    (
+        "G35: a granted launch's use not written",
+        _M64_WORKLOAD,
+        "            Some(granted) => super::grants::consume(work, granted, run, invocation),\n",
+        "            Some(_) => Ok(()),\n",
+    ),
+    (
+        "G36: the launch not decided again with its cover",
+        _M64_WORKLOAD,
+        "        plan = decide_plan(checked, &admission, (covered, active), secret)?;\n",
+        "        let _ = covered;\n",
+    ),
+    (
+        "G37: a granted launch not approved",
+        _M64_WORKLOAD,
+        "            || self.granted().is_some()\n",
+        "            || false\n",
+    ),
+    (
+        "G38: a grant found past its life not ended at a launch",
+        _M64_WORKLOAD,
+        "        super::grants::settle(work, considered)?;\n",
+        "        let _ = considered;\n",
+    ),
+    # The shipped build (§12): no verifier, nothing honoured, nothing spent.
+    (
+        "G39: a shipped build spends a grant",
+        _M64_GRANTS,
+        "        let _ = (work, considered, run, invocation);\n"
+        "        Err(AuthorityError::Invariant(\n"
+        '            "a standing grant cannot be spent in a shipped build",\n'
+        "        ))\n",
+        "        let _ = (work, considered, run, invocation);\n        Ok(())\n",
+    ),
+    (
+        "G40: a shipped build honours a grant",
+        _M64_GRANTS,
+        "        let _ = (work, grant, now, active);\n        false\n",
+        "        let _ = (work, grant, now, active);\n        true\n",
+    ),
+    # The fixture registry's match and creation (test builds).
+    (
+        "G41: a run's taint and origin not held to the grant's conditions",
+        _M64_MATCH,
+        "        && grant\n"
+        "            .conditions\n"
+        "            .hold(asked.context.taint(), asked.context.origin())\n",
+        "        && true\n",
+    ),
+    (
+        "G42: the limits not read at the match",
+        _M64_MATCH,
+        "        && grant.limits.allows(grant.uses, uses_today)\n",
+        "        && true\n",
+    ),
+    (
+        "G43: the predicate not matched",
+        _M64_MATCH,
+        "        && predicate.admits(&proposed, environment)\n",
+        "        && true\n",
+    ),
+    (
+        "G44: a stored grant not re-verified",
+        _M64_MATCH,
+        "        && fixture.reverify(grant);\n",
+        "        && true;\n",
+    ),
+    (
+        "G45: a creation's presence not checked",
+        _M64_MATCH,
+        "    if !fixture.accepts(presence, &creation_content(creation)) {\n",
+        "    if false {\n",
+    ),
+    (
+        "G46: an uncreatable scope's creation not refused",
+        _M64_MATCH,
+        "    if creation.predicate.scope().creatable().is_err() {\n",
+        "    if false {\n",
+    ),
+    (
+        "G47: a self-grant's creation not refused",
+        _M64_MATCH,
+        "    if beneficiary == granted_by {\n",
+        "    if false {\n",
+    ),
+    # The schema (17).
+    (
+        "G48: the database lets a grant be deleted",
+        _M64_SCHEMA,
+        "CREATE TRIGGER standing_grant_no_delete BEFORE DELETE ON standing_grant\n",
+        "CREATE TRIGGER standing_grant_no_delete BEFORE DELETE ON standing_grant WHEN 0\n",
+    ),
+    (
+        "G49: the database lets a grant's end be rewritten",
+        _M64_SCHEMA,
+        "WHEN OLD.state != 'OPEN'\nBEGIN SELECT RAISE(ABORT, 'a standing grant ends once'); END;\n",
+        "WHEN 0\nBEGIN SELECT RAISE(ABORT, 'a standing grant ends once'); END;\n",
+    ),
+    (
+        "G50: the database stores a self-grant",
+        _M64_SCHEMA,
+        "    CHECK (beneficiary != granted_by),\n",
+        "    CHECK (beneficiary != granted_by OR 1),\n",
+    ),
+    (
+        "G51: the database stores an A1 grant",
+        _M64_SCHEMA,
+        "    assurance               TEXT    NOT NULL CHECK (assurance = 'A2'),\n",
+        "    assurance               TEXT    NOT NULL CHECK (assurance IN ('A1', 'A2')),\n",
+    ),
+    (
+        "G52: the database stores a life past the cap",
+        _M64_SCHEMA,
+        "                                                    "
+        "AND not_after_ms - created_ms <= 7776000000),\n",
+        "                                                    "
+        "AND not_after_ms - created_ms <= 77760000000),\n",
+    ),
+    (
+        "G53: the database lets a grant's uses be written apart from its records",
+        _M64_SCHEMA,
+        "WHEN NEW.uses != (SELECT count(*) FROM standing_grant_use "
+        "WHERE grant_id = NEW.grant_id)\n",
+        "WHEN 0\n",
+    ),
+    (
+        "G54: the database takes a use out of sequence",
+        _M64_SCHEMA,
+        "                 AND NEW.seq = g.uses + 1\n",
+        "                 AND NEW.seq >= 1\n",
+    ),
+    (
+        "G55: the database takes a use on a settled intent",
+        _M64_SCHEMA,
+        "                 AND l.run_id = NEW.run_id AND l.state = 'LAUNCHING')\n",
+        "                 AND l.run_id = NEW.run_id)\n",
+    ),
+    (
+        "G56: the database takes one use past the day",
+        _M64_SCHEMA,
+        "                         < g.max_uses_per_day))\n",
+        "                         <= g.max_uses_per_day))\n",
+    ),
+    (
+        "G57: the database takes a grant's use on an approval's invocation",
+        _M64_SCHEMA,
+        "  OR EXISTS (SELECT 1 FROM approval_use a WHERE a.invocation_id = NEW.invocation_id)\n",
+        "  OR 0\n",
+    ),
+    (
+        "G58: the database takes an approval's use on a grant's invocation",
+        _M64_SCHEMA,
+        "WHEN EXISTS (SELECT 1 FROM standing_grant_use WHERE invocation_id = NEW.invocation_id)\n",
+        "WHEN 0\n",
+    ),
+    (
+        "G59: the database takes a grant created used or ended",
+        _M64_SCHEMA,
+        "WHEN NEW.uses != 0 OR NEW.state != 'OPEN' OR NEW.ended_ms IS NOT NULL\n",
+        "WHEN NEW.ended_ms IS NOT NULL\n",
+    ),
+    # The protocol and the trusted client (§13-§14).
+    (
+        "G60: a self-grant's summary sent",
+        _M64_PROTOCOL,
+        "        && grant.beneficiary != grant.granted_by\n}\n",
+        "        && true\n}\n",
+    ),
+    (
+        "G61: a revoked or fenced grant's summary sent usable",
+        _M64_PROTOCOL,
+        "        && (!grant.usable\n",
+        "        && (true\n",
+    ),
+    (
+        "G62: an A1 grant's summary sent",
+        _M64_PROTOCOL,
+        "        && grant.assurance == Assurance::A2\n",
+        "        && true\n",
+    ),
+    (
+        "G63: a summary's life past the cap sent",
+        _M64_PROTOCOL,
+        "        .filter(|life| *life > 0 && *life <= MAX_GRANT_LIFE_MS);\n",
+        "        .filter(|life| *life > 0);\n",
+    ),
+    (
+        "G64: the client shows a predicate not in its canonical form",
+        _M64_CLIENT,
+        "    if json::to_canonical_bytes(&value) != text.as_bytes() {\n",
+        "    if false && json::to_canonical_bytes(&value) != text.as_bytes() {\n",
+    ),
+    (
+        "G65: the client shows a predicate its digest does not name",
+        _M64_CLIENT,
+        "    if hex(&sha2::Sha256::digest(text.as_bytes())) != grant.predicate_sha256.as_str() {\n",
+        "    if false {\n",
+    ),
+)
+STANDING_GRANT_EQUIVALENT = (
+    (
+        "E1: the match's activation equality removed",
+        "the activation fence ends every open grant of another activation in the start's own "
+        "transaction, and an activation changes only at a start; the match already requires the "
+        "run's activation to be the active one, and the database's use trigger requires the "
+        "run's and the grant's to be equal, so no open grant of another activation reaches it",
+    ),
+    (
+        "E2: the load-time life check (`checked`) removed",
+        "the table's CHECK refuses a life of zero or past the cap on every write, and a stored "
+        "grant's life never changes (`standing_grant_fixed`); no row the check could refuse "
+        "can exist in a store the authority opens",
+    ),
+    (
+        "E3: the decode's first canonical-form comparison removed",
+        "the decode ends by rebuilding the predicate from the members it read and comparing that "
+        "canonical encoding with the input, so every input the first comparison refuses -- one "
+        "not in its canonical form -- the last refuses too",
+    ),
+    (
+        "E4: the decode's last (rebuilt) comparison removed",
+        "with the first comparison and the exact member checks before it, an input is canonical "
+        "and has exactly the predicate's members, so the rebuilt encoding is always the input "
+        "itself; the last comparison is the first's second line",
+    ),
+    (
+        "E5: `granted()`'s primary-rule equality removed",
+        "phase one never reads a grant, so the decision taken again with the cover has the same "
+        "primary rule as the first, which is the rule the candidate was matched for; the two "
+        "are equal whenever a candidate exists",
+    ),
+)
+STANDING_GRANT_EVIDENCE_DIR = ROOT / "target" / "m6-4-evidence" / "mutations"
+STANDING_GRANT_RECORD_SCHEMA = "direwolf.m6-4.mutation-review"
+STANDING_GRANT_RECORD_TESTS = (
+    "tests/architecture/test_m6_4_standing_grants.py"
+    "::test_a_cover_and_a_presence_are_made_in_test_builds_alone",
+    "tests/architecture/test_m6_4_standing_grants.py"
+    "::test_a_shipped_build_has_no_verifier_and_spends_nothing",
+)
+
+
+def _standing_grant_record() -> None:
+    """The record tests as a detector (M6.4): BLOCKED, never passed, when
+    they cannot run; KILLED when any fails."""
+    result = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--frozen",
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            *STANDING_GRANT_RECORD_TESTS,
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=C3_STAGE_LIMIT,
+        check=False,
+    )
+    if result.returncode == 0:
+        passed = re.search(r"(\d+) passed", result.stdout)
+        if passed is None or int(passed.group(1)) != len(STANDING_GRANT_RECORD_TESTS):
+            raise TaskError("NOT EXERCISED: the record tests did not all run")
+        return
+    failed = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("FAILED ")]
+    if not failed:
+        raise TaskError(f"BLOCKED: the record tests did not run: {result.stdout[-400:]}")
+    raise TaskError(f"record test failed: {', '.join(failed)}")
+
+
+def _standing_grant_stages() -> tuple[MutationStage, ...]:
+    """The review's detectors, cheapest first: the registry's, schema's and
+    evaluator's unit tests with the grant route tests and the endpoint's;
+    the protocol's; the client's; then the record tests."""
+    return (
+        MutationStage(
+            "grant-authority",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "dwkd-authority",
+                "--lib",
+                "--",
+                "state::grants::",
+                "state::schema::",
+                "policy::grant_tests::",
+                "server::approver::",
+                "state::workload_route::tests::grant::",
+            ),
+        ),
+        MutationStage(
+            "grant-protocol",
+            ("cargo", "test", "--locked", "-p", "dwk-proto", "--lib", "--", "approverp::"),
+        ),
+        MutationStage(
+            "grant-client",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "direwolf-cli",
+                "--bin",
+                "direwolf",
+                "--",
+                "approve::",
+            ),
+        ),
+        MutationStage("grant-record", evidence=_standing_grant_record),
+    )
+
+
+def standing_grant_review(
+    mutations: Sequence[tuple[str, str, str, str]] = STANDING_GRANT_MUTATIONS,
+    *,
+    root: Path | None = None,
+    tests: Callable[..., SuiteRun] = run_tests,
+) -> dict[str, object]:
+    """M6.4's mutation review, as M6.3.1's: see `_finding_review`."""
+    return _finding_review(
+        ("M6.4", "0084", "standing-grant-mutations", STANDING_GRANT_RECORD_SCHEMA),
+        "standing grant",
+        mutations,
+        stages=_standing_grant_stages(),
+        build=(
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "dwk-proto",
+            "-p",
+            "dwkd-authority",
+            "-p",
+            "direwolf-cli",
+        ),
+        directory=STANDING_GRANT_EVIDENCE_DIR if root is None else root,
+        tests=tests,
+    )
+
+
+def task_standing_grant_mutations() -> None:
+    """Weaken each guard of M6.4's standing grants in turn (ADR-0084,
+    Proposed); the tests must catch every one.
+
+    The unmutated baseline must pass first; every file is restored
+    byte-identically whatever happens, and checked; the record is kept in
+    target/m6-4-evidence/mutations/. Linux, local, and never run beside
+    another build.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the route tests need Linux; run it in WSL2")
+    standing_grant_review()
 
 
 # M5d.3 (ADR-0052 §7): a sandboxed `process.exec` that consumes a credential.
@@ -20019,6 +21058,10 @@ TASKS = {
     "approval-hardening-mutations": task_approval_hardening_mutations,
     "authority-shutdown-evidence": task_authority_shutdown_evidence,
     "authority-shutdown-mutations": task_authority_shutdown_mutations,
+    "standing-grant-evidence": task_standing_grant_evidence,
+    "standing-grant-crash-evidence": task_standing_grant_crash_evidence,
+    "standing-grant-separation": task_standing_grant_separation,
+    "standing-grant-mutations": task_standing_grant_mutations,
     "sandbox-neighbour-mutations": task_sandbox_neighbour_mutations,
     "sandbox-secret-evidence": task_sandbox_secret_evidence,
     "sandbox-secret-mutations": task_sandbox_secret_mutations,

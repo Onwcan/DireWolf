@@ -1295,4 +1295,202 @@ mod linux {
         );
         assert!(String::from_utf8_lossy(&verified.stdout).contains("chain intact"));
     }
+    // ---------------------------------------------------------------------
+    // M6.4 (ADR-0084): standing grants across real identities.
+    // ---------------------------------------------------------------------
+
+    fn grant_evidence(case: &str) {
+        evidence(
+            "standing-grant-identities",
+            case,
+            "approver-gate",
+            true,
+            true,
+        );
+    }
+
+    #[test]
+    #[ignore = "needs four OS identities (DW_PEER_AS, DW_APPROVER_AS, DW_OTHER_AS); run by `make approver-operations-evidence`"]
+    fn no_identity_creates_a_standing_grant_and_an_approver_sees_only_its_own() {
+        let (runtime, runtime_uid) = identity("DW_PEER_AS", &[]);
+        let (approver, approver_uid) = identity("DW_APPROVER_AS", &[runtime_uid]);
+        let (other, other_uid) = identity("DW_OTHER_AS", &[runtime_uid, approver_uid]);
+        let fx = Fixture::new("a-grant");
+        traversable_only(fx.dir.path());
+        let staging = TempDir::new("a-grant-client");
+        traversable_only(staging.path());
+        let script = staged_client(&staging);
+        let direwolf = staged_direwolf(&staging);
+        let approver_path = approver_socket(&fx);
+        let mut server = Server::start(&fx.args_for(
+            &[runtime_uid],
+            &[
+                "--approver-socket",
+                &text(&approver_path),
+                "--approver-uid",
+                &approver_uid.to_string(),
+            ],
+        ));
+        let approve = text(&approver_path);
+        let dwkp = text(&fx.socket());
+        let id = "0".repeat(64);
+        let frames = [
+            (
+                "create",
+                hex(&approverp::Request::GrantCreate.encode_frame().unwrap()),
+            ),
+            (
+                "list",
+                hex(&approverp::Request::GrantList.encode_frame().unwrap()),
+            ),
+            (
+                "revoke",
+                hex(&approverp::Request::GrantRevoke {
+                    grant_id: approverp::Digest::new(&id).unwrap(),
+                    predicate_sha256: approverp::Digest::new("1".repeat(64)).unwrap(),
+                }
+                .encode_frame()
+                .unwrap()),
+            ),
+        ];
+
+        // 1-2. The runtime and an unrelated uid: every grant operation refused
+        //      by the uid the kernel reported, none of it read or answered.
+        for (who, user, uid) in [
+            ("runtime", &runtime, runtime_uid),
+            ("other", &other, other_uid),
+        ] {
+            for (name, frame) in &frames {
+                let hello = run_as(user, &script, &["hello", &approve, frame]);
+                closed_unanswered(&hello, uid);
+                grant_evidence(&format!("cross-uid-{who}-cannot-grant-{name}"));
+            }
+        }
+        assert!(
+            fx.events("approver.request_refused").is_empty(),
+            "nothing they sent was read"
+        );
+        // 3. The runtime passing a descriptor with a creation: unread.
+        let passed = run_as(&runtime, &script, &["with-fd", &approve, &frames[0].1]);
+        closed_unanswered(&passed, runtime_uid);
+        grant_evidence("cross-uid-runtime-grant-descriptor-refused");
+
+        // 4. The approver's creation: refused at A1 -- no presence factor --
+        //    and recorded, bounded, as a refusal; never `grant.created`.
+        let talk = run_as(&approver, &script, &["converse", &approve, &frames[0].1]);
+        assert_eq!(
+            approver_reply(&talk, 0),
+            approverp::Response::Refused(approverp::RefusalCode::AssuranceUnavailable)
+        );
+        let refused = await_events(&fx, "approver.request_refused", 1);
+        assert_eq!(refused[0].text("operation"), Some("grant.create"));
+        assert_eq!(refused[0].text("code"), Some("ASSURANCE_UNAVAILABLE"));
+        assert_eq!(
+            refused[0].text("approver"),
+            Some(format!("uid:{approver_uid}").as_str())
+        );
+        grant_evidence("cross-uid-approver-grant-create-refused-a1");
+
+        // 5. A creation that claims A2, a verified presence, a predicate or a
+        //    beneficiary: not this protocol's -- refused unparsed.
+        for extra in [
+            r#""assurance":"A2""#,
+            r#""verified_presence":true"#,
+            r#""presence":"00""#,
+            r#""predicate":"{}""#,
+            r#""beneficiary":"uid:0""#,
+        ] {
+            let claimed = raw_frame(&format!(
+                r#"{{"kind":"grant.create","protocol":1,{extra}}}"#
+            ));
+            let talk = run_as(&approver, &script, &["converse", &approve, &claimed]);
+            assert_eq!(
+                approver_reply(&talk, 0),
+                approverp::Response::Refused(approverp::RefusalCode::MalformedRequest),
+                "{extra}"
+            );
+        }
+        grant_evidence("cross-uid-approver-grant-claims-refused");
+
+        // 6. The approver's listing: its own grants -- none -- and its
+        //    revocation of one that does not exist, judged by the registry.
+        let talk = run_as(&approver, &script, &["converse", &approve, &frames[1].1]);
+        match approver_reply(&talk, 0) {
+            approverp::Response::GrantListed(listed) => {
+                assert_eq!((listed.total.get(), listed.grants.len()), (0, 0));
+            }
+            other => panic!("not a listing: {other:?}"),
+        }
+        grant_evidence("cross-uid-approver-lists-no-grant");
+        let talk = run_as(&approver, &script, &["converse", &approve, &frames[2].1]);
+        assert_eq!(
+            approver_reply(&talk, 0),
+            approverp::Response::Refused(approverp::RefusalCode::UnknownGrant)
+        );
+        grant_evidence("cross-uid-approver-unknown-grant-revocation-refused");
+
+        // 7. The released trusted client, as the approver: `create` asks and
+        //    is refused, creating nothing; `list` shows none.
+        let (code, out) = run_program_as(
+            &approver,
+            &direwolf,
+            &["grant", "create", "--socket", &approve],
+        );
+        assert_eq!(code, Some(1), "{out}");
+        assert!(
+            out.contains("A2") && out.contains("Nothing was created"),
+            "{out}"
+        );
+        let (code, out) = run_program_as(
+            &approver,
+            &direwolf,
+            &["grant", "list", "--socket", &approve],
+        );
+        assert_eq!(code, Some(0), "{out}");
+        assert!(out.contains("0 standing grant(s) you created"), "{out}");
+        grant_evidence("cross-uid-client-grant-create-refused");
+
+        // 8. Grant operations on the runtime's own door: not DWKP, so never
+        //    answered as the approver protocol.
+        for (_, frame) in &frames {
+            let talk = run_as(&runtime, &script, &["converse", &dwkp, frame]);
+            if let Some(Value::Array(replies)) = talk.get("replies") {
+                for index in 0..replies.len() {
+                    let Some(Value::String(hex)) = replies.get(index) else {
+                        continue;
+                    };
+                    let bytes: Vec<u8> = (0..hex.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                        .collect();
+                    assert!(
+                        approverp::Response::decode_frame_body(&bytes[5..]).is_err(),
+                        "the DWKP door answered as the approver endpoint"
+                    );
+                }
+            }
+        }
+        grant_evidence("cross-uid-runtime-no-grant-operation-on-dwkp");
+
+        // Nothing was created, used or revoked; the registry holds no grant;
+        // the chain holds every record.
+        for event in ["grant.created", "grant.used", "grant.revoked"] {
+            assert!(fx.events(event).is_empty(), "{event}");
+        }
+        server.kill();
+        let db = rusqlite::Connection::open(fx.state().join("kernel.db")).unwrap();
+        let grants: i64 = db
+            .query_row("SELECT count(*) FROM standing_grant", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(grants, 0, "no standing grant exists");
+        let verified =
+            super::state_support::output(Command::new(BIN).arg("verify-audit").arg(fx.state()))
+                .expect("verify-audit runs");
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stderr)
+        );
+        assert!(String::from_utf8_lossy(&verified.stdout).contains("chain intact"));
+    }
 }

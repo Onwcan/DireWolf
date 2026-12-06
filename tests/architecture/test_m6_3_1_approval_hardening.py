@@ -140,7 +140,8 @@ def test_the_crash_matrix_holds_the_revocation_and_the_fault() -> None:
     assert by["endpoint-revoke"] == set("AKBCDFG")
     assert by["repetition"] == set("AJBCDFLlG")
     assert by["rate-window"] == set("BC")
-    assert dw.APPROVAL_CRASH_SCHEMA == 16
+    # Schema 17 since M6.4 (ADR-0084, Proposed); 16 is still M6.3.1's.
+    assert dw.APPROVAL_CRASH_SCHEMA == 17
 
 
 # --- the mutation table -----------------------------------------------------
@@ -188,7 +189,8 @@ def test_the_bounds_are_constants_and_the_protocol_is_still_version_one() -> Non
     ):
         assert registry.count(constant) == 1, constant
     schema = _read(STATE / "schema.rs")
-    assert "pub(super) const CURRENT_VERSION: i64 = 16;" in schema
+    assert "pub(super) const SCHEMA_V16: &str" in schema
+    assert "pub(super) const CURRENT_VERSION: i64 = 17;" in schema
     assert "denials         INTEGER NOT NULL CHECK (denials = 3)," in schema
     protocol = _read(REPO_ROOT / "crates" / "dwk-proto" / "src" / "approverp.rs")
     assert "pub const PROTOCOL: u16 = 1;" in protocol
@@ -225,7 +227,7 @@ def test_adr_0082_is_indexed_counted_and_accepted_with_adr_0081() -> None:
     assert "0082-" in accepted
     assert "0081-" in accepted
     readme = _read(REPO_ROOT / "README.md")
-    count = "84 architecture decision records (0000" + chr(0x2013) + "0083)"
+    count = "85 architecture decision records (0000" + chr(0x2013) + "0084)"
     assert count in readme
     report = REPO_ROOT / "docs" / "M6_3_1_APPROVAL_HARDENING.md"
     assert report.is_file()

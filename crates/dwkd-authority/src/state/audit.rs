@@ -316,6 +316,19 @@ pub enum AuditEvent {
     ApprovalRevoked,
     /// An open approval's call was asked again under another binding.
     ApprovalDriftDetected,
+    /// M6.4 (ADR-0084): a standing grant was created -- an A2 act no shipped
+    /// build can perform; only the test builds' presence fixture records one.
+    GrantCreated,
+    /// M6.4: one use of a standing grant was spent, on the intent it names,
+    /// in that intent's transaction. A matched predicate is not a use.
+    GrantUsed,
+    /// M6.4: a standing grant was revoked by its grantor.
+    GrantRevoked,
+    /// M6.4: a standing grant was observed past its life and ended.
+    GrantExpired,
+    /// M6.4: a start activated another policy, mode, flag set or ceiling, and
+    /// a standing grant of the earlier activation ended, never to reopen.
+    GrantPolicyInvalidated,
     /// The effective start-up posture of a served incarnation: each control's
     /// condition and the acknowledgement that reduced it (F-03).
     AuthorityPosture,
@@ -323,7 +336,7 @@ pub enum AuditEvent {
 
 impl AuditEvent {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 84] = [
+    pub const ALL: [Self; 89] = [
         Self::StoreCreated,
         Self::StoreOpened,
         Self::PolicyInstalled,
@@ -407,6 +420,11 @@ impl AuditEvent {
         Self::ApprovalUsed,
         Self::ApprovalRevoked,
         Self::ApprovalDriftDetected,
+        Self::GrantCreated,
+        Self::GrantUsed,
+        Self::GrantRevoked,
+        Self::GrantExpired,
+        Self::GrantPolicyInvalidated,
         Self::AuthorityPosture,
     ];
 
@@ -497,6 +515,11 @@ impl AuditEvent {
             Self::ApprovalUsed => "approval.used",
             Self::ApprovalRevoked => "approval.revoked",
             Self::ApprovalDriftDetected => "approval.drift_detected",
+            Self::GrantCreated => "grant.created",
+            Self::GrantUsed => "grant.used",
+            Self::GrantRevoked => "grant.revoked",
+            Self::GrantExpired => "grant.expired",
+            Self::GrantPolicyInvalidated => "grant.policy_invalidated",
             Self::AuthorityPosture => "authority.posture",
         }
     }

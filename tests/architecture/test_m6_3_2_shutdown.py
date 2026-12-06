@@ -315,16 +315,19 @@ def test_adr_0083_is_accepted_indexed_counted_and_its_digest_recorded() -> None:
         == 1
     )
     readme = _read(REPO_ROOT / "README.md")
-    assert "84 architecture decision records (0000" + chr(0x2013) + "0083)" in readme
+    assert "85 architecture decision records (0000" + chr(0x2013) + "0084)" in readme
 
 
 def test_the_m6_3_closeout_names_every_case_and_keeps_the_review_deferred() -> None:
     """The closeout's hosted table is the evidence contract: every case at its
-    level and with its stop, none more. Its history stays as it happened. Its
-    last follow-up is the current state: CI #242's every job passed, the
+    level and with its stop, none more. Its history stays as it happened:
+    the CI #242 follow-up records the closure -- every job passed, the
     independent review deferred by the sole maintainer's decision and not
-    performed, the closure qualified, never compliant or complete, and
-    nothing of M6.4 enabled."""
+    performed, the closure qualified, never compliant or complete, M6.4 not
+    started -- and keeps its words after later follow-ups. The last
+    follow-up is the current state: the closeout commit's own run (CI #243)
+    passed, the closure is unchanged, and M6.4 has started with nothing of it
+    enabled."""
     closeout = _read(REPO_ROOT / "docs" / "M6_3_FORMAL_CLOSEOUT.md")
     rows = re.findall(
         r"^\| `([a-z0-9-]+)` \| (component|in-process|real-process) \| "
@@ -342,8 +345,8 @@ def test_the_m6_3_closeout_names_every_case_and_keeps_the_review_deferred() -> N
         "BACKPRESSURE ORIGINAL ROOT CAUSE: NOT ESTABLISHED",
     ):
         assert words in closeout, words
-    current = closeout[closeout.rindex("\n## Follow-up, ") :]
-    assert current.startswith("\n## Follow-up, 2026-12-05: CI #242, and M6.3 closed\n")
+    closed_at = closeout.index("\n## Follow-up, 2026-12-05: CI #242, and M6.3 closed\n")
+    closed = closeout[closed_at : closeout.index("\n## Follow-up, ", closed_at + 1)]
     for words in (
         "BASELINE REVISION: 4a938a8e30ca010a9eb9480c91522234703469e8",
         "CI #242: PASS (33/33)",
@@ -364,11 +367,25 @@ def test_the_m6_3_closeout_names_every_case_and_keeps_the_review_deferred() -> N
         "RUNTIME SELF-APPROVAL ENABLED: NO",
         "c04121c85c4e9977a3abeb2a8b41339ef68f8856",
     ):
-        assert words in current, words
-    flat = " ".join(current.split())
+        assert words in closed, words
+    flat = " ".join(closed.split())
     assert "The independent human review has not been performed" in flat
     assert "an exemption for any later change" in flat
-    assert "INDEPENDENT HUMAN REVIEW: PENDING" not in current
+    current = closeout[closeout.rindex("\n## Follow-up, ") :]
+    assert current.startswith(
+        "\n## Follow-up, 2026-12-06: CI #243, the closeout commit's own run\n"
+    )
+    for words in (
+        "52270e57df363abf723de575db6742a23b859473",
+        "FINAL CLOSEOUT COMMIT HOSTED CI: PASSED (CI #243, 33 of 33; CodeQL #57, 4 of 4)",
+        "M6.3 FORMAL CLOSEOUT: CLOSED BY OWNER DECISION; INDEPENDENT REVIEW DEFERRED",
+        "INDEPENDENT HUMAN REVIEW: DEFERRED BY SOLE-MAINTAINER DECISION; NOT PERFORMED",
+        "STANDING GRANTS ENABLED: NO",
+        "A2 PRESENCE FACTOR ENABLED: NO",
+    ):
+        assert words in current, words
+    for section in (closed, current):
+        assert "INDEPENDENT HUMAN REVIEW: PENDING" not in section
     for claim in ("COMPLETE", "PERFORMED", "DONE", "PASS", "RECORDED", "SATISFIED"):
         assert f"INDEPENDENT HUMAN REVIEW: {claim}" not in closeout, claim
     for claim in ("COMPLETE", "CLOSED\n", "CLOSED (", "COMPLIANT"):

@@ -25,16 +25,20 @@
 //!
 //! # Two things a caller may never state
 //!
-//! [`StandingGrantState`] has one variant, and [`PolicyContext`] has no
-//! `would_require_approval` field at all. Both absences are explained where
-//! they are — they are the two ways an unattended denial could be talked out
-//! of firing.
+//! [`StandingGrantState`] has no value a caller can make that says a grant
+//! is held -- its positive variant's payload has no constructor outside the
+//! authority's test builds (M6.4, ADR-0084, Proposed) -- and
+//! [`PolicyContext`] has no `would_require_approval` field at all. Both are
+//! explained where they are — they are the two ways an unattended denial
+//! could be talked out of firing.
 //!
 //! [ADR-0028]: ../../../../../docs/adr/0028-policy-input-ownership.md
 
 use core::fmt;
 use std::collections::BTreeMap;
 
+use super::RuleId;
+use super::action::CanonicalAction;
 use super::value::RulePath;
 use crate::capability::{CanonicalPath, PrivacyClass};
 
@@ -158,46 +162,106 @@ impl fmt::Display for TaintLevel {
 
 /// Whether a standing grant covers this action.
 ///
-/// **One variant, and that is the security property.** `unless.standing_grant`
-/// is part of the policy format, so the loader parses it; but the approval
-/// registry, the grant predicate and the `require_untainted_run` condition are
-/// all M6 ([`APPROVALS.md`] §4). Through M5 there is nothing that could hold a
-/// grant, and there is therefore no value a caller can construct that says one
-/// exists.
+/// **No caller can say a grant is held, and that is the security property.**
+/// `unless.standing_grant` suppresses `deny-approval-needed-when-unattended`
+/// -- every shipped pack's postcondition -- so a value a caller could set
+/// would be the unattended bypass written out in full: a compromised or
+/// merely buggy caller sets `standing_grant: true` and an unattended run is
+/// asked nothing. Through M6.3 the type had one variant, `Unavailable`, and
+/// no value at all said a grant existed ([ADR-0038]).
 ///
-/// The alternative — a `bool` on the context — is the unattended bypass
-/// written out in full: a compromised or merely buggy caller sets
-/// `standing_grant: true` and `deny-approval-needed-when-unattended` stops
-/// firing. A single-variant enum makes that unrepresentable rather than
-/// merely wrong.
+/// M6.4 ([ADR-0084], Proposed) adds the first real one, [`Self::Covered`],
+/// and keeps the property by its payload: a [`GrantCover`] names the one
+/// canonical action and the one primary rule the registry matched a grant
+/// for, has no public field, no `Default`, no conversion and no
+/// deserialisation, and **its one constructor is compiled into the
+/// authority's test builds only**. A creation of a standing grant is an A2
+/// act (ADR-0078 §1) that no build can perform, so a shipped authority has
+/// no value of this variant to make. And even a cover is read only in
+/// phase two, for its own action and rule ([`Self::covers`]): it can keep a
+/// postcondition from narrowing `REQUIRE_APPROVAL`, never widen anything.
 ///
-/// M6 adds the variants. Every `match` on this type will stop compiling that
-/// day, which is the intended way to find every site that has to decide what a
-/// real grant means.
-///
-/// [`APPROVALS.md`]: ../../../../../docs/APPROVALS.md
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// [ADR-0038]: ../../../../../docs/adr/0038-policy-evaluation-phases-and-composition.md
+/// [ADR-0084]: ../../../../../docs/adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StandingGrantState {
-    /// No approval registry exists, so no grant can be held. Never satisfies
-    /// `unless.standing_grant`.
+    /// No grant is held. Never satisfies `unless.standing_grant`.
     Unavailable,
+    /// The approval registry matched a standing grant to one action, for one
+    /// primary rule, every guard of the grant read in the launch's own
+    /// transaction (M6.4). Made in the authority's test builds only.
+    Covered(Box<GrantCover>),
 }
 
 impl StandingGrantState {
-    /// Whether a grant covers the action, which through M5 is never.
+    /// Whether a grant covers **this** action for **this** primary rule:
+    /// never for [`Self::Unavailable`], and for a cover only when both are
+    /// the ones it was matched for. The one question a postcondition's
+    /// `unless.standing_grant` asks.
     #[must_use]
-    pub const fn is_held(self) -> bool {
+    pub fn covers(&self, action: &CanonicalAction, primary: &RuleId) -> bool {
         match self {
             Self::Unavailable => false,
+            Self::Covered(cover) => cover.action == *action && cover.rule == *primary,
         }
+    }
+
+    /// Whether any cover is held at all, for whatever action: what a record
+    /// or a test may report, never what a predicate reads.
+    #[must_use]
+    pub const fn is_held(&self) -> bool {
+        matches!(self, Self::Covered(_))
     }
 }
 
 impl fmt::Display for StandingGrantState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unavailable => f.write_str("unavailable until M6"),
+            Self::Unavailable => f.write_str("no standing grant"),
+            Self::Covered(cover) => write!(f, "standing grant {}", cover.grant),
         }
+    }
+}
+
+/// What the approval registry matched one standing grant to: the canonical
+/// action and the primary rule, and the grant's id for the record.
+///
+/// **Not a token.** It carries no authority of its own: it only lets phase
+/// two read `unless.standing_grant` as `true` for the action and rule it
+/// names, and the launch it was made for still runs only if the grant's use
+/// is written with its intent (ADR-0084 §10). Its fields are private and its
+/// one constructor, [`GrantCover::from_verified_grant`], exists in the
+/// authority's test builds alone (TX078): a shipped build cannot make one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantCover {
+    action: CanonicalAction,
+    rule: RuleId,
+    grant: String,
+}
+
+impl GrantCover {
+    /// A cover for `action` and the primary rule `rule`, from the grant
+    /// `grant` the registry matched under every guard. **Test builds only**
+    /// (M6.4, ADR-0084 §11): no presence factor exists, so no shipped build
+    /// has a grant whose creation it could verify, and none compiles this.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn from_verified_grant(
+        action: CanonicalAction,
+        rule: RuleId,
+        grant: String,
+    ) -> Self {
+        Self {
+            action,
+            rule,
+            grant,
+        }
+    }
+
+    /// The grant's id, for the record.
+    #[must_use]
+    pub fn grant(&self) -> &str {
+        &self.grant
     }
 }
 
@@ -560,7 +624,9 @@ impl PolicyContext {
     /// direction, so that a caller which forgets to narrow something has not
     /// thereby widened it.
     ///
-    /// [`StandingGrantState`] is not a parameter. It has one value.
+    /// [`StandingGrantState`] is not a parameter: a context starts with no
+    /// grant, and only [`Self::with_standing_grant`] -- test builds only --
+    /// sets one.
     #[must_use]
     pub fn new(origin: Origin, taint: TaintLevel) -> Self {
         Self {
@@ -594,6 +660,15 @@ impl PolicyContext {
         self
     }
 
+    /// The same context holding the registry's cover for one action (M6.4,
+    /// ADR-0084 §11). **Test builds only**, as the cover's constructor is.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_standing_grant(mut self, cover: GrantCover) -> Self {
+        self.standing_grant = StandingGrantState::Covered(Box::new(cover));
+        self
+    }
+
     /// The same context with its taint raised to at least `at_least` --
     /// never lowered: the more restrictive of the two (F-17, a workload's
     /// decision once its workspace may hold what an origin sent).
@@ -621,10 +696,11 @@ impl PolicyContext {
         self.privacy
     }
 
-    /// Whether a standing grant is held, which through M5 is never.
+    /// The standing grant held for this context's decision: in a shipped
+    /// build, always [`StandingGrantState::Unavailable`].
     #[must_use]
-    pub const fn standing_grant(&self) -> StandingGrantState {
-        self.standing_grant
+    pub const fn standing_grant(&self) -> &StandingGrantState {
+        &self.standing_grant
     }
 
     /// The operator's configuration flags.
@@ -642,9 +718,11 @@ impl PolicyContext {
 
 #[cfg(test)]
 mod tests {
+    use super::super::RuleId;
+    use super::super::testing::{executable_capability, sandboxed};
     use super::{
-        ConfigFlags, ConfigKey, Origin, PathAnchor, PathAnchors, PolicyContext, StandingGrantState,
-        TaintLevel,
+        ConfigFlags, ConfigKey, GrantCover, Origin, PathAnchor, PathAnchors, PolicyContext,
+        StandingGrantState, TaintLevel,
     };
     use crate::capability::PrivacyClass;
 
@@ -705,12 +783,45 @@ mod tests {
 
     #[test]
     fn a_standing_grant_is_never_held_and_has_no_other_value() {
+        // M6.4 (ADR-0084 §11): `Unavailable` covers nothing, for any action
+        // or rule; a fresh context holds it; and a cover -- whose constructor
+        // only test builds compile -- covers its own action and its own
+        // primary rule, and nothing else.
+        let exec = sandboxed(executable_capability(
+            "process.exec",
+            &["usr", "bin", "ruff"],
+            7,
+        ));
+        let other = sandboxed(executable_capability(
+            "process.exec",
+            &["usr", "bin", "ruff"],
+            8,
+        ));
+        let (Some(rule), Some(other_rule)) = (
+            RuleId::new("approve-novel-exec"),
+            RuleId::new("approve-reinterpreting-argv"),
+        ) else {
+            unreachable!("two well-formed rule ids")
+        };
         assert!(!StandingGrantState::Unavailable.is_held());
-        // The type has exactly one inhabitant, so there is no value a caller
-        // could pass that claims a grant exists. If this stops compiling, M6
-        // has arrived and every `unless.standing_grant` site needs revisiting.
-        let states = [StandingGrantState::Unavailable];
-        assert!(states.iter().all(|s| !s.is_held()));
+        assert!(!StandingGrantState::Unavailable.covers(&exec, &rule));
+        let fresh = PolicyContext::new(Origin::Scheduled, TaintLevel::None);
+        assert_eq!(fresh.standing_grant(), &StandingGrantState::Unavailable);
+
+        let cover = GrantCover::from_verified_grant(exec.clone(), rule.clone(), "g".to_owned());
+        assert_eq!(cover.grant(), "g");
+        let held = fresh.with_standing_grant(cover);
+        let state = held.standing_grant();
+        assert!(state.is_held());
+        assert!(state.covers(&exec, &rule));
+        assert!(!state.covers(&other, &rule), "another executable's digest");
+        assert!(!state.covers(&exec, &other_rule), "another rule");
+        let on_host = super::super::testing::on_host(executable_capability(
+            "process.exec",
+            &["usr", "bin", "ruff"],
+            7,
+        ));
+        assert!(!state.covers(&on_host, &rule), "another environment");
     }
 
     #[test]

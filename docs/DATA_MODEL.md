@@ -129,6 +129,8 @@ Append-only. `seq` is per-run and gapless. **Unknown schemas are retained verbat
 ### Approval / StandingGrant *(kernel)*
 See [APPROVALS.md](APPROVALS.md). Never deleted, only revoked or expired — an approval history that can be pruned is an audit trail that can be laundered.
 
+*As built (M6.4, [ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), Proposed):* store schema 17's `standing_grant` and `standing_grant_use`. A grant is never deleted and ends once -- `EXHAUSTED`, `EXPIRED`, `REVOKED` or `POLICY_INVALIDATED` -- and its `uses` are its use rows, each written in its launch's intent transaction. There is no `agent_id`: a grant binds the beneficiary principal, the agent profile revision, the workspace, the rule and the policy activation. The migration grants nothing: both tables start empty.
+
 ### CapabilityToken *(kernel)*
 See [CAPABILITIES.md](CAPABILITIES.md) §4. Deleted on run termination; the *grant record* (what was minted, to whom, derived from what) persists.
 

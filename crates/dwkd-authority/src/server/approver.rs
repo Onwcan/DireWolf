@@ -318,16 +318,21 @@ const fn operation(request: &Request) -> ApproverKind {
         Request::Show(_) => ApproverKind::Show,
         Request::Decide { .. } => ApproverKind::Decide,
         Request::Revoke { .. } => ApproverKind::Revoke,
+        Request::GrantList => ApproverKind::GrantList,
+        Request::GrantCreate => ApproverKind::GrantCreate,
+        Request::GrantRevoke { .. } => ApproverKind::GrantRevoke,
     }
 }
 
-/// The request id a decoded request names, as bytes.
+/// The request id -- or (M6.4) the grant id -- a decoded request names, as
+/// bytes.
 fn named(request: &Request) -> Option<[u8; 32]> {
     let id = match request {
-        Request::List => return None,
+        Request::List | Request::GrantList | Request::GrantCreate => return None,
         Request::Show(id)
         | Request::Decide { request_id: id, .. }
         | Request::Revoke { request_id: id, .. } => id.as_str(),
+        Request::GrantRevoke { grant_id, .. } => grant_id.as_str(),
     };
     let mut out = [0u8; 32];
     for (slot, pair) in out.iter_mut().zip(id.as_bytes().chunks(2)) {

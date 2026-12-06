@@ -2038,6 +2038,12 @@ mod binding;
 #[path = "approval_route_tests.rs"]
 mod approval;
 
+/// M6.4 (ADR-0084, Proposed): standing grants through the real route, with
+/// the test builds' presence fixture -- creation, use with the intent, the
+/// limits, the fence, the grantor's revocation, and the crash children.
+#[path = "grant_route_tests.rs"]
+mod grant;
+
 /// M6.3.2 (ADR-0083, ADR-0052 §8): a launch still running when the server
 /// stops in order is dropped by the worker -- never waited for, never
 /// started again, its connection answered "stopped" -- and is `UNKNOWN` at

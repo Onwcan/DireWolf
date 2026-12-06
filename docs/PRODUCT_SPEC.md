@@ -103,9 +103,10 @@ $ direwolf run authority run_01J8...
   Budget  $0.31 / $5.00 · 6/50 calls · 2m14s / 30m
 ```
 
-**As built (2026-11-28).** None of the commands above exists yet: `direwolf` has
-`--version`, `doctor`, `models` and `approve` (M6.3's approver client, which lists,
-shows and decides approval requests), and the agent, its chat, the rest of its
+**As built (2026-12-06).** None of the commands above exists yet: `direwolf` has
+`--version`, `doctor`, `models`, `approve` (M6.3's approver client, which lists,
+shows and decides approval requests) and `grant` (M6.4's, which lists and revokes
+an approver's standing grants and is refused any creation), and the agent, its chat, the rest of its
 approvals and its budgets are M6 to M17. What runs is the authority plane, `dwkd-authority serve`
 and `dwkd-broker serve`, which a DWKP client addresses directly
 ([OPERATIONS.md](OPERATIONS.md)).

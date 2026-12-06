@@ -1072,6 +1072,51 @@ def test_the_fatigue_bounds_are_the_registrys_own(violation_rules: list[str]) ->
     }
 
 
+def test_only_the_registry_writes_standing_grants(violation_rules: list[str]) -> None:
+    """M6.4 (ADR-0084): a grant reopened, and a use refunded, outside the
+    registry are caught; the comment naming the write is not."""
+    rule = "TX077-only-the-registry-writes-standing-grants"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/grant_shortcut.rs", 4),
+        ("crates/dwkd-authority/src/state/grant_shortcut.rs", 5),
+    }
+
+
+def test_a_grant_cover_is_made_in_test_builds_alone(violation_rules: list[str]) -> None:
+    """M6.4 (ADR-0084): a cover made, and a context said to hold one, in the
+    server are caught; the comment naming the constructor is not."""
+    rule = "TX078-a-grant-cover-is-made-in-test-builds-alone"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/server/grant_cover.rs", 4),
+        ("crates/dwkd-authority/src/server/grant_cover.rs", 5),
+    }
+
+
+def test_no_presence_is_verified_outside_the_test_fixture(violation_rules: list[str]) -> None:
+    """M6.4 (ADR-0084): a creation vouched for outside the test-only fixture
+    is caught; the comment naming the fixture is not."""
+    rule = "TX079-no-presence-is-verified-outside-the-test-fixture"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/presence_claim.rs", 4),
+    }
+
+
+def test_only_the_approver_protocol_reaches_a_grant_operation(
+    violation_rules: list[str],
+) -> None:
+    """M6.4 (ADR-0084): the server revoking a grant past the registry, and the
+    runtime asking for one itself, are caught; the comment is not."""
+    rule = "TX080-only-the-approver-protocol-reaches-a-grant-operation"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/server/grant_revoke_shortcut.rs", 4),
+        ("runtime/src/direwolf/grant_request.py", 3),
+    }
+
+
 def test_the_server_seam_is_named_only_by_the_server(violation_rules: list[str]) -> None:
     """M5d.2 (ADR-0052 §17): `serve_authority` and `Served::operate` -- the
     evidence's door -- are named by the server module alone; the CLI fixture
@@ -1336,6 +1381,10 @@ def test_the_required_boundary_rules_are_all_declared() -> None:
         "TX074-the-fatigue-bounds-are-the-registrys-own",
         "TX075-the-operator-stop-is-taken-in-one-place",
         "TX076-the-signal-thread-touches-no-authority-state",
+        "TX077-only-the-registry-writes-standing-grants",
+        "TX078-a-grant-cover-is-made-in-test-builds-alone",
+        "TX079-no-presence-is-verified-outside-the-test-fixture",
+        "TX080-only-the-approver-protocol-reaches-a-grant-operation",
         "DEP001-no-agent-framework-dependency",
         "DEP002-runtime-has-no-transport-dependency",
         "RS001-authority-depends-on-nothing-in-tree",

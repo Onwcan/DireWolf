@@ -23,7 +23,7 @@
 //! asks the kernel who connected before it reads a byte, and no runtime is an
 //! approver.
 //!
-//! # Four operations, and no other
+//! # Seven operations, and no other
 //!
 //! * `approver.list` -- the requests that wait for a decision, oldest first,
 //!   at most [`MAX_LISTED`] of them, and how many wait in all.
@@ -38,6 +38,16 @@
 //!   approval's id and the binding hash: only its grantor, once, and only
 //!   while it is open. An attenuation: it removes authority and never makes
 //!   any.
+//! * `grant.list` (M6.4, ADR-0084, Proposed) -- the standing grants this
+//!   approver created, oldest first, at most [`MAX_GRANTS_LISTED`], and how
+//!   many in all; each with its predicate's canonical text and digest.
+//! * `grant.revoke` (M6.4) -- end a standing grant, naming its id and
+//!   echoing its predicate's digest: only its grantor, once, while it is
+//!   open. An attenuation, as `approver.revoke` is.
+//! * `grant.create` (M6.4) -- carries nothing but its kind and protocol,
+//!   and is always refused `ASSURANCE_UNAVAILABLE`: creating a standing
+//!   grant is an A2 act (ADR-0078 §1), no presence factor exists, and a
+//!   creation format belongs with the factor that will verify it.
 //!
 //! There is no field for an approver, a revoker, an assurance level, a
 //! scope, a life, a use count, a grant, a policy or anything else a decision
@@ -53,6 +63,12 @@
 //! revocation is answered `approver.revoked` or with the four codes added
 //! for it (`NOT_GRANTED`, `APPROVAL_MISMATCH`, `NOT_GRANTOR`,
 //! `NOT_REVOCABLE`), so a client that predates it never receives one.
+//!
+//! The three grant operations joined version 1 the same way (M6.4): every
+//! earlier message keeps its bytes and its meaning, an authority that
+//! predates them refuses each `MALFORMED_REQUEST`, and only they are
+//! answered `grant.listed`, `grant.revoked` or with the two codes added for
+//! them (`UNKNOWN_GRANT`, `PREDICATE_MISMATCH`).
 //!
 //! This module is wire types and nothing else: no socket, no file, no
 //! decision. The authority and the client do the I/O.
@@ -84,6 +100,25 @@ pub const MAX_RESPONSE_BODY: usize = crate::limits::MAX_FRAME_BODY;
 /// The most requests one listing names. More may wait: the listing says how
 /// many in all.
 pub const MAX_LISTED: usize = 64;
+
+/// The most standing grants one `grant.listed` names (M6.4). More may
+/// exist: the listing says how many in all.
+pub const MAX_GRANTS_LISTED: usize = 16;
+
+/// The largest canonical predicate a standing grant holds, in bytes
+/// (ADR-0084 §3): the authority refuses a larger one, and so does its
+/// store.
+pub const MAX_PREDICATE_BYTES: usize = 16 * 1024;
+
+/// The longest life a standing grant has, in milliseconds of the registry
+/// clock: 90 periods of 86 400 000 ms (ADR-0084 §6). A listing naming a
+/// longer one is refused.
+pub const MAX_GRANT_LIFE_MS: u64 = 7_776_000_000;
+
+// A full listing fits a response: each predicate's text escaped once more
+// at most doubles (canonical JSON holds no raw control character), and the
+// rest of a summary is far below 4 KiB.
+const _: () = assert!(MAX_GRANTS_LISTED * (2 * MAX_PREDICATE_BYTES + 4096) < MAX_RESPONSE_BODY);
 
 /// The largest canonical binding text a request carries, in bytes. A
 /// binding's argv is at most [`crate::limits::MAX_PROCESS_ARGV_BYTES`], which
@@ -120,6 +155,17 @@ wire_enum! {
         Revoked = "approver.revoked",
         /// A request refused, with why.
         Refused = "approver.refused",
+        /// List the standing grants this approver created (M6.4).
+        GrantList = "grant.list",
+        /// Create a standing grant: always refused, no presence factor
+        /// existing (M6.4).
+        GrantCreate = "grant.create",
+        /// Revoke a standing grant (M6.4).
+        GrantRevoke = "grant.revoke",
+        /// The standing grants (M6.4).
+        GrantListed = "grant.listed",
+        /// A standing grant, revoked (M6.4).
+        GrantRevoked = "grant.revoked",
     }
 }
 
@@ -335,6 +381,10 @@ wire_enum! {
         /// M6.3.1: the approval has already ended -- exhausted, expired or
         /// revoked; it ends once.
         NotRevocable = "NOT_REVOCABLE",
+        /// M6.4: no such standing grant.
+        UnknownGrant = "UNKNOWN_GRANT",
+        /// M6.4: the echoed predicate digest is not the grant's.
+        PredicateMismatch = "PREDICATE_MISMATCH",
     }
 }
 
@@ -567,6 +617,221 @@ wire_struct! {
     }
 }
 
+wire_int! {
+    /// An agent profile's revision (M6.4).
+    Revision(u64), min = 1, max = 9_007_199_254_740_991
+}
+
+wire_int! {
+    /// How many standing grants a listing stands for (M6.4).
+    GrantCount(u16), min = 0, max = 65_535
+}
+
+fn valid_predicate(s: &str) -> bool {
+    !s.is_empty() && s.len() <= MAX_PREDICATE_BYTES
+}
+
+wire_text! {
+    /// A standing grant's canonical predicate (ADR-0084 §3), exactly the bytes
+    /// the authority stored and hashed: RFC 8785 JSON, as text. The client
+    /// parses it strictly, re-canonicalises it and hashes it; it never builds
+    /// one.
+    PredicateText,
+    max_chars = MAX_PREDICATE_BYTES,
+    pattern = None,
+    format = None,
+    validate = valid_predicate
+}
+
+wire_enum! {
+    /// Where a standing grant stands (M6.4, ADR-0084 §9).
+    GrantState {
+        /// Usable while every guard holds -- which, in a build with no
+        /// presence verifier, is never.
+        Open = "OPEN",
+        /// Its last use was spent.
+        Exhausted = "EXHAUSTED",
+        /// Its life passed.
+        Expired = "EXPIRED",
+        /// Its grantor revoked it.
+        Revoked = "REVOKED",
+        /// Another policy, mode, flag set or ceiling was activated.
+        PolicyInvalidated = "POLICY_INVALIDATED",
+    }
+}
+
+wire_enum! {
+    /// The most a run may have taken in for a standing grant to apply
+    /// (ADR-0084 §7). There is no spelling for `EXTERNAL_UNTRUSTED`.
+    TaintCeiling {
+        /// Operator input and system-trusted content only.
+        None = "NONE",
+        /// Workspace content as well.
+        LocalUnverified = "LOCAL_UNVERIFIED",
+    }
+}
+
+wire_enum! {
+    /// Whether a standing grant's activation is the active one (ADR-0084 §8).
+    PolicyStatus {
+        /// It is.
+        Current = "CURRENT",
+        /// It is not: another activation came after it.
+        Fenced = "FENCED",
+    }
+}
+
+wire_struct! {
+    /// List the standing grants this approver created (M6.4).
+    GrantListRequest: reject {
+        /// Always `grant.list`.
+        required kind: ApproverKind,
+        /// The protocol version.
+        required protocol: ApproverProtocol,
+    }
+}
+
+wire_struct! {
+    /// Create a standing grant (M6.4): no member beyond its kind and
+    /// protocol -- no predicate, life, limit, beneficiary or level -- and
+    /// always refused `ASSURANCE_UNAVAILABLE` (ADR-0084 §13).
+    GrantCreateRequest: reject {
+        /// Always `grant.create`.
+        required kind: ApproverKind,
+        /// The protocol version.
+        required protocol: ApproverProtocol,
+    }
+}
+
+wire_struct! {
+    /// Revoke a standing grant (M6.4): its id, and its predicate's digest as
+    /// the client showed it. Nothing else -- no revoker, no level, no reason.
+    GrantRevokeRequest: reject {
+        /// Always `grant.revoke`.
+        required kind: ApproverKind,
+        /// The protocol version.
+        required protocol: ApproverProtocol,
+        /// The grant.
+        required grant_id: Digest,
+        /// Its predicate's digest, as shown.
+        required predicate_sha256: Digest,
+    }
+}
+
+wire_struct! {
+    /// One standing grant, as the authority stored it (M6.4). Every field is
+    /// the authority's; `usable` says whether this authority could honour it
+    /// now -- never, without a presence verifier.
+    GrantSummary: reject {
+        /// The grant.
+        required grant_id: Digest,
+        /// Whose runs it is for.
+        required beneficiary: Principal,
+        /// Who created it, as the kernel reported them.
+        required granted_by: Principal,
+        /// The channel it arrived on.
+        required channel: Channel,
+        /// The level its creation was verified at.
+        required assurance: Assurance,
+        /// The agent profile it is bound to.
+        required agent_profile: Label,
+        /// That profile's revision.
+        required agent_profile_revision: Revision,
+        /// The workspace it is bound to.
+        required workspace_id: Label,
+        /// The rule whose approval it answers.
+        required rule_id: Label,
+        /// Its scope kind.
+        required scope: Label,
+        /// Its predicate's schema.
+        required predicate_schema: Label,
+        /// Its predicate's digest: what a revocation echoes.
+        required predicate_sha256: Digest,
+        /// Its canonical predicate, as hashed.
+        required predicate: PredicateText,
+        /// The most a run may have taken in.
+        required max_taint: TaintCeiling,
+        /// Whether it needs an interactive run.
+        required interactive_only: bool,
+        /// When it was created, on the registry clock.
+        required created_ms: Millis,
+        /// When its life ends.
+        required not_after_ms: Millis,
+        /// Its total use limit, if it has one.
+        optional max_uses_total: Uses,
+        /// Its daily use limit, if it has one.
+        optional max_uses_per_day: Uses,
+        /// Uses spent.
+        required uses: Uses,
+        /// Uses spent in the registry clock's current day.
+        required uses_today: Uses,
+        /// Where it stands.
+        required state: GrantState,
+        /// Whether its activation is the active one.
+        required policy: PolicyStatus,
+        /// Whether this authority could honour it now.
+        required usable: bool,
+    }
+}
+
+/// At most [`MAX_GRANTS_LISTED`] standing grants.
+pub type GrantSummaries = BoundedList<GrantSummary, MAX_GRANTS_LISTED>;
+
+wire_struct! {
+    /// The standing grants this approver created, oldest first (M6.4).
+    GrantListed: reject {
+        /// Always `grant.listed`.
+        required kind: ApproverKind,
+        /// The protocol version.
+        required protocol: ApproverProtocol,
+        /// How many this approver created in all; more than are listed if
+        /// over [`MAX_GRANTS_LISTED`].
+        required total: GrantCount,
+        /// The oldest of them.
+        required grants: GrantSummaries,
+        /// The authority's registry clock when it listed them.
+        required now_ms: Millis,
+    }
+}
+
+wire_struct! {
+    /// A standing grant revoked (M6.4): it can never be used again; the uses
+    /// already spent stand.
+    GrantRevoked: reject {
+        /// Always `grant.revoked`.
+        required kind: ApproverKind,
+        /// The protocol version.
+        required protocol: ApproverProtocol,
+        /// The grant revoked.
+        required grant_id: Digest,
+        /// Uses spent before the revocation: they stand.
+        required uses: Uses,
+    }
+}
+
+/// Whether one listed grant is consistent: a life within the cap, its counts
+/// within its limits, and `usable` only for an open grant of the active
+/// policy.
+fn consistent(grant: &GrantSummary) -> bool {
+    let life = grant
+        .not_after_ms
+        .get()
+        .checked_sub(grant.created_ms.get())
+        .filter(|life| *life > 0 && *life <= MAX_GRANT_LIFE_MS);
+    let total = grant.max_uses_total.map(Uses::get);
+    let day = grant.max_uses_per_day.map(Uses::get);
+    life.is_some()
+        && total.is_none_or(|total| (1..=10_000).contains(&total) && grant.uses.get() <= total)
+        && day.is_none_or(|day| (1..=1_000).contains(&day) && grant.uses_today.get() <= day)
+        && total.zip(day).is_none_or(|(total, day)| day <= total)
+        && grant.uses_today.get() <= grant.uses.get()
+        && (grant.state != GrantState::Exhausted || total == Some(grant.uses.get()))
+        && (!grant.usable
+            || (grant.state == GrantState::Open && grant.policy == PolicyStatus::Current))
+        && grant.assurance == Assurance::A2
+        && grant.beneficiary != grant.granted_by
+}
+
 /// A request a client sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -592,6 +857,17 @@ pub enum Request {
         /// Its binding hash, echoed.
         binding_sha256: Digest,
     },
+    /// `grant.list` (M6.4).
+    GrantList,
+    /// `grant.create` (M6.4): always refused.
+    GrantCreate,
+    /// `grant.revoke` (M6.4).
+    GrantRevoke {
+        /// The grant.
+        grant_id: Digest,
+        /// Its predicate's digest, echoed.
+        predicate_sha256: Digest,
+    },
 }
 
 /// A response the authority sends.
@@ -605,6 +881,10 @@ pub enum Response {
     Decided(Decided),
     /// `approver.revoked` (M6.3.1).
     Revoked(Revoked),
+    /// `grant.listed` (M6.4).
+    GrantListed(GrantListed),
+    /// `grant.revoked` (M6.4).
+    GrantRevoked(GrantRevoked),
     /// `approver.refused`.
     Refused(RefusalCode),
 }
@@ -722,6 +1002,21 @@ impl Request {
                     binding_sha256: revoke.binding_sha256,
                 })
             }
+            ApproverKind::GrantList => {
+                GrantListRequest::decode(value, cx).map_err(Malformed::Refused)?;
+                Ok(Self::GrantList)
+            }
+            ApproverKind::GrantCreate => {
+                GrantCreateRequest::decode(value, cx).map_err(Malformed::Refused)?;
+                Ok(Self::GrantCreate)
+            }
+            ApproverKind::GrantRevoke => {
+                let revoke = GrantRevokeRequest::decode(value, cx).map_err(Malformed::Refused)?;
+                Ok(Self::GrantRevoke {
+                    grant_id: revoke.grant_id,
+                    predicate_sha256: revoke.predicate_sha256,
+                })
+            }
             other => Err(wrong_kind(other)),
         }
     }
@@ -767,6 +1062,26 @@ impl Request {
                 request_id: request_id.clone(),
                 approval_id: approval_id.clone(),
                 binding_sha256: binding_sha256.clone(),
+            }
+            .encode()?,
+            Self::GrantList => GrantListRequest {
+                kind: ApproverKind::GrantList,
+                protocol: protocol(),
+            }
+            .encode()?,
+            Self::GrantCreate => GrantCreateRequest {
+                kind: ApproverKind::GrantCreate,
+                protocol: protocol(),
+            }
+            .encode()?,
+            Self::GrantRevoke {
+                grant_id,
+                predicate_sha256,
+            } => GrantRevokeRequest {
+                kind: ApproverKind::GrantRevoke,
+                protocol: protocol(),
+                grant_id: grant_id.clone(),
+                predicate_sha256: predicate_sha256.clone(),
             }
             .encode()?,
         };
@@ -830,6 +1145,29 @@ impl Response {
         })
     }
 
+    /// The standing grants an approver created (M6.4).
+    #[must_use]
+    pub fn grants_listed(total: GrantCount, grants: GrantSummaries, now_ms: Millis) -> Self {
+        Self::GrantListed(GrantListed {
+            kind: ApproverKind::GrantListed,
+            protocol: protocol(),
+            total,
+            grants,
+            now_ms,
+        })
+    }
+
+    /// A standing grant, revoked (M6.4).
+    #[must_use]
+    pub fn grant_revoked(grant_id: Digest, uses: Uses) -> Self {
+        Self::GrantRevoked(GrantRevoked {
+            kind: ApproverKind::GrantRevoked,
+            protocol: protocol(),
+            grant_id,
+            uses,
+        })
+    }
+
     /// Decode one response body, strictly, refusing anything over
     /// [`MAX_RESPONSE_BODY`], any other protocol version, any undeclared
     /// member and any request. A `Decided` must say an approval exactly when
@@ -887,6 +1225,20 @@ impl Response {
                 let refused = Refused::decode(value, cx).map_err(Malformed::Refused)?;
                 Ok(Self::Refused(refused.code))
             }
+            ApproverKind::GrantListed => {
+                let listed = GrantListed::decode(value, cx).map_err(Malformed::Refused)?;
+                if usize::from(listed.total.get()) < listed.grants.len() {
+                    return Err(inconsistent("a listing names more grants than exist"));
+                }
+                if !listed.grants.iter().all(consistent) {
+                    return Err(inconsistent("a listed grant is inconsistent"));
+                }
+                Ok(Self::GrantListed(listed))
+            }
+            ApproverKind::GrantRevoked => {
+                let revoked = GrantRevoked::decode(value, cx).map_err(Malformed::Refused)?;
+                Ok(Self::GrantRevoked(revoked))
+            }
             other => Err(Malformed::Refused(ProtocolError::schema(
                 Violation::Inconsistent,
                 "/kind",
@@ -911,6 +1263,8 @@ impl Response {
             .encode()?,
             Self::Decided(decided) => decided.encode()?,
             Self::Revoked(revoked) => revoked.encode()?,
+            Self::GrantListed(listed) => listed.encode()?,
+            Self::GrantRevoked(revoked) => revoked.encode()?,
             Self::Refused(code) => Refused {
                 kind: ApproverKind::Refused,
                 protocol: protocol(),
@@ -1113,7 +1467,10 @@ mod tests {
             "NOT_GRANTOR",
             "NOT_REVOCABLE",
         ];
-        for code in m6_3.iter().chain(revocation.iter()) {
+        // M6.4 (ADR-0084 §13): the two codes only a grant operation is
+        // answered with.
+        let grant = ["UNKNOWN_GRANT", "PREDICATE_MISMATCH"];
+        for code in m6_3.iter().chain(revocation.iter()).chain(grant.iter()) {
             let text = format!(r#"{{"code":"{code}","kind":"approver.refused","protocol":1}}"#);
             match Response::decode_frame_body(text.as_bytes()) {
                 Ok(Response::Refused(decoded)) => assert_eq!(decoded.as_str(), *code),
@@ -1122,8 +1479,8 @@ mod tests {
         }
         assert_eq!(
             RefusalCode::ALL.len(),
-            m6_3.len() + revocation.len(),
-            "a code no revocation decision named"
+            m6_3.len() + revocation.len() + grant.len(),
+            "a code no decision named"
         );
     }
 
@@ -1366,6 +1723,170 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    // ------------------------------------------------------------------
+    // M6.4 (ADR-0084 §13): the grant operations.
+    // ------------------------------------------------------------------
+
+    fn summary() -> GrantSummary {
+        GrantSummary {
+            grant_id: Digest::new(ID).unwrap(),
+            beneficiary: Principal::new("uid:1000").unwrap(),
+            granted_by: Principal::new("uid:2001").unwrap(),
+            channel: Channel::ApproverEndpoint,
+            assurance: Assurance::A2,
+            agent_profile: Label::new("coder").unwrap(),
+            agent_profile_revision: Revision::new(1).unwrap(),
+            workspace_id: Label::new("ws").unwrap(),
+            rule_id: Label::new("approve-novel-exec").unwrap(),
+            scope: Label::new("executable_and_argv").unwrap(),
+            predicate_schema: Label::new("direwolf.standing_grant.predicate.v1").unwrap(),
+            predicate_sha256: Digest::new(HASH).unwrap(),
+            predicate: PredicateText::new(r#"{"schema":"x"}"#).unwrap(),
+            max_taint: TaintCeiling::None,
+            interactive_only: false,
+            created_ms: Millis::new(1_000).unwrap(),
+            not_after_ms: Millis::new(1_000 + MAX_GRANT_LIFE_MS).unwrap(),
+            max_uses_total: Uses::new(20),
+            max_uses_per_day: Uses::new(5),
+            uses: Uses::new(3).unwrap(),
+            uses_today: Uses::new(2).unwrap(),
+            state: GrantState::Open,
+            policy: PolicyStatus::Current,
+            usable: false,
+        }
+    }
+
+    #[test]
+    fn each_grant_request_has_one_canonical_spelling_and_claims_nothing() {
+        let cases = [
+            (
+                Request::GrantList,
+                r#"{"kind":"grant.list","protocol":1}"#.to_owned(),
+            ),
+            (
+                Request::GrantCreate,
+                r#"{"kind":"grant.create","protocol":1}"#.to_owned(),
+            ),
+            (
+                Request::GrantRevoke {
+                    grant_id: Digest::new(ID).unwrap(),
+                    predicate_sha256: Digest::new(HASH).unwrap(),
+                },
+                format!(
+                    r#"{{"grant_id":"{ID}","kind":"grant.revoke","predicate_sha256":"{HASH}","protocol":1}}"#
+                ),
+            ),
+        ];
+        for (request, golden) in cases {
+            let frame = request.encode_frame().unwrap();
+            assert_eq!(body(&frame), golden.as_bytes(), "{request:?}");
+            assert_eq!(Request::decode_frame_body(golden.as_bytes()), Ok(request));
+        }
+        // A creation carries nothing a grant could be made from, and claims
+        // nothing a presence factor would prove: every member beyond its
+        // kind and protocol is undeclared, and refused.
+        for extra in [
+            r#""assurance":"A2""#,
+            r#""presence":"0000""#,
+            r#""verified":true"#,
+            r#""predicate":"{}""#,
+            r#""beneficiary":"uid:1000""#,
+            r#""not_after_ms":1"#,
+            r#""max_uses_total":1"#,
+            r#""scope":"executable_and_argv""#,
+            r#""standing_grant":true"#,
+            r#""approval_id":"x""#,
+        ] {
+            let text = format!(r#"{{"kind":"grant.create","protocol":1,{extra}}}"#);
+            assert!(
+                matches!(request(&text), Err(Malformed::Refused(_))),
+                "{extra} decoded"
+            );
+        }
+        // A revocation names its target and nothing else.
+        for extra in [r#""revoker":"uid:2001""#, r#""reason":"x""#, r#""uses":0"#] {
+            let text = format!(
+                r#"{{"grant_id":"{ID}","kind":"grant.revoke","predicate_sha256":"{HASH}","protocol":1,{extra}}}"#
+            );
+            assert!(
+                matches!(request(&text), Err(Malformed::Refused(_))),
+                "{extra} decoded"
+            );
+        }
+        // A response kind is never a request.
+        for kind in ["grant.listed", "grant.revoked"] {
+            let text = format!(r#"{{"kind":"{kind}","protocol":1}}"#);
+            assert!(
+                matches!(request(&text), Err(Malformed::Refused(_))),
+                "{kind}"
+            );
+        }
+    }
+
+    /// One way a listed grant is made inconsistent.
+    type Change = fn(&mut GrantSummary);
+
+    #[test]
+    fn every_grant_response_survives_its_round_trip_and_an_inconsistent_one_is_refused() {
+        let listed = Response::grants_listed(
+            GrantCount::new(3).unwrap(),
+            GrantSummaries::new(vec![summary()]).unwrap(),
+            Millis::new(5_000).unwrap(),
+        );
+        let empty = Response::grants_listed(
+            GrantCount::new(0).unwrap(),
+            GrantSummaries::new(Vec::new()).unwrap(),
+            Millis::new(5_000).unwrap(),
+        );
+        let revoked = Response::grant_revoked(Digest::new(ID).unwrap(), Uses::new(3).unwrap());
+        for response in [listed, empty, revoked] {
+            let frame = response.encode_frame().unwrap();
+            assert_eq!(Response::decode_frame_body(body(&frame)), Ok(response));
+        }
+        let bad: [(&str, Change); 8] = [
+            ("a life past the cap", |s| {
+                s.not_after_ms = Millis::new(1_001 + MAX_GRANT_LIFE_MS).unwrap();
+            }),
+            ("no life", |s| s.not_after_ms = s.created_ms),
+            ("uses past the total", |s| s.uses = Uses::new(21).unwrap()),
+            ("today past the day", |s| {
+                s.uses_today = Uses::new(6).unwrap();
+            }),
+            ("usable but revoked", |s| {
+                s.usable = true;
+                s.state = GrantState::Revoked;
+            }),
+            ("usable but fenced", |s| {
+                s.usable = true;
+                s.policy = PolicyStatus::Fenced;
+            }),
+            ("an A1 grant", |s| s.assurance = Assurance::A1),
+            ("a self-grant", |s| {
+                s.granted_by = Principal::new("uid:1000").unwrap();
+            }),
+        ];
+        for (what, change) in bad {
+            let mut grant = summary();
+            change(&mut grant);
+            let response = Response::GrantListed(GrantListed {
+                kind: ApproverKind::GrantListed,
+                protocol: protocol(),
+                total: GrantCount::new(1).unwrap(),
+                grants: GrantSummaries::new(vec![grant]).unwrap(),
+                now_ms: Millis::new(5_000).unwrap(),
+            });
+            assert!(response.encode_frame().is_err(), "{what} was sent");
+        }
+        let short = Response::GrantListed(GrantListed {
+            kind: ApproverKind::GrantListed,
+            protocol: protocol(),
+            total: GrantCount::new(0).unwrap(),
+            grants: GrantSummaries::new(vec![summary()]).unwrap(),
+            now_ms: Millis::new(5_000).unwrap(),
+        });
+        assert!(short.encode_frame().is_err(), "more listed than exist");
     }
 
     #[test]

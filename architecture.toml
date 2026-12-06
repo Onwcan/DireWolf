@@ -2455,6 +2455,9 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/schema.rs",
     # The writes the registry's database must refuse, made raw by its tests.
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
+    # M6.4 (ADR-0084, Proposed): an approval's use on a standing grant's
+    # invocation, made raw for schema 17 to refuse.
+    "crates/dwkd-authority/src/state/grant_route_tests.rs",
 ]
 suffixes = [".rs"]
 patterns = [
@@ -2618,6 +2621,9 @@ exempt_paths = [
     # M6.3.1's route tests (ADR-0082): the test-only attachment's callers,
     # and the raw writes schema 16 must refuse.
     "crates/dwkd-authority/src/state/hardening_route_tests.rs",
+    # M6.4's route tests (ADR-0084, Proposed): the test-only attachment's
+    # callers, and an approval's use schema 17 must refuse.
+    "crates/dwkd-authority/src/state/grant_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -2660,6 +2666,9 @@ exempt_paths = [
     # M6.3.1's route tests (ADR-0082): revocations and denials as the worker
     # makes them, on separate handles for the races.
     "crates/dwkd-authority/src/state/hardening_route_tests.rs",
+    # M6.4's route tests and crash children (ADR-0084, Proposed): the grant
+    # operations as the worker makes them.
+    "crates/dwkd-authority/src/state/grant_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = ['^(?!\s*(//|#)).*\bserve_approver\b']
@@ -2685,6 +2694,7 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/approver_route_tests.rs",
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
     "crates/dwkd-authority/src/state/hardening_route_tests.rs",
+    "crates/dwkd-authority/src/state/grant_route_tests.rs",
     # M6.3.2: the worker's stop tests, which show an approver's request
     # taken after the stop is refused unbegun.
     "crates/dwkd-authority/src/server/stop_tests.rs",
@@ -2853,6 +2863,129 @@ writes or waits for is the server's own stop (`settle`), on the threads that
 own that state, so a signal can never write evidence, decide anything, or
 wait on a lock a stopping thread holds. Of `nix` it uses the signal mask and
 `sigwait` alone.
+"""
+
+[[text_rules]]
+id = "TX077-only-the-registry-writes-standing-grants"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The registry: an end (expiry, the fence, the grantor's revocation).
+    "crates/dwkd-authority/src/state/grants.rs",
+    # The fixture registry, compiled into test builds alone: a creation
+    # through the presence fixture, a use with its intent.
+    "crates/dwkd-authority/src/state/grant_match.rs",
+    # Schema 17's tables and their triggers, and its tests' raw writes.
+    "crates/dwkd-authority/src/state/schema.rs",
+    # The raw writes the tables must refuse, made by M6.4's route tests.
+    "crates/dwkd-authority/src/state/grant_route_tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\b(INSERT\s+(OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+standing_grant\w*\b',
+]
+reason = """
+M6.4 (ADR-0084, Proposed): a standing grant's rows are written by the
+registry alone -- its end, by expiry, by the activation fence or by its
+grantor's revocation, in `state/grants.rs`; its creation and its uses, in
+this milestone, only by the fixture registry test builds compile -- each
+behind the guards those modules state and schema 17's own triggers. A write
+anywhere else would be a grant no presence verified, a use no intent carried,
+an end undone or a limit refunded by a path that never checked any of it.
+"""
+
+[[text_rules]]
+id = "TX078-a-grant-cover-is-made-in-test-builds-alone"
+paths = ["crates"]
+exempt_paths = [
+    # The cover, its one constructor and the context's one builder, each
+    # `#[cfg(test)]`.
+    "crates/dwkd-authority/src/policy/context.rs",
+    # The evaluator's tests of what a cover can do.
+    "crates/dwkd-authority/src/policy/grant_tests.rs",
+    # The fixture registry's match, compiled into test builds alone.
+    "crates/dwkd-authority/src/state/grant_match.rs",
+]
+suffixes = [".rs"]
+patterns = [
+    '^(?!\s*//).*\b(from_verified_grant|with_standing_grant)\b',
+    '^(?!\s*//).*\bStandingGrantState::Covered\b',
+]
+reason = """
+M6.4 (ADR-0084, Proposed): `unless.standing_grant` suppresses every shipped
+pack's unattended-approval denial, so a value saying a grant is held is the
+unattended bypass written out. A `GrantCover` is made by one constructor, a
+context holds one through one builder, and both are compiled into the
+authority's test builds alone; the fixture registry is their one caller
+outside the policy module's own tests. Named anywhere else, a cover could be
+made from a message, a configuration value or a caller's say-so -- in a build
+that has no presence verifier to have checked any grant.
+"""
+
+[[text_rules]]
+id = "TX079-no-presence-is-verified-outside-the-test-fixture"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The presence fixture, the creation and its attachment, compiled into
+    # test builds alone.
+    "crates/dwkd-authority/src/state/grant_match.rs",
+    # The authority's attachments: the fixture's `#[cfg(test)]` slot.
+    "crates/dwkd-authority/src/state/mod.rs",
+    # M6.4's route tests and crash children, which create through it.
+    "crates/dwkd-authority/src/state/grant_route_tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\b(PresenceFixture|VerifiedPresence|GrantCreation|attach_presence_fixture|create_standing_grant)\b',
+]
+reason = """
+M6.4 (ADR-0084, Proposed): the creation of any standing grant is an A2 act
+(ADR-0078 §1), and A2 does not exist in M6: no build has a verifier of a
+presence factor. The test builds' stand-in -- the presence fixture, its
+verified presence, the creation it vouches for, its attachment and the
+creation's one entry point -- lives in one `#[cfg(test)]` module and is named
+by the route tests alone. A second place naming any of it would be the start
+of a creation path with no factor behind it, or a fixture reaching a shipped
+build.
+"""
+
+[[text_rules]]
+id = "TX080-only-the-approver-protocol-reaches-a-grant-operation"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The protocol's own types.
+    "crates/dwk-proto/src/approverp.rs",
+    # The registry: the endpoint's operation and the grantor's revocation.
+    "crates/dwkd-authority/src/state/approvals.rs",
+    "crates/dwkd-authority/src/state/grants.rs",
+    # The endpoint, which names each operation for its refusal record and
+    # hands it to the worker unread.
+    "crates/dwkd-authority/src/server/approver.rs",
+    # The trusted client, which lists, asks and revokes after a typed
+    # confirmation.
+    "crates/direwolf-cli/src/approve",
+    # Their tests: the route tests and crash children, the identities, the
+    # runtime's door.
+    "crates/dwkd-authority/src/state/grant_route_tests.rs",
+    "crates/dwkd-authority/tests/transport_approver.rs",
+    "crates/dwkd-authority/tests/transport_hostile.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    # The grantor's revocation and its refusals, past the registry.
+    '^(?!\s*(//|#)).*\b(revoke_standing_grant|GrantRevokeRefused)\b',
+    # A grant operation made or sent by anything else -- a runtime, the DWKP
+    # dispatch, the broker, another CLI path.
+    '^(?!\s*(//|#)).*\bRequest::Grant(Create|List|Revoke)\b',
+    '^(?!\s*(//|#)).*\bgrant\.(create|list|revoke)\b',
+]
+reason = """
+M6.4 (ADR-0084, Proposed): a standing grant is listed, asked for and revoked
+through the approver protocol alone -- at the approver endpoint, for the
+approver the kernel reported, by the trusted client -- and its revocation is
+judged by the registry under the ending section `serve_approver` enters. A
+grant operation made by a runtime, carried over DWKP, decided in the server
+past the registry or sent by any program but the trusted client would act on
+a grant under an identity no endpoint authenticated.
 """
 
 # ===========================================================================

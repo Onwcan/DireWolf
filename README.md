@@ -86,7 +86,7 @@ campaigns also need Linux and a Docker-compatible runtime.
 [CONTRIBUTING.md](CONTRIBUTING.md) has the detail; on Windows without WSL2, run
 `python scripts/dw.py <task>` instead of `make`.
 
-There is no agent to run yet — `direwolf` supports `--version`, `doctor`, `models` and `approve`.
+There is no agent to run yet — `direwolf` supports `--version`, `doctor`, `models`, `approve` and `grant`.
 What runs today is the authority plane and the evidence for it;
 [docs/OPERATIONS.md](docs/OPERATIONS.md) is how to run it.
 
@@ -146,8 +146,8 @@ profiles ([ADR-0054](docs/adr/0054-m5e-npm-hygiene-profile.md),
   the authority's model egress;
 - the **agent runtime** — the loop, tools an agent calls, context, memory, skills,
   subagents, MCP (M8–M16) — so the runtime's own confinement is not built either (M9);
-- the full **CLI** (M17): `direwolf` supports `--version`, `doctor`, `models` and `approve`, and
-  nothing else;
+- the full **CLI** (M17): `direwolf` supports `--version`, `doctor`, `models`, `approve` and
+  `grant`, and nothing else;
 - model **downloads** (after M7, [ADR-0072](docs/adr/0072-the-operators-model-library-is-offline-and-a-download-is-egress-the-authority-decides.md) OM-2) and inference from the
   model library (M7);
 - a user namespace per environment (F-05: every environment runs as uid 10001), and
@@ -249,7 +249,7 @@ three are design properties whose mechanisms arrive with model egress (M7), appr
 | I3 | The Cognition Plane never receives plaintext long-lived credentials | Secret Broker | IMPLEMENTED for secret handles (M4e); model keys M7 |
 | I4 | Every authority decision is explainable: rule id, file, line | Policy Engine | IMPLEMENTED (M3c) |
 | I5 | Untrusted provenance cannot be laundered into durable memory without a human | Kernel-held provenance + promotion gate; **backstopped by I9** | PLANNED (M13) |
-| I6 | Approvals bind to canonical actions and are single-use by default | Approval Registry | PARTIAL (M6.2, [ADR-0080](docs/adr/0080-the-approval-registry-durable-requests-and-atomic-consumption.md), accepted 2026-11-27): the registry and its single-use burn are built and hosted-verified. M6.3 ([ADR-0081](docs/adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md), accepted 2026-12-01): the approver endpoint lists, shows and decides requests for the trusted client `direwolf approve`, so a sandboxed `process.exec` under an `exact_action` rule is approvable at A1; hosted-verified at `481a970` (CI #231); every A2 class still denies. M6.3.1 ([ADR-0082](docs/adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md), accepted 2026-12-01): a per-run request rate, a binding's third denial ending its run, and the grantor's revocation; hosted-verified at `2a3543c` (CI run 46311279185) and `01c373b` (CI #237). M6.3.2 ([ADR-0083](docs/adr/0083-the-authoritys-orderly-stop.md), accepted 2026-12-02): the authority's orderly stop; hosted-verified at `c04121c` (CI #238, 36 named shutdown cases). macOS `make test` passed on it in CI #239 (`229b33a`). CI #242 at `4a938a8`, whose production code is `c04121c`'s, passed every job, 33 of 33. M6.3 is closed by the sole maintainer's decision, with its independent review deferred and not performed ([M6_3_FORMAL_CLOSEOUT](docs/M6_3_FORMAL_CLOSEOUT.md)). I6 stays PARTIAL: standing grants (M6.4) and the rest of M6 are not built |
+| I6 | Approvals bind to canonical actions and are single-use by default | Approval Registry | PARTIAL (M6.2, [ADR-0080](docs/adr/0080-the-approval-registry-durable-requests-and-atomic-consumption.md), accepted 2026-11-27): the registry and its single-use burn are built and hosted-verified. M6.3 ([ADR-0081](docs/adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md), accepted 2026-12-01): the approver endpoint lists, shows and decides requests for the trusted client `direwolf approve`, so a sandboxed `process.exec` under an `exact_action` rule is approvable at A1; hosted-verified at `481a970` (CI #231); every A2 class still denies. M6.3.1 ([ADR-0082](docs/adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md), accepted 2026-12-01): a per-run request rate, a binding's third denial ending its run, and the grantor's revocation; hosted-verified at `2a3543c` (CI run 46311279185) and `01c373b` (CI #237). M6.3.2 ([ADR-0083](docs/adr/0083-the-authoritys-orderly-stop.md), accepted 2026-12-02): the authority's orderly stop; hosted-verified at `c04121c` (CI #238, 36 named shutdown cases). macOS `make test` passed on it in CI #239 (`229b33a`). CI #242 at `4a938a8`, whose production code is `c04121c`'s, passed every job, 33 of 33. M6.3 is closed by the sole maintainer's decision, with its independent review deferred and not performed ([M6_3_FORMAL_CLOSEOUT](docs/M6_3_FORMAL_CLOSEOUT.md)). M6.4 ([ADR-0084](docs/adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), Proposed; built locally 2026-12-06, hosted evidence pending): the standing grant's record, fence, revocation and listing -- and no standing grant can be created in any build, its creation an A2 act. I6 stays PARTIAL: standing grants are not usable in M6, and the rest of M6 is not built |
 | I7 | Default-deny network, default-deny filesystem, default-deny execution | Kernel defaults | IMPLEMENTED for filesystem and execution (M4) and for the two network paths that exist: a `PROXY_ONLY` environment reaches only its run's granted HTTPS origins (M5b), and `net.http` only a granted host (M5c) |
 | I8 | Budgets are reservations debited from a parent, never per-agent grants | Budget Ledger | PLANNED (M6) |
 | I9 | Memory and context can never alter authority — they are not terms in any capability or policy expression | Structural: the mint formula and rule files do not read them | IMPLEMENTED structurally (M3); memory itself M13 |
@@ -328,7 +328,7 @@ three are design properties whose mechanisms arrive with model egress (M7), appr
 [M5E5_IMPLEMENTATION_HANDOFF](docs/M5E5_IMPLEMENTATION_HANDOFF.md) ·
 [M5E6_PREPARATION_HANDOFF](docs/M5E6_PREPARATION_HANDOFF.md)
 
-**Decisions**: [docs/adr/](docs/adr/) — 84 architecture decision records (0000–0083): 68 accepted, 4 superseded and kept as history (0001, 0002, 0007, 0057), and 12 Proposed (0051, 0060–0061, 0065–0066, 0068–0074). Start with [ADR-0000](docs/adr/0000-authority-plane-separation.md), then [ADR-0018](docs/adr/0018-authority-broker-split.md); everything else is downstream. The [index](docs/adr/README.md) says which are current.
+**Decisions**: [docs/adr/](docs/adr/) — 85 architecture decision records (0000–0084): 68 accepted, 4 superseded and kept as history (0001, 0002, 0007, 0057), and 13 Proposed (0051, 0060–0061, 0065–0066, 0068–0074, 0084). Start with [ADR-0000](docs/adr/0000-authority-plane-separation.md), then [ADR-0018](docs/adr/0018-authority-broker-split.md); everything else is downstream. The [index](docs/adr/README.md) says which are current.
 
 ---
 

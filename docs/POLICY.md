@@ -258,7 +258,7 @@ Fields are a **fixed, typed set** populated by the canonicaliser. A rule cannot 
 | `argv_safe` | argv | canonicaliser-computed. **Not** "contains no metacharacters" — `argv` is an array and never reaches a shell, so `$` and `|` in a commit message are ordinary bytes. It is false only for argv that would be *reinterpreted*: an element naming a shell (`sh -c`, `bash -c`), `--exec`-style flags on allowlisted tools, or an element that resolves to another executable |
 | `glob` | pattern fields | trailing-wildcard glob only |
 | `unless.config` | config key | negation on a kernel config flag, from a closed key set |
-| `unless.standing_grant` | — | negation on an existing standing grant. **Never satisfiable before M6**: the state type has one inhabitant, so there is no value a caller can construct that claims a grant exists |
+| `unless.standing_grant` | — | negation on an existing standing grant. **Satisfiable in no shipped build** (M6.4, [ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), Proposed): `StandingGrantState`'s second variant holds a cover for one canonical action and one primary rule, and only the authority's test builds can make one. Phase one never reads it; phase two reads it only for its own action and rule, so the most it can do is keep a postcondition from narrowing `REQUIRE_APPROVAL` |
 | `provisional_effect` | phase-2 only | which phase-one results this postcondition applies to. Supplied by the evaluator, never by a caller |
 
 `ip_in` compares **one** address, not a set. A set admits no single fail-closed
@@ -329,7 +329,7 @@ Which shape a field takes:
 | `when.destination_novel` | ✓ | ✗ | `Novelty` | the run has, or has not, been here |
 | `when.destination_allowlisted` | ✓ | ✗ | `bool` | the operator's egress allowlist names, or does not name, this host, port and path (F-06, [ADR-0071](adr/0071-f06-an-operator-egress-allowlist-every-shipped-network-rule-requires.md), Proposed); computed by the authority for every network decision, never supplied; an action built without it matches neither -- and is outside the operator's egress ceiling ([ADR-0073](adr/0073-f06-of2-the-operators-egress-allowlist-is-a-ceiling-every-policy-is-under.md), Proposed) |
 | `unless.config` | ✓ | ✗ | `ConfigKey` | this kernel flag is set |
-| `unless.standing_grant` | ✓ | ✗ | `bool` | a grant covers this (never, before M6) |
+| `unless.standing_grant` | ✓ | ✗ | `bool` | a grant covers this action for this primary rule -- read in phase two only; never in a shipped build (ADR-0084, Proposed) |
 | `obligations` | ✗ | ✓ | `Obligations` | the conditions a permission carries |
 
 The four scalar-only `when` fields are not membership tests: a numeric bound,

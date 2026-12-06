@@ -259,8 +259,9 @@ fn executable(identity: &ExecutableIdentity) -> Result<Value, BindingError> {
 
 /// An address, one spelling per address: IPv4 dotted decimal, IPv6 as eight
 /// four-digit lowercase groups, never compressed. A mapped IPv4 address is
-/// IPv6 and stays distinct.
-fn address(address: Address) -> String {
+/// IPv6 and stays distinct. A standing grant's `host_and_methods` predicate
+/// spells its addresses the same way (M6.4, ADR-0084 §4).
+pub(in crate::state) fn address(address: Address) -> String {
     match address {
         Address::V4([a, b, c, d]) => format!("{a}.{b}.{c}.{d}"),
         Address::V6(octets) => octets
@@ -280,7 +281,7 @@ fn port(port: u16) -> Value {
 
 /// A decided host name: lowercase letters, digits, `-` and `.`, no empty
 /// label at either end. An IP literal in brackets is not one, and refused.
-fn host_name(name: &str) -> bool {
+pub(in crate::state) fn host_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_HOST_CHARS
         && !name.starts_with('.')
@@ -679,6 +680,18 @@ impl BoundEnvironment {
             Placement::Host => Environment::Host,
             Placement::Sandbox(_) => Environment::Sandbox,
         }
+    }
+
+    /// This environment's canonical value, exactly as a binding's
+    /// `environment_profile` member encodes it: what a standing grant's
+    /// predicate names, so that a grant and a binding never spell one
+    /// environment two ways (M6.4, ADR-0084 §3).
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Malformed`] for a member the encoder refuses.
+    pub(in crate::state) fn canonical_value(&self) -> Result<Value, BindingError> {
+        self.value()
     }
 
     fn value(&self) -> Result<Value, BindingError> {

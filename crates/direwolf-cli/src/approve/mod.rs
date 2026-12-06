@@ -55,6 +55,10 @@
 //! the authority refuses anyone else. It is offered only for an approval
 //! that is still open.
 
+// M6.4 (ADR-0084, Proposed): `direwolf grant`, the same client on the same
+// endpoint for standing grants -- list, the grantor's revoke, and a creation
+// the authority refuses.
+pub(crate) mod grant;
 mod render;
 
 use std::io::Write;
@@ -386,7 +390,11 @@ fn refusal_text(code: RefusalCode) -> &'static str {
             "only the approver who granted this approval can revoke it: nothing was revoked"
         }
         RefusalCode::NotRevocable => {
-            "the approval has already ended -- spent, expired or revoked; it ends once"
+            "the approval or grant has already ended -- spent, expired or revoked; it ends once"
+        }
+        RefusalCode::UnknownGrant => "no such standing grant",
+        RefusalCode::PredicateMismatch => {
+            "the predicate shown is not the grant's: nothing was revoked"
         }
     }
 }

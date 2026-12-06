@@ -80,6 +80,10 @@ pub mod value;
 mod benchmark;
 #[cfg(test)]
 mod fixtures;
+// M6.4 (ADR-0084 §11): where a standing grant enters evaluation. A unit test
+// because a cover's one constructor is compiled into test builds only.
+#[cfg(test)]
+mod grant_tests;
 #[cfg(test)]
 pub(crate) mod testing;
 
@@ -91,12 +95,14 @@ pub use action::{ArgvSafety, CanonicalAction, Environment, IpAddress, Novelty};
 pub use approval::{ApprovalScopeKind, ApprovalSpec, Ttl};
 pub use compose::compose;
 pub use context::{
-    ConfigFlags, ConfigKey, HostPlacement, HostPlacements, LOGICAL_ROOT, Origin, PathAnchor,
-    PathAnchors, PolicyContext, StandingGrantState, TaintLevel,
+    ConfigFlags, ConfigKey, GrantCover, HostPlacement, HostPlacements, LOGICAL_ROOT, Origin,
+    PathAnchor, PathAnchors, PolicyContext, StandingGrantState, TaintLevel,
 };
 pub use effect::Effect;
 pub use error::{Expected, FieldPath, PolicyLoadError, ValueError};
 pub use eval::evaluate;
+#[cfg(test)]
+pub(crate) use eval::provisional;
 pub use load::{SCHEMA_VERSION, load};
 pub use obligation::{AuditLevel, Obligation, Obligations, ProfileRef};
 pub use predicate::{Match, MatchValue, PredicateName, Unevaluable, Unless, When};

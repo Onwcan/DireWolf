@@ -1105,3 +1105,31 @@ STANDING GRANTS ENABLED: NO
 POSITIVE BROAD-SCOPE CONSUMPTION ENABLED: NO
 HOST-LOCAL EXECUTION ENABLED: NO
 ```
+
+## Follow-up, 2026-12-06: CI #243, the closeout commit's own run
+
+The final closeout records were committed as `52270e5`
+(`52270e57df363abf723de575db6742a23b859473`, "docs(m6): finalize M6.3
+closeout and prepare standing grants"), parent `4a938a8`. From `4a938a8` to
+`52270e5`, 8 files differ: README.md, six documents and one architecture
+test (`tests/architecture/test_m6_3_2_shutdown.py`). The trees of
+`dwkd-authority`, `dwkd-broker`, `dwk-proto` and `direwolf-cli`, and
+`Cargo.lock`, `fuzz/Cargo.lock`, `uv.lock` and `schemas/`, are the same Git
+objects at both revisions.
+
+[CI #243](https://github.com/Onwcan/DireWolf/actions/runs/47544368001), run
+47544368001, at `52270e5`, push to `main`, attempt 1: **33 of 33 jobs
+succeeded**; the aggregate `CI` job (145757075938) and `release build`
+(145749546746) among them. CodeQL #57
+([run 47544367496](https://github.com/Onwcan/DireWolf/actions/runs/47544367496)),
+attempt 1: 4 of 4 analysis jobs succeeded. This record changes no
+code-scanning alert: the open alerts stay open, none dismissed.
+
+```
+FINAL CLOSEOUT COMMIT HOSTED CI: PASSED (CI #243, 33 of 33; CodeQL #57, 4 of 4)
+M6.3 FORMAL CLOSEOUT: CLOSED BY OWNER DECISION; INDEPENDENT REVIEW DEFERRED
+INDEPENDENT HUMAN REVIEW: DEFERRED BY SOLE-MAINTAINER DECISION; NOT PERFORMED
+M6.4 IMPLEMENTATION STARTED: YES (2026-12-06; M6_4_IMPLEMENTATION.md)
+STANDING GRANTS ENABLED: NO
+A2 PRESENCE FACTOR ENABLED: NO
+```

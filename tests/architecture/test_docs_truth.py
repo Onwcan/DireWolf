@@ -115,6 +115,7 @@ def usage_texts(read: Callable[[str], str] = _read) -> dict[str, str]:
         "direwolf": rust_const(read("crates/direwolf-cli/src/main.rs"), "USAGE"),
         "direwolf models": rust_const(read("crates/direwolf-cli/src/models/mod.rs"), "USAGE"),
         "direwolf approve": rust_const(read("crates/direwolf-cli/src/approve/mod.rs"), "USAGE"),
+        "direwolf grant": rust_const(read("crates/direwolf-cli/src/approve/grant.rs"), "USAGE"),
         "dwkd-authority": authority.replace("{SERVE_USAGE}", serve).replace(
             "{NAME}", "dwkd-authority"
         ),
@@ -145,6 +146,9 @@ def surface(usages: Mapping[str, str], cli_source: str) -> Surface:
         ),
         "direwolf approve": frozenset(
             re.findall(r"^\s*direwolf approve ([a-z]+)", usages["direwolf approve"], re.M)
+        ),
+        "direwolf grant": frozenset(
+            re.findall(r"^\s*direwolf grant ([a-z]+)", usages["direwolf grant"], re.M)
         ),
         "dwkd-authority": frozenset(
             re.findall(r"^\s*dwkd-authority ([a-z][a-z-]*)", usages["dwkd-authority"], re.M)
@@ -219,7 +223,7 @@ def stale_commands(docs: Mapping[str, str], shape: Surface) -> list[str]:
                     if tokens[0] not in shape.commands[binary]:
                         findings.append(f"{rel}:{line}: `{binary} {tokens[0]}` does not exist")
                         continue
-                    if binary == "direwolf" and tokens[0] in ("models", "approve"):
+                    if binary == "direwolf" and tokens[0] in ("models", "approve", "grant"):
                         scope = f"direwolf {tokens[0]}"
                         rest = tokens[1:]
                         if rest and _WORD.match(rest[0]) and rest[0] not in shape.commands[scope]:
@@ -515,7 +519,7 @@ def _docs(names: Iterable[str] = AS_BUILT_DOCS) -> dict[str, str]:
 def test_the_usage_texts_are_read_from_source_and_agree_with_dispatch() -> None:
     usages = usage_texts()
     shape = the_surface()
-    assert shape.commands["direwolf"] == {"approve", "doctor", "models", "help", "version"}
+    assert shape.commands["direwolf"] == {"approve", "doctor", "grant", "models", "help", "version"}
     listed = set(re.findall(r"^    ([a-z]+)\s{2,}", usages["direwolf"], re.M))
     assert listed == shape.commands["direwolf"] - {"help", "version"}, listed
     assert shape.commands["direwolf models"] == {
@@ -540,6 +544,9 @@ def test_the_usage_texts_are_read_from_source_and_agree_with_dispatch() -> None:
     assert "--library" in shape.flags["direwolf models"]
     assert shape.commands["direwolf approve"] == {"list", "show", "review", "revoke"}
     assert "--socket" in shape.flags["direwolf approve"]
+    # M6.4 (ADR-0084): creation is a command that is always refused.
+    assert shape.commands["direwolf grant"] == {"list", "revoke", "create"}
+    assert "--socket" in shape.flags["direwolf grant"]
 
 
 def test_every_command_and_flag_an_as_built_document_shows_exists() -> None:
@@ -606,6 +613,8 @@ def test_a_command_or_flag_that_does_not_exist_is_found() -> None:
         ("direwolf models verify --library", "direwolf models fetch --library"),
         ("direwolf approve review --socket", "direwolf approve grant --socket"),
         ("direwolf approve list   --socket", "direwolf approve list   --yes"),
+        ("direwolf grant revoke --socket", "direwolf grant delete --socket"),
+        ("direwolf grant list --socket", "direwolf grant list --all"),
         ("dwkd-broker serve --socket /run", "dwkd-broker start --socket /run"),
         (
             "  --egress-allowlist /etc/direwolf/egress.toml \\",
@@ -641,12 +650,13 @@ def test_a_readme_that_forgets_a_cli_command_is_found() -> None:
     # The README as it read before F-13: it named `doctor` alone.
     readme = _broken(
         _read("README.md"),
-        "`direwolf` supports `--version`, `doctor`, `models` and `approve`.\n",
+        "`direwolf` supports `--version`, `doctor`, `models`, `approve` and `grant`.\n",
         "`direwolf` supports `--version` and `doctor`.\n",
     )
     findings = cli_commands_unnamed(readme, the_surface())
     assert any("without `models`" in f for f in findings)
     assert any("without `approve`" in f for f in findings)
+    assert any("without `grant`" in f for f in findings)
 
 
 def test_a_readme_milestone_that_disagrees_with_the_roadmap_is_found() -> None:

@@ -77,7 +77,19 @@
 //! in `Environment::Host`, so in M6.2 only a sandboxed launch with no
 //! credential can be approvable.
 //!
+//! # Standing grants (M6.4)
+//!
+//! [`Authority::serve_approver`] also answers the approver protocol's three
+//! grant operations ([ADR-0084], Proposed), each in the registry's
+//! transaction and through `state/grants.rs`: `grant.list` (the grants this
+//! approver created), `grant.revoke` (by its grantor, under ADR-0064's
+//! ending section, as `approver.revoke`), and `grant.create` -- refused
+//! `ASSURANCE_UNAVAILABLE` before anything is read: creating a standing
+//! grant is an A2 act and no presence factor exists. A grant shares this
+//! registry's clock and gate, never its tables.
+//!
 //! [ADR-0080]: ../../../../../docs/adr/0080-the-approval-registry-durable-requests-and-atomic-consumption.md
+//! [ADR-0084]: ../../../../../docs/adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md
 //! [ADR-0079]: ../../../../../docs/adr/0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md
 //! [ADR-0081]: ../../../../../docs/adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md
 //! [ADR-0082]: ../../../../../docs/adr/0082-a-per-run-request-rate-a-repetition-fault-that-ends-the-run-and-the-grantors-revocation.md
@@ -268,8 +280,9 @@ pub(super) fn clock(work: &Work<'_>) -> Result<u64, AuthorityError> {
     Ok(work.now.max(high))
 }
 
-/// [`clock`], recorded: the high-water mark rises to it.
-fn advance(work: &Work<'_>) -> Result<u64, AuthorityError> {
+/// [`clock`], recorded: the high-water mark rises to it. The standing-grant
+/// registry (M6.4, ADR-0084 §6) reads and raises the same mark: one clock.
+pub(super) fn advance(work: &Work<'_>) -> Result<u64, AuthorityError> {
     let now = clock(work)?;
     work.db(work.tx.execute(
         "UPDATE approval_clock SET high_water_ms = ?1 WHERE singleton = 1 AND high_water_ms < ?1",
@@ -280,7 +293,7 @@ fn advance(work: &Work<'_>) -> Result<u64, AuthorityError> {
 
 /// A judgement that a `READY` environment's effective level stands for: it
 /// was measured usable, or it would not be `READY`.
-fn measured(level: AssuranceLevel) -> Judgement {
+pub(super) fn measured(level: AssuranceLevel) -> Judgement {
     let declared = EnvironmentKind::Oci.declared();
     let measured = MeasuredAssurance(level);
     Judgement {
@@ -293,7 +306,7 @@ fn measured(level: AssuranceLevel) -> Judgement {
 }
 
 /// Whether `subject` is one of the approvers attached to this authority.
-fn approver_known(work: &Work<'_>, subject: &str) -> bool {
+pub(super) fn approver_known(work: &Work<'_>, subject: &str) -> bool {
     work.shared.attachments.approvers.get().is_some_and(|set| {
         set.iter()
             .any(|uid| AuthenticatedSubject::unix_uid(*uid).storage_key() == subject)
@@ -988,7 +1001,10 @@ pub(super) type Decided = Result<Option<String>, DecisionRefused>;
 
 /// The held ending section, if `ending` is one: an end of authority inside
 /// a transaction asks for it (ADR-0082 §5), and without it writes nothing.
-fn ending_held(ending: Option<&gate::Section>, what: &'static str) -> Result<(), AuthorityError> {
+pub(super) fn ending_held(
+    ending: Option<&gate::Section>,
+    what: &'static str,
+) -> Result<(), AuthorityError> {
     if ending.is_some_and(gate::Section::is_ending) {
         Ok(())
     } else {
@@ -1882,13 +1898,41 @@ fn answer_approver(
             };
             Ok((response, Teardown::new()))
         }
+        // M6.4 (ADR-0084 §13): the grant operations. A creation is an A2
+        // act and no presence factor exists: refused, nothing read.
+        Request::GrantCreate => Ok((
+            Response::Refused(RefusalCode::AssuranceUnavailable),
+            Teardown::new(),
+        )),
+        Request::GrantList => Ok((
+            super::grants::listing(work, &approver.subject().storage_key())?,
+            Teardown::new(),
+        )),
+        Request::GrantRevoke {
+            grant_id,
+            predicate_sha256,
+        } => {
+            let revoked = super::grants::revoke_standing_grant(
+                work,
+                &approver.subject().storage_key(),
+                grant_id.as_str(),
+                predicate_sha256.as_str(),
+                ending,
+            )?;
+            let response = match revoked {
+                Ok(spent) => Response::grant_revoked(grant_id.clone(), uses(i64::from(spent))?),
+                Err(refused) => Response::Refused(super::grants::revocation_refusal(refused)),
+            };
+            Ok((response, Teardown::new()))
+        }
     }
 }
 
 /// Whether answering `request` can end authority (ADR-0082 §5): a denial,
-/// which may be its binding's last and end its run, and a revocation. Each
-/// enters ADR-0064's ending section before its transaction; a grant, a
-/// listing and a showing end nothing and enter none.
+/// which may be its binding's last and end its run, a revocation, and
+/// (M6.4, ADR-0084 §13) a standing grant's revocation. Each enters
+/// ADR-0064's ending section before its transaction; a grant, a listing, a
+/// showing and a refused creation end nothing and enter none.
 #[cfg(unix)]
 const fn ends_authority(request: &approverp::Request) -> bool {
     matches!(
@@ -1897,6 +1941,7 @@ const fn ends_authority(request: &approverp::Request) -> bool {
             decision: approverp::Verdict::Deny,
             ..
         } | approverp::Request::Revoke { .. }
+            | approverp::Request::GrantRevoke { .. }
     )
 }
 

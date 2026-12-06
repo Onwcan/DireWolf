@@ -28,6 +28,8 @@ DW := $(PY) scripts/dw.py
         approver-operations-evidence approver-production-evidence approver-operations-mutations \
         approval-hardening-evidence approval-hardening-mutations \
         authority-shutdown-evidence authority-shutdown-mutations \
+        standing-grant-evidence standing-grant-crash-evidence \
+        standing-grant-separation standing-grant-mutations \
         sandbox-workload-evidence \
         net-http-evidence net-http-mutations sandbox-workload-mutations sandbox-secret-evidence \
         sandbox-secret-mutations sandbox-workspace-evidence sandbox-workspace-mutations \
@@ -194,6 +196,18 @@ authority-shutdown-evidence: ## M6.3.2 (ADR-0083, Proposed): the authority's ord
 
 authority-shutdown-mutations: ## M6.3.2 mutation review (ADR-0083, Proposed): each guard of the orderly stop, and PR #34's two transport guards, weakened in turn must fail a named test (Linux)
 	@$(DW) authority-shutdown-mutations
+
+standing-grant-evidence: ## M6.4 (ADR-0084, Proposed): standing grants -- the evaluator's phases and the cover, the predicate, limits, life and conditions, the activation fence, the grantor's revocation, the use with its intent, creation only through the test fixture -- each case once at its level, and the runtime's DWKP door refusing every grant operation and claim (Linux; a fake broker, no containment claimed)
+	@$(DW) standing-grant-evidence
+
+standing-grant-crash-evidence: ## M6.4 real-process crash evidence (ADR-0084, Proposed): each case's child -- a creation, a use with its intent, the grantor's revocation, the activation fence, the schema-17 migration -- killed with SIGKILL at its window, and the files it left recovered by another process (Linux)
+	@$(DW) standing-grant-crash-evidence
+
+standing-grant-separation: ## M6.4: no release artifact holds the standing grants' test-only seams -- the presence fixture, the creation, the cover's constructor, the crash children -- each first found in the unit-test build (Linux)
+	@$(DW) standing-grant-separation
+
+standing-grant-mutations: ## M6.4 mutation review (ADR-0084, Proposed): each guard of the standing grants -- the evaluator, the predicate, the limits, the fence, the revocation, the use, the schema, the protocol, the trusted client and the shipped stubs -- weakened in turn must fail a named test (Linux)
+	@$(DW) standing-grant-mutations
 
 sandbox-workload-evidence: ## M5d.1-M5d.2 workloads in real OCI environments: identity, bounds, wall clock, process trees ended, digests, drift, escapes, an agent-shaped workload, the authority's gates, ledger and crash windows; the public process.exec over real DWKP, serve --sandbox-config, the hygiene launcher with real git/Python/pytest; M5e.2 cross-run isolation
 	@$(DW) sandbox-workload-evidence

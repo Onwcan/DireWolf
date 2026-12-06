@@ -247,6 +247,29 @@ times in a run ends that run** -- its environment is destroyed, its later
 launches are refused, and `run.faulted` is recorded. An unanswered request
 that expires counts as nothing and ends nothing.
 
+### Standing grants
+
+Since M6.4 ([ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), Proposed;
+[M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md)):
+
+```sh
+direwolf grant list --socket /run/dw-approve/approver.sock
+direwolf grant revoke --socket /run/dw-approve/approver.sock <GRANT_ID>
+direwolf grant create --socket /run/dw-approve/approver.sock
+```
+
+`list` shows the standing grants the approver created -- each value
+escaped, the predicate shown only if it is canonical and hashes to the
+digest the authority named. `revoke` needs a terminal and the typed line
+`revoke <code>` (the first eight characters of the grant id); only the
+grant's grantor can revoke it, once, and the uses already written stand.
+In this release there is nothing to list or revoke: **no standing grant can
+be created in any build.** Creating one is an A2 act and no build has a
+presence factor, so `create` asks the authority, is refused
+(`ASSURANCE_UNAVAILABLE`) and creates nothing. When grants exist, any change
+of the active policy, mode, flag or egress ceiling at a start ends every one
+of them for good.
+
 ### Stopping the authority
 
 `SIGTERM` or `SIGINT` (a service manager's stop, or Ctrl-C) stops `serve` in
@@ -370,7 +393,8 @@ rule `operator-egress-ceiling`.
   ([PRODUCT_SPEC.md](PRODUCT_SPEC.md) §§6a, 7): the operator creates the
   identities, writes the files and passes the flags above.
 - The agent runtime and its command line (M8-M17); approvals beyond M6.3's
-  A1 sandboxed `process.exec` -- standing grants (M6.4), a presence factor
+  A1 sandboxed `process.exec` -- a standing grant's creation (an A2 act;
+  M6.4 built the record, its listing and its revocation), a presence factor
   (none in M6), revocation by any approver but the grantor (ADR-0082 OD-4)
   -- and budgets (M6.5); model providers and model egress (M7); host
   execution (M6.6).

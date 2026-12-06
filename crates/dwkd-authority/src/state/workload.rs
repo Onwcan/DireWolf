@@ -391,6 +391,11 @@ pub(super) struct WorkloadPlan {
     /// denied only `REQUIRE_APPROVAL`, at A1 -- its binding, and the
     /// approval it may spend, if one passes every guard.
     pub(super) approval: Option<Box<super::approvals::Considered>>,
+    /// M6.4 (ADR-0084 §10): what the standing-grant registry found for
+    /// the launch -- the grant it may spend, if one passed every guard,
+    /// and those found past their life. Never anything in a shipped
+    /// build, which has no presence verifier.
+    pub(super) grant: Option<Box<super::grants::GrantConsidered>>,
 }
 
 impl WorkloadPlan {
@@ -423,11 +428,27 @@ impl WorkloadPlan {
     }
 
     /// Whether an approval allows what policy asked an approval for: the
-    /// registry found one that passes every guard (M6.2).
+    /// registry found one that passes every guard (M6.2) -- or (M6.4,
+    /// ADR-0084 §10) a standing grant answers the same requirement.
     pub(super) fn approved(&self) -> bool {
         self.approval
             .as_ref()
             .is_some_and(|considered| considered.approved())
+            || self.granted().is_some()
+    }
+
+    /// The standing grant this launch spends, if one passed every guard
+    /// **and** the decision taken again with its cover is still the
+    /// `REQUIRE_APPROVAL` of the rule it was matched for: a grant answers
+    /// the approval requirement it was created for, and nothing else
+    /// (ADR-0084 §11). `None` in every shipped build.
+    pub(super) fn granted(&self) -> Option<&super::grants::GrantConsidered> {
+        let considered = self.grant.as_deref()?;
+        let candidate = considered.spendable.as_ref()?;
+        let policy = self.record.policy();
+        (policy.effect() == Effect::RequireApproval
+            && policy.primary_rule().id() == &candidate.rule)
+            .then_some(considered)
     }
 
     /// The whole plan: the launch's action and, when it names a credential,
@@ -592,6 +613,7 @@ fn decide_plan(
         prefix_at: kept.prefix_at,
         injection,
         approval: None,
+        grant: None,
     })
 }
 
@@ -1100,6 +1122,32 @@ fn decide(
     let context = query::policy_context(work, run.as_str(), active)?;
     let mut plan = decide_plan(checked, &admission, (&context, active), secret)?;
     let found = ready_environment(work, run)?;
+    // M6.4 (ADR-0084 §10, §12): a standing grant -- considered only where a
+    // presence verifier is attached, which no shipped build has: there this
+    // answers at once and reads nothing. Where one passes every guard, the
+    // launch is decided once more with its cover, which phase two alone
+    // reads, for this action and this primary rule.
+    let enforced = plan.obligations_enforced;
+    let grant = super::grants::consider(
+        work,
+        &super::grants::GrantAsked {
+            run,
+            action: &plan.action,
+            context: &context,
+            capability_satisfied: plan.record.capability_satisfied(),
+            obligations_kept: enforced,
+            injects_credential: plan.injection.is_some(),
+            executable: &checked.identity,
+            args: &checked.args,
+            environment: found.as_ref().ok().map(|environment| environment.level),
+            tenure,
+            active,
+        },
+    )?;
+    if let Some(covered) = grant.as_ref().and_then(|g| g.context.as_ref()) {
+        plan = decide_plan(checked, &admission, (covered, active), secret)?;
+    }
+    plan.grant = grant;
     // M6.2 (ADR-0080): a launch denied only `REQUIRE_APPROVAL` is
     // considered by the registry -- in this transaction, read-only -- and
     // goes on to every check below only if an approval passes every guard.
@@ -1382,7 +1430,7 @@ pub(super) fn begin(
             .text("container", environment.container.as_str()),
     );
     fields.extend(recorded);
-    intent_recorded(work, fields, &plan, &invocation)?;
+    intent_recorded(work, fields, (run, &plan), &invocation)?;
     let secret = secret_intent(work, secret, (active, &plan), &invocation)?;
     Ok(Begun::Intent(Box::new(Intent {
         invocation,
@@ -1423,22 +1471,34 @@ fn decide_launch(
             super::approvals::request(work, considered)?;
         }
     }
+    // M6.4: the open grants found past their life end `EXPIRED`, before the
+    // launch is denied or its intent recorded.
+    if let Ok(decided) = &decided
+        && let Some(considered) = decided.plan.grant.as_deref()
+    {
+        super::grants::settle(work, considered)?;
+    }
     Ok(decided)
 }
 
 /// The intent's record and -- M6.2 (ADR-0080) -- an approved launch's use,
 /// spent after its intent and in its intent's transaction, so that neither
-/// commits without the other.
+/// commits without the other. M6.4 (ADR-0084 §10): a launch a standing
+/// grant answers spends the grant's use the same way -- and only where no
+/// approval was spent: one invocation, one authority.
 fn intent_recorded(
     work: &mut Work<'_>,
     fields: Fields,
-    plan: &WorkloadPlan,
+    (run, plan): (&RunId, &WorkloadPlan),
     invocation: &InvocationId,
 ) -> Result<(), AuthorityError> {
     work.audit(AuditEvent::WorkloadIntentRecorded, fields)?;
     match plan.approval.as_deref().filter(|c| c.approved()) {
         Some(considered) => super::approvals::consume(work, considered, invocation),
-        None => Ok(()),
+        None => match plan.granted() {
+            Some(granted) => super::grants::consume(work, granted, run, invocation),
+            None => Ok(()),
+        },
     }
 }
 

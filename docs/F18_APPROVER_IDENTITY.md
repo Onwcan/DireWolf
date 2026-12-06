@@ -60,7 +60,7 @@ and the broker's.
 | I8 | TX061 on the runtime endpoint | a terminal proof | a runtime-controlled pty answering a prompt | no terminal anywhere; a trusted approver client recommended | ADR-0067 §5 | TX061, TX065, `transport_hostile` descriptor test | **design only** |
 | I9 | ADR-0021 binding | requester principal in the binding | an approval spent for another principal | proposed for M6's ADR | ADR-0067 §7 | M6 | **deferred** |
 | I10 | none | approval registry, nonce, expiry, single use, restart | no approval can exist | M6, inside F-02's gate | ADR-0067 §7 | M6 | **deferred** |
-| I11 | `StandingGrantState::Unavailable` | grants | none: no grant can be held | M6, a separate operator act | ADR-0067 §7 | `context.rs`; mutant P13 | **preserved** |
+| I11 | `StandingGrantState::Unavailable` | grants | none: no grant can be held in a shipped build; since M6.4 (ADR-0084, Proposed) a second variant whose cover only test builds can make | M6, a separate operator act | ADR-0067 §7 | `context.rs`; mutant P13; TX078; M6.4's G05, G06 | **preserved** |
 | I12 | none | kernel-rendered prompt | agent text impersonating authority text | M6, with ANSI/bidi/control stripping and an untrusted region | ADR-0067 §7 | M6 | **deferred** |
 | I13 | none | approval lifecycle audit | an unrecorded decision | M6's `approval.*` kinds | ADR-0067 §7 | M6 | **deferred** |
 
@@ -164,7 +164,7 @@ can be spent), **M6** (pending, not claimed).
 | 9-19 | another principal, agent, run, workspace, environment, credential, taint, privacy, obligation, inode/digest, destination cannot spend an approval | NOT APPLICABLE; M6 | no approval exists; ADR-0021 binding, re-canonicalised in M6 | -- |
 | 20-23 | expiry, replay, concurrent spend, restart | NOT APPLICABLE; M6 | M6 burns inside F-02's gate | -- |
 | 24 | a revoked approver cannot approve | partial: a removed uid is refused after a restart; online revocation M6 | `only_a_uid_the_operator_named_is_an_approver` | unit |
-| 25 | a runtime cannot create a standing grant | PRESERVED | `StandingGrantState` one variant (P13); `standing_grant` undecodable (`transport_hostile`) | unit; real process |
+| 25 | a runtime cannot create a standing grant | PRESERVED | `StandingGrantState` one variant (P13); `standing_grant` undecodable (`transport_hostile`); since M6.4 its cover is test-only (TX078) and 24 grant operations and claims are refused on DWKP | unit; real process |
 | 26-27 | an invalid approval cannot override a capability or policy denial | PRESERVED (no approval path) | M6 keeps both gates | -- |
 | 28 | unattended requests stay denied | PRESERVED | `an_unattended_run_cannot_be_approved_and_is_denied_instead`; route tests; P12 | unit; real process |
 | 29 | agent text cannot impersonate authority text | M6 | no prompt is rendered | -- |

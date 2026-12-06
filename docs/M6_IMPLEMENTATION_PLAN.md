@@ -1,9 +1,10 @@
 # M6 implementation plan: Approvals and budgets
 
-**Current state (2026-12-05).** M6.0 to M6.3.2 are complete. M6.3 is closed
+**Current state (2026-12-06).** M6.0 to M6.3.2 are complete. M6.3 is closed
 by the sole maintainer's decision, with its independent review deferred and
-not performed. M6.4 is next and has not started (§10). The rest of this
-introduction is the plan as written for M6.0.
+not performed. M6.4 is built locally -- not committed, hosted evidence
+pending, ADR-0084 Proposed (§10). The rest of this introduction is the plan
+as written for M6.0.
 
 **As of 2026-11-24 (M6.0).** The bounded plan for M6
 ([ROADMAP.md](ROADMAP.md): binding hash; approval registry with scopes,
@@ -349,6 +350,17 @@ anywhere.
 | Exit | the above; creating any standing grant on the approver endpoint is an A2 act (ADR-0078 §1), and A2 is not in M6, so creation stays refused through M6 |
 | Forbidden | an implicit grant; a grant with no expiry; an A1 path to a grant's creation |
 
+**State (2026-12-06): built locally, not committed; hosted evidence pending.**
+[ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md) (Proposed) is the record;
+[M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md) is the report. The grant's
+record (schema 17), its predicate, limits, life and conditions, the
+activation fence (Option A: a policy change ends every grant, never to
+reopen), the grantor's revocation, an approver's own listing and the use
+written with its intent are built. Creation stays refused in every build:
+the approver endpoint answers `grant.create` with `ASSURANCE_UNAVAILABLE`.
+Creation, matching and use run only in test builds, through a presence
+fixture compiled into them alone.
+
 ### M6.5 -- hierarchical budgets
 
 | | |
@@ -418,7 +430,7 @@ and M6.4 and M6.6 gain their A2 exits.
 | M6.1 | `make test` on three platforms with the binding's property and vector tests |
 | M6.2 | the registry's concurrency and crash tests in `make test`; the burn's mutation review recorded; M6.2.1: `make approval-registry-crash-evidence` (real process termination) and `make approval-registry-separation` |
 | M6.3 | the three-identity approver suite in `authority boundary`, extended to every operation and refusal |
-| M6.4 | grant creation, use, expiry and revocation in `make test`; the DWKP refusal in `authority boundary` |
+| M6.4 | grant creation (test builds), use, expiry and revocation in `make test`; `make standing-grant-evidence` (with the DWKP refusal) and `make standing-grant-crash-evidence` in `authority boundary`; the grant identities in `approver-operations-evidence`; `make standing-grant-separation` in `release build` |
 | M6.5 | the ledger's property and concurrency tests in `make test` |
 | M6.6 | `process-broker` evidence: every deny case; with M6.3b, one approved launch |
 | M6.7 | every M6 acceptance item named in a hosted log line; NOT EXERCISED cases listed, never counted |
@@ -427,7 +439,7 @@ and M6.4 and M6.6 gain their A2 exits.
 
 | Risk | Owner of the decision | Closed when |
 |---|---|---|
-| standing grants across a policy change | M6.4's ADR | decided |
+| standing grants across a policy change | ADR-0084 OD-6 (Proposed): Option A, the activation fence | OD-6 accepted |
 | no presence factor: the four A2 classes `DENY` through M6 | ADR-0078 OD-3 (accepted) | a factor's ADR, after M6 |
 | casefold filesystem evidence | engineering | the hosted plan in the handoff §G runs |
 | ISR2-07 branch protection | the owner | a ruleset, or a recorded decision |
@@ -440,8 +452,16 @@ and M6.4 and M6.6 gain their A2 exits.
 
 ## 10. Next engineering task
 
-**M6.4 -- standing grants -- is next (2026-12-05), and has not started.** It
-starts once M6.3's final closeout records are committed and their CI passes.
+**M6.4 -- standing grants -- is built locally (2026-12-06): not committed;
+hosted evidence pending.** [ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md)
+(Proposed) is the record and [M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md)
+the report. M6.3's final closeout records, committed as `52270e5`, passed
+CI #243 (run 47544368001, 33 of 33) and CodeQL #57 (4 of 4). No standing
+grant can be created in any build: creation is an A2 act, and M6 has no
+presence factor. M6.5 has not started.
+
+*Earlier (2026-12-05):* M6.4 was next and had not started; it started once
+M6.3's final closeout records were committed and their CI passed.
 
 **M6.3 is closed** by the sole maintainer's decision, with its independent
 review deferred and not performed
@@ -466,7 +486,7 @@ review deferred and not performed
 | M6.3 | complete; closed by the sole maintainer's decision, its independent review deferred and not performed |
 | M6.3.1 | complete |
 | M6.3.2 | complete |
-| M6.4 | next; not started |
+| M6.4 | built locally; not committed; hosted evidence pending; ADR-0084 Proposed |
 | M6.5 | not started |
 | M6.6 | not started |
 | M6.7 | not started |

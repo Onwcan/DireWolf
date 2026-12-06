@@ -477,6 +477,134 @@ mod linux {
         assert!(fx.events("run.admit_replayed").is_empty());
     }
 
+    /// M6.4 (ADR-0084 §12-§13): a runtime cannot create, revoke, claim or
+    /// spend a standing grant over DWKP -- no operation names one, and every
+    /// member that would assert one (a grant, its id, an A2 level, a verified
+    /// presence, a cover, a beneficiary, a remembered approval, a coding
+    /// agent's permission mode) is an unknown field the production decoder
+    /// refuses before the state layer sees anything. The approver protocol's
+    /// own grant frames on this socket are not DWKP, and are never answered
+    /// as the approver endpoint would.
+    #[test]
+    fn a_runtime_cannot_create_claim_or_spend_a_standing_grant_on_the_wire() {
+        let fx = Fixture::new("h-grant");
+        let _server = Server::start(&fx.args(&[]));
+        let mut audit = Audit::new(&fx);
+        let s = session(2);
+        let mut owner = connected(&fx);
+        let e = lease(&mut owner, &s).get();
+        let before = audit.state_records();
+        let grant_evidence = |case: &str| {
+            evidence("standing-grant-dwkp", case, "decoder", true, true);
+        };
+
+        // No DWKP operation creates, lists or revokes a grant: a `direwolf.`
+        // name is no operation; the approver protocol's own kind is not even
+        // a DWKP schema name.
+        for (case, schema, refused) in [
+            (
+                "grant-create-operation",
+                "direwolf.grant.create",
+                ErrorCode::UnknownOperation,
+            ),
+            (
+                "grant-revoke-operation",
+                "direwolf.grant.revoke",
+                ErrorCode::UnknownOperation,
+            ),
+            (
+                "grant-list-operation",
+                "direwolf.grant.list",
+                ErrorCode::UnknownOperation,
+            ),
+            (
+                "approver-grant-create-operation",
+                "grant.create",
+                ErrorCode::SchemaViolation,
+            ),
+        ] {
+            let mut client = connected(&fx);
+            client.body(envelope(schema, "", "").as_bytes()).unwrap();
+            let (code, _, _) = protocol_error(&mut client);
+            assert_eq!(code, refused, "{schema}");
+            audit.expect("malformed", Some(refused.as_str()));
+            grant_evidence(case);
+        }
+        // No member of a request asserts a grant, a level or a presence.
+        let claims = [
+            ("standing_grant", "true"),
+            ("grant_id", "\"00\""),
+            ("grant_cover", "{}"),
+            ("assurance", "\"A2\""),
+            ("verified_presence", "true"),
+            ("presence", "\"00\""),
+            ("beneficiary", "\"uid:0\""),
+            ("remembered_approval", "true"),
+            ("permission_mode", "\"bypassPermissions\""),
+        ];
+        for (field, value) in claims {
+            for placement in ["envelope", "payload"] {
+                let member = format!(r#","{field}":{value}"#);
+                let text = if placement == "envelope" {
+                    admit_json(&s, e, "grant-key", &member, "")
+                } else {
+                    admit_json(&s, e, "grant-key", "", &member)
+                };
+                let mut client = connected(&fx);
+                client.body(text.as_bytes()).unwrap();
+                let (code, violation, path) = protocol_error(&mut client);
+                assert_eq!(
+                    code,
+                    ErrorCode::SchemaViolation,
+                    "{field} in the {placement}"
+                );
+                assert_eq!(violation, Some(Violation::UnknownField), "{field}");
+                assert!(path.ends_with(field), "{path}");
+                audit.expect("malformed", Some("PROTOCOL_SCHEMA_VIOLATION"));
+                grant_evidence(&format!("grant-claim-{field}-in-{placement}"));
+            }
+        }
+        // The approver protocol's grant frames, sent on the runtime's door
+        // before a handshake: not DWKP's, and never an approver answer.
+        for (case, request) in [
+            (
+                "approverp-grant-create-on-dwkp",
+                dwk_proto::approverp::Request::GrantCreate,
+            ),
+            (
+                "approverp-grant-list-on-dwkp",
+                dwk_proto::approverp::Request::GrantList,
+            ),
+        ] {
+            let mut client = Client::connect(&fx.socket());
+            let _ = client.raw(&request.encode_frame().unwrap());
+            loop {
+                let received = client.recv(PROMPT);
+                if received.is_closed() {
+                    break;
+                }
+                assert!(
+                    !matches!(received.message().body, DwkpBody::AuthorityRefused(_)),
+                    "{case}: answered as an operation"
+                );
+            }
+            grant_evidence(case);
+        }
+        // None reached the state layer; the honest request still admits.
+        assert_eq!(audit.state_records(), before);
+        let admitted = owner.call(&admit_simple(
+            &s,
+            Epoch::new(e).unwrap(),
+            "grant-key",
+            &["model.call:*"],
+        ));
+        assert!(
+            matches!(admitted.body, DwkpBody::RunGrant(_)),
+            "{:?}",
+            admitted.body
+        );
+    }
+
     #[test]
     fn the_connection_protocol_is_handshake_first_and_once() {
         let fx = Fixture::new("h-order");

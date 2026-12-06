@@ -35,12 +35,32 @@
 //! postcondition's — so even a postcondition that somehow reached this
 //! function without the load check cannot widen the decision.
 //!
+//! # A standing grant is read in phase two only (M6.4)
+//!
+//! [ADR-0084] §11: phase one answers every `unless.standing_grant` as if no
+//! grant were held -- so a grant can never skip a denying rule, enable a
+//! rule that applies only with one, or change which rule matches -- and
+//! phase two reads the context's cover only for the action being decided
+//! and the primary rule that matched. Which rule a grant could answer is
+//! `provisional`: phase one alone, pure, with no grant in it, compiled into
+//! test builds alone, as the matching that calls it is. The state layer
+//! matches a grant to that rule and that action, builds the cover once, and
+//! asks [`evaluate`] again; nothing here searches for a permissive answer,
+//! and a shipped build has no cover to pass. The evaluator's public
+//! functions stay [`evaluate`] and [`would_require_approval`] (F-06 OF-2):
+//! nothing outside it can reach a decision past the egress ceiling.
+//!
 //! [`POLICY.md`]: ../../../../../docs/POLICY.md
 //! [ADR-0028]: ../../../../../docs/adr/0028-policy-input-ownership.md
+//! [ADR-0084]: ../../../../../docs/adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md
 
 use crate::capability::Namespace;
 
+#[cfg(test)]
+use super::RuleId;
 use super::action::CanonicalAction;
+#[cfg(test)]
+use super::approval::ApprovalSpec;
 use super::context::PolicyContext;
 use super::effect::Effect;
 use super::obligation::Obligations;
@@ -48,6 +68,41 @@ use super::predicate::{Match, Unevaluable};
 use super::reason::Reason;
 use super::rule::{CompiledPolicy, Postcondition, Rule};
 use super::{Decision, MatchedRule};
+
+/// Phase one's rule, when it asks for an approval: its id and the approval
+/// shape it offers. What a standing grant could answer (M6.4, ADR-0084
+/// §11) -- found with no grant read, by the same scan [`evaluate`] makes.
+/// Test builds only: a shipped build matches no grant.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Provisional {
+    /// The primary rule.
+    pub(crate) rule: RuleId,
+    /// Its approval shape.
+    pub(crate) approval: ApprovalSpec,
+}
+
+/// The primary rule phase one matches for `action` in `context`, if it is
+/// a `REQUIRE_APPROVAL` with an approval shape; `None` for any other rule,
+/// an unevaluable predicate, or no match. Pure, and grant-free: phase one
+/// never reads the standing grant, so what it returns cannot depend on one.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn provisional(
+    policy: &CompiledPolicy,
+    action: &CanonicalAction,
+    context: &PolicyContext,
+) -> Option<Provisional> {
+    match first_match(policy, action, context)? {
+        Matched::Rule(rule) if rule.effect() == Effect::RequireApproval => {
+            rule.approval().map(|approval| Provisional {
+                rule: rule.id().clone(),
+                approval: approval.clone(),
+            })
+        }
+        Matched::Rule(_) | Matched::Unresolved { .. } => None,
+    }
+}
 
 /// Whether approval would be required, which is a fact about the evaluation
 /// and not about the caller.
@@ -154,7 +209,12 @@ fn by_rules(
                     Match::No => continue,
                     Match::Yes => {}
                 }
-                if post.unless().suppresses(context) {
+                // Phase two reads a standing grant, for this action and this
+                // primary rule only (ADR-0084 §11).
+                if post
+                    .unless()
+                    .suppresses(context, Some((action, primary.id())))
+                {
                     continue;
                 }
                 // The meet, not an assignment. `narrows()` was checked at
@@ -230,7 +290,8 @@ fn first_match<'a>(
             Match::No => continue,
             Match::Yes => {}
         }
-        if rule.unless().suppresses(context) {
+        // Phase one never reads a standing grant (ADR-0084 §11).
+        if rule.unless().suppresses(context, None) {
             continue;
         }
         return Some(Matched::Rule(rule));

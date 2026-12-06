@@ -273,14 +273,14 @@ def _recovery_output(
 def test_the_expectations_follow_the_case() -> None:
     spend = dw.approval_crash_expected(CASE)
     assert (spend["requests"], spend["approvals"], spend["uses"], spend["intents"]) == (1, 1, 1, 1)
-    # Schema 16 since M6.3.1 (ADR-0082): every recovery reads it.
-    assert spend["version"] == 16 and spend["fenced"] == "refused" and spend["durable"] is True
+    # Schema 17 since M6.4 (ADR-0084, Proposed): every recovery reads it.
+    assert spend["version"] == 17 and spend["fenced"] == "refused" and spend["durable"] is True
     undone = dw.approval_crash_expected(dw.APPROVAL_CRASH_CASES[2])  # use before commit
     assert (undone["uses"], undone["intents"]) == (0, 0)
     by_name = {case[0]: case for case in dw.APPROVAL_CRASH_CASES}
     before = dw.approval_crash_expected(by_name["migration-before-commit"])
     after = dw.approval_crash_expected(by_name["migration-after-commit"])
-    assert (before["version"], after["version"]) == (14, 16)
+    assert (before["version"], after["version"]) == (14, 17)
     assert before["fenced"] == after["fenced"] == "migrated"
     expiry = dw.approval_crash_expected(by_name["expiry-after-commit"])
     assert (expiry["requests"], expiry["approvals"]) == (2, 1)
@@ -524,9 +524,12 @@ def test_the_tasks_run_in_ci_and_the_makefile() -> None:
     build = ci[ci.index("\n  build:\n") :]
     build = build[: build.index("\n\n  #")]
     release = build.index("      - run: cargo build --workspace --release\n")
-    # The job's last step: the slice ends before its newline.
-    assert build.endswith("\n      - run: make approval-registry-separation")
-    assert build.index("      - run: make approval-registry-separation") > release
+    # The job's last steps -- M6.4's separation after M6.2.1's: the slice
+    # ends before the last one's newline.
+    assert build.endswith("\n      - run: make standing-grant-separation")
+    separation = build.index("      - run: make approval-registry-separation")
+    assert separation > release
+    assert build.index("      - run: make standing-grant-separation") > separation
     assert "build" in ci[ci.index("\n  ci:\n") :]
 
 

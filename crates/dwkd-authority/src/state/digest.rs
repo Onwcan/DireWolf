@@ -81,9 +81,25 @@ pub(crate) const APPROVAL_REQUEST: &str = "direwolf.approval.request.v1";
 /// An approval's id (M6.2): the request it was decided on.
 pub(crate) const APPROVAL: &str = "direwolf.approval.v1";
 
+/// A standing grant's id (M6.4, ADR-0084 §2): its grantor, beneficiary,
+/// predicate digest, creation instant and the store's grant count before it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "a grant is created only by the test builds' presence fixture (ADR-0084 section 12)"
+    )
+)]
+pub(crate) const STANDING_GRANT: &str = "direwolf.standing_grant.v1";
+
+/// A standing grant use's action fingerprint (M6.4, ADR-0084 §16): the
+/// verb, the executable's path and digest, the exact argv and the
+/// environment's digest -- what `grant.used` names instead of the argv.
+pub(crate) const STANDING_GRANT_ACTION: &str = "direwolf.standing_grant.action.v1";
+
 /// Every domain, for the test that they are pairwise distinct.
 #[cfg(test)]
-const ALL_DOMAINS: [&str; 15] = [
+const ALL_DOMAINS: [&str; 17] = [
     POLICY_REVISION,
     ADMIT_REQUEST,
     AUDIT_RECORD,
@@ -99,6 +115,8 @@ const ALL_DOMAINS: [&str; 15] = [
     WORKLOAD_REQUEST,
     APPROVAL_REQUEST,
     APPROVAL,
+    STANDING_GRANT,
+    STANDING_GRANT_ACTION,
 ];
 
 /// The plain SHA-256 of `bytes`, **not** domain-separated: for a digest an

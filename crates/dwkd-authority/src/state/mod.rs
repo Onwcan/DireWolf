@@ -74,6 +74,12 @@ mod environment_ops;
 mod error;
 mod files;
 mod gate;
+// M6.4 (ADR-0084, Proposed): standing grants. The positive half --
+// creation, matching, use and the presence fixture -- is compiled into test
+// builds only (`grant_match`; TX078, TX079).
+#[cfg(test)]
+mod grant_match;
+mod grants;
 mod identity;
 mod ids;
 #[cfg(all(test, target_os = "linux"))]
@@ -369,6 +375,12 @@ struct Attachments {
     /// attaches anything here -- or by a test. Unset, no approval is decided
     /// or spent.
     approvers: OnceLock<Vec<u32>>,
+    /// M6.4 (ADR-0084 §12): the presence fixture -- the test builds' stand-in
+    /// for a verifier of a presence factor. The field, its type and its one
+    /// setter exist in test builds only: a shipped build has no verifier, so
+    /// it creates, matches and spends no standing grant.
+    #[cfg(test)]
+    presence: OnceLock<grant_match::PresenceFixture>,
 }
 
 /// What every handle shares.
@@ -842,19 +854,26 @@ impl Authority {
         ceiling: &[String],
     ) -> Result<i64, AuthorityError> {
         self.transact(|work| {
-            let tx = work.tx;
-            let now = work.now;
-            let mut audit = |event: AuditEvent, fields: Fields| work.audit(event, fields);
-            policy_state::install(tx, now, prepared, &mut audit)?;
-            policy_state::activate(
-                tx,
-                now,
-                &prepared.revision,
-                mode,
-                flags,
-                ceiling,
-                &mut audit,
-            )
+            let id = {
+                let tx = work.tx;
+                let now = work.now;
+                let mut audit = |event: AuditEvent, fields: Fields| work.audit(event, fields);
+                policy_state::install(tx, now, prepared, &mut audit)?;
+                policy_state::activate(
+                    tx,
+                    now,
+                    &prepared.revision,
+                    mode,
+                    flags,
+                    ceiling,
+                    &mut audit,
+                )?
+            };
+            // M6.4 (ADR-0084 §8): in the activation's own transaction, every
+            // open standing grant of another activation ends, never to
+            // reopen; one found past its life ends `EXPIRED`.
+            grants::fence(work, id)?;
+            Ok(id)
         })
     }
 

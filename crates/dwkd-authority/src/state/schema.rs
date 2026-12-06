@@ -51,7 +51,7 @@ use rusqlite::Connection;
 pub(super) const APPLICATION_ID: i64 = 0x4457_4B44;
 
 /// The schema version this build creates and understands.
-pub(super) const CURRENT_VERSION: i64 = 16;
+pub(super) const CURRENT_VERSION: i64 = 17;
 
 /// Schema version 1, the first. Static text: nothing in it is assembled from a
 /// value, and every value the authority stores is bound as a parameter.
@@ -2027,6 +2027,174 @@ WHEN NOT EXISTS (SELECT 1 FROM run WHERE run_id = NEW.run_id AND state = 'REAPED
 BEGIN SELECT RAISE(ABORT, 'a repetition fault ends its run on its binding''s third denial'); END;
 ";
 
+/// Schema version 17 (M6.4, ADR-0084, Proposed): standing grants -- a
+/// durable, bounded predicate bound to one principal, one agent profile
+/// revision, one workspace, one rule and one policy activation, and each
+/// use of it.
+///
+/// **The migration grants nothing.** Both tables start empty; no request,
+/// approval, use or policy `ALLOW` of an older store is read into them; and
+/// nothing of schema 16 changes but one guard added to `approval_use` (an
+/// intent a grant has spent is not spent again by an approval).
+///
+/// What the database itself holds, beside what the registry's Rust checks:
+///
+/// * A grant is created `OPEN`, unused, under the latest activation and its
+///   revision, by an approver who is never its beneficiary, at `A2` -- the
+///   only level the column admits -- with a life of at most 90 days of the
+///   registry clock (7 776 000 000 ms), a total limit of 1..=10 000 or none,
+///   a daily limit of 1..=1 000 or none and never above the total. Every
+///   member but its uses and its end is immutable; it ends once --
+///   `EXHAUSTED`, `EXPIRED`, `REVOKED` (by a named revoker) or
+///   `POLICY_INVALIDATED` -- and is never deleted.
+/// * A use spends an `OPEN` grant inside its life, as its next sequence,
+///   within its day's limit, for an `ACTIVE` run of its beneficiary under its
+///   profile revision, workspace and activation, on that run's `LAUNCHING`
+///   intent -- an intent no approval has spent; the database counts it, and
+///   the use that reaches the total ends the grant `EXHAUSTED`. A use is
+///   never updated or deleted: no refund.
+/// * An approval use on an intent a grant has spent is refused: one
+///   invocation, one authority.
+pub(super) const SCHEMA_V17: &str = r"
+CREATE TABLE standing_grant (
+    grant_id                TEXT    PRIMARY KEY CHECK (length(grant_id) = 64
+                                                       AND grant_id NOT GLOB '*[^0-9a-f]*'),
+    beneficiary             TEXT    NOT NULL CHECK (length(beneficiary) BETWEEN 5 AND 14
+                                                    AND substr(beneficiary, 1, 4) = 'uid:'
+                                                    AND substr(beneficiary, 5) NOT GLOB '*[^0-9]*'),
+    granted_by              TEXT    NOT NULL CHECK (length(granted_by) BETWEEN 5 AND 14
+                                                    AND substr(granted_by, 1, 4) = 'uid:'
+                                                    AND substr(granted_by, 5) NOT GLOB '*[^0-9]*'),
+    channel                 TEXT    NOT NULL CHECK (channel = 'APPROVER_ENDPOINT'),
+    assurance               TEXT    NOT NULL CHECK (assurance = 'A2'),
+    presence_sha256         TEXT    NOT NULL CHECK (length(presence_sha256) = 64
+                                                    AND presence_sha256 NOT GLOB '*[^0-9a-f]*'),
+    agent_profile           TEXT    NOT NULL CHECK (length(agent_profile) BETWEEN 1 AND 64),
+    agent_profile_revision  INTEGER NOT NULL CHECK (agent_profile_revision >= 1),
+    workspace_id            TEXT    NOT NULL REFERENCES workspace(workspace_id) ON DELETE RESTRICT,
+    rule_id                 TEXT    NOT NULL CHECK (length(rule_id) BETWEEN 1 AND 128),
+    scope                   TEXT    NOT NULL CHECK (scope = 'executable_and_argv'),
+    predicate_schema        TEXT    NOT NULL CHECK (predicate_schema =
+                                                    'direwolf.standing_grant.predicate.v1'),
+    predicate_sha256        TEXT    NOT NULL CHECK (length(predicate_sha256) = 64
+                                                    AND predicate_sha256 NOT GLOB '*[^0-9a-f]*'),
+    predicate               BLOB    NOT NULL CHECK (length(predicate) BETWEEN 2 AND 16384),
+    max_taint               TEXT    NOT NULL CHECK (max_taint IN ('NONE', 'LOCAL_UNVERIFIED')),
+    interactive_only        INTEGER NOT NULL CHECK (interactive_only IN (0, 1)),
+    activation_id           INTEGER NOT NULL REFERENCES activation(id) ON DELETE RESTRICT,
+    policy_revision         TEXT    NOT NULL REFERENCES policy_revision(revision)
+                                             ON DELETE RESTRICT,
+    created_ms              INTEGER NOT NULL CHECK (created_ms >= 0),
+    not_after_ms            INTEGER NOT NULL CHECK (not_after_ms > created_ms
+                                                    AND not_after_ms - created_ms <= 7776000000),
+    max_uses_total          INTEGER CHECK (max_uses_total IS NULL
+                                           OR max_uses_total BETWEEN 1 AND 10000),
+    max_uses_per_day        INTEGER CHECK (max_uses_per_day IS NULL
+                                           OR max_uses_per_day BETWEEN 1 AND 1000),
+    uses                    INTEGER NOT NULL CHECK (uses >= 0
+                                                    AND (max_uses_total IS NULL
+                                                         OR uses <= max_uses_total)),
+    state                   TEXT    NOT NULL CHECK (state IN ('OPEN', 'EXHAUSTED', 'EXPIRED',
+                                                              'REVOKED', 'POLICY_INVALIDATED')),
+    ended_ms                INTEGER,
+    ended_reason            TEXT    CHECK (ended_reason IS NULL
+                                           OR (length(ended_reason) BETWEEN 1 AND 64
+                                               AND ended_reason NOT GLOB '*[^A-Z0-9_]*')),
+    revoked_by              TEXT    CHECK (revoked_by IS NULL
+                                           OR (length(revoked_by) BETWEEN 5 AND 14
+                                               AND substr(revoked_by, 1, 4) = 'uid:'
+                                               AND substr(revoked_by, 5) NOT GLOB '*[^0-9]*')),
+    CHECK (beneficiary != granted_by),
+    CHECK (max_uses_per_day IS NULL OR max_uses_total IS NULL
+           OR max_uses_per_day <= max_uses_total),
+    CHECK ((state = 'OPEN') = (ended_ms IS NULL)),
+    CHECK ((state = 'OPEN') = (ended_reason IS NULL)),
+    CHECK ((state = 'REVOKED') = (revoked_by IS NOT NULL)),
+    CHECK (state != 'EXHAUSTED' OR (max_uses_total IS NOT NULL AND uses = max_uses_total)),
+    CHECK (state != 'EXPIRED' OR ended_ms >= not_after_ms),
+    FOREIGN KEY (agent_profile, agent_profile_revision)
+        REFERENCES agent_profile(name, revision) ON DELETE RESTRICT
+) STRICT;
+CREATE INDEX standing_grant_by_beneficiary ON standing_grant(beneficiary, agent_profile,
+    agent_profile_revision, workspace_id, rule_id, state);
+CREATE INDEX standing_grant_by_activation ON standing_grant(activation_id, state);
+CREATE INDEX standing_grant_by_grantor ON standing_grant(granted_by, created_ms);
+CREATE TRIGGER standing_grant_no_delete BEFORE DELETE ON standing_grant
+BEGIN SELECT RAISE(ABORT, 'a standing grant is never deleted'); END;
+CREATE TRIGGER standing_grant_fixed BEFORE UPDATE OF grant_id, beneficiary, granted_by, channel,
+    assurance, presence_sha256, agent_profile, agent_profile_revision, workspace_id, rule_id,
+    scope, predicate_schema, predicate_sha256, predicate, max_taint, interactive_only,
+    activation_id, policy_revision, created_ms, not_after_ms, max_uses_total, max_uses_per_day
+ON standing_grant
+BEGIN SELECT RAISE(ABORT, 'a standing grant is immutable but for its uses and its end'); END;
+CREATE TRIGGER standing_grant_created_open BEFORE INSERT ON standing_grant
+WHEN NEW.uses != 0 OR NEW.state != 'OPEN' OR NEW.ended_ms IS NOT NULL
+  OR NEW.ended_reason IS NOT NULL OR NEW.revoked_by IS NOT NULL
+  OR NEW.activation_id IS NOT (SELECT max(id) FROM activation)
+  OR NEW.policy_revision IS NOT (SELECT policy_revision FROM activation
+                                 WHERE id = NEW.activation_id)
+BEGIN SELECT RAISE(ABORT, 'a standing grant starts open and unused, under the active policy'); END;
+CREATE TRIGGER standing_grant_uses_are_its_records BEFORE UPDATE OF uses ON standing_grant
+WHEN NEW.uses != (SELECT count(*) FROM standing_grant_use WHERE grant_id = NEW.grant_id)
+BEGIN SELECT RAISE(ABORT, 'a standing grant''s uses are its use records'); END;
+CREATE TRIGGER standing_grant_ends_once BEFORE UPDATE OF state, ended_ms, ended_reason,
+    revoked_by ON standing_grant
+WHEN OLD.state != 'OPEN'
+BEGIN SELECT RAISE(ABORT, 'a standing grant ends once'); END;
+
+CREATE TABLE standing_grant_use (
+    grant_id       TEXT    NOT NULL REFERENCES standing_grant(grant_id) ON DELETE RESTRICT,
+    seq            INTEGER NOT NULL CHECK (seq BETWEEN 1 AND 10000),
+    day            INTEGER NOT NULL CHECK (day >= 0),
+    invocation_id  TEXT    NOT NULL UNIQUE REFERENCES workload(invocation_id) ON DELETE RESTRICT,
+    run_id         TEXT    NOT NULL REFERENCES run(run_id) ON DELETE RESTRICT,
+    action_sha256  TEXT    NOT NULL CHECK (length(action_sha256) = 64
+                                           AND action_sha256 NOT GLOB '*[^0-9a-f]*'),
+    used_ms        INTEGER NOT NULL CHECK (used_ms >= 0),
+    CHECK (day = used_ms / 86400000),
+    PRIMARY KEY (grant_id, seq)
+) STRICT;
+CREATE INDEX standing_grant_use_by_day ON standing_grant_use(grant_id, day);
+CREATE TRIGGER standing_grant_use_no_update BEFORE UPDATE ON standing_grant_use
+BEGIN SELECT RAISE(ABORT, 'a standing grant use is immutable'); END;
+CREATE TRIGGER standing_grant_use_no_delete BEFORE DELETE ON standing_grant_use
+BEGIN SELECT RAISE(ABORT, 'a standing grant use is never deleted'); END;
+CREATE TRIGGER standing_grant_use_spends_an_open_grant BEFORE INSERT ON standing_grant_use
+WHEN NOT EXISTS (SELECT 1 FROM standing_grant g
+                 JOIN run r ON r.run_id = NEW.run_id
+                 JOIN session_workspace w ON w.session_id = r.session_id
+                 WHERE g.grant_id = NEW.grant_id AND g.state = 'OPEN'
+                 AND NEW.seq = g.uses + 1
+                 AND NEW.used_ms >= g.created_ms AND NEW.used_ms < g.not_after_ms
+                 AND r.state = 'ACTIVE' AND r.subject = g.beneficiary
+                 AND r.agent_profile = g.agent_profile
+                 AND r.agent_profile_revision = g.agent_profile_revision
+                 AND r.activation_id = g.activation_id
+                 AND w.workspace_id = g.workspace_id
+                 AND (g.max_uses_per_day IS NULL
+                      OR (SELECT count(*) FROM standing_grant_use u
+                          WHERE u.grant_id = g.grant_id AND u.day = NEW.day)
+                         < g.max_uses_per_day))
+  OR NOT EXISTS (SELECT 1 FROM workload l WHERE l.invocation_id = NEW.invocation_id
+                 AND l.run_id = NEW.run_id AND l.state = 'LAUNCHING')
+  OR EXISTS (SELECT 1 FROM approval_use a WHERE a.invocation_id = NEW.invocation_id)
+BEGIN SELECT RAISE(ABORT, 'a standing grant use spends an open grant of its beneficiary''s run, within its limits, once, on its intent'); END;
+CREATE TRIGGER standing_grant_use_counts AFTER INSERT ON standing_grant_use
+BEGIN
+UPDATE standing_grant SET uses = uses + 1,
+    state = CASE WHEN max_uses_total IS NOT NULL AND uses + 1 = max_uses_total
+                 THEN 'EXHAUSTED' ELSE state END,
+    ended_ms = CASE WHEN max_uses_total IS NOT NULL AND uses + 1 = max_uses_total
+                    THEN NEW.used_ms ELSE ended_ms END,
+    ended_reason = CASE WHEN max_uses_total IS NOT NULL AND uses + 1 = max_uses_total
+                        THEN 'EXHAUSTED' ELSE ended_reason END
+WHERE grant_id = NEW.grant_id;
+END;
+CREATE TRIGGER approval_use_not_on_a_grants_intent BEFORE INSERT ON approval_use
+WHEN EXISTS (SELECT 1 FROM standing_grant_use WHERE invocation_id = NEW.invocation_id)
+BEGIN SELECT RAISE(ABORT, 'an invocation spends one authority: a standing grant spent it'); END;
+";
+
 /// One step from a version to the next.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Migration {
@@ -2101,6 +2269,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         to: 16,
         sql: SCHEMA_V16,
+    },
+    Migration {
+        to: 17,
+        sql: SCHEMA_V17,
     },
 ];
 
@@ -2257,8 +2429,8 @@ mod tests {
     use super::{
         APPLICATION_ID, CURRENT_VERSION, MIGRATIONS, Migration, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3,
         SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
-        SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, Shape, ShapeError, decide,
-        migrate, verify_exact,
+        SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, Shape, ShapeError,
+        decide, migrate, verify_exact,
     };
     use rusqlite::Connection;
 
@@ -2333,6 +2505,7 @@ mod tests {
         assert!(conn.execute_batch(SCHEMA_V14).is_ok());
         assert!(conn.execute_batch(SCHEMA_V15).is_ok());
         assert!(conn.execute_batch(SCHEMA_V16).is_ok());
+        assert!(conn.execute_batch(SCHEMA_V17).is_ok());
         assert!(
             conn.execute_batch("DROP TRIGGER run_never_resurrects")
                 .is_ok()
@@ -2364,6 +2537,7 @@ mod tests {
         assert!(conn.execute_batch(SCHEMA_V14).is_ok());
         assert!(conn.execute_batch(SCHEMA_V15).is_ok());
         assert!(conn.execute_batch(SCHEMA_V16).is_ok());
+        assert!(conn.execute_batch(SCHEMA_V17).is_ok());
         assert!(
             conn.execute_batch("CREATE TABLE backdoor (x INTEGER)")
                 .is_ok()
@@ -4037,7 +4211,7 @@ mod tests {
         let fifteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 15).collect();
         assert_eq!(migrate(&tx, 0, &fifteen).ok(), Some(15));
         assert_eq!(migrate(&tx, 15, MIGRATIONS).ok(), Some(CURRENT_VERSION));
-        assert_eq!(CURRENT_VERSION, 16);
+        const { assert!(CURRENT_VERSION >= 16) };
         let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
         for sql in [
             "SELECT count(*) FROM run_fault",
@@ -4120,5 +4294,285 @@ mod tests {
             )
             .ok();
         assert_eq!(added, Some(0), "nothing of version 16 remains");
+    }
+
+    /// A store at version 17 with what a grant names: one policy revision and
+    /// its activation, one installed profile revision and one workspace. The
+    /// use record's guards need a real run and intent: the route tests hold
+    /// them (`state/grant_route_tests.rs`).
+    fn seventeen(tx: &rusqlite::Transaction<'_>) {
+        assert_eq!(migrate(tx, 0, MIGRATIONS).ok(), Some(CURRENT_VERSION));
+        let revision = "b".repeat(64);
+        for sql in [
+            format!(
+                "INSERT INTO policy_revision (revision, schema_version, profile, source_count, \
+                 installed_ms) VALUES ('{revision}', 1, 'm64', 1, 0)"
+            ),
+            format!(
+                "INSERT INTO activation (id, policy_revision, mode, allow_host_execution, \
+                 ceiling_digest, activated_ms) VALUES (1, '{revision}', 'BALANCED', 0, '{}', 0)",
+                "c".repeat(64)
+            ),
+            format!(
+                "INSERT INTO agent_profile (name, revision, digest, privacy_default, \
+                 installed_ms) VALUES ('coder', 1, '{}', 'LOCAL_ONLY', 0)",
+                "d".repeat(64)
+            ),
+            "INSERT INTO workspace (workspace_id, sensitivity, installed_ms) VALUES ('ws', 1, 0)"
+                .to_owned(),
+        ] {
+            assert!(tx.execute(&sql, []).is_ok(), "{sql}");
+        }
+    }
+
+    /// The `standing_grant` insert the tests vary: `overrides` replace the
+    /// named columns' SQL literals.
+    fn grant_insert(overrides: &[(&str, String)]) -> String {
+        let mut columns: Vec<(&str, String)> = vec![
+            ("grant_id", format!("'{}'", "e".repeat(64))),
+            ("beneficiary", "'uid:1000'".to_owned()),
+            ("granted_by", "'uid:2001'".to_owned()),
+            ("channel", "'APPROVER_ENDPOINT'".to_owned()),
+            ("assurance", "'A2'".to_owned()),
+            ("presence_sha256", format!("'{}'", "f".repeat(64))),
+            ("agent_profile", "'coder'".to_owned()),
+            ("agent_profile_revision", "1".to_owned()),
+            ("workspace_id", "'ws'".to_owned()),
+            ("rule_id", "'approve-novel-exec'".to_owned()),
+            ("scope", "'executable_and_argv'".to_owned()),
+            (
+                "predicate_schema",
+                "'direwolf.standing_grant.predicate.v1'".to_owned(),
+            ),
+            ("predicate_sha256", format!("'{}'", "a".repeat(64))),
+            ("predicate", "X'7b7d'".to_owned()),
+            ("max_taint", "'NONE'".to_owned()),
+            ("interactive_only", "0".to_owned()),
+            ("activation_id", "1".to_owned()),
+            ("policy_revision", format!("'{}'", "b".repeat(64))),
+            ("created_ms", "1000".to_owned()),
+            ("not_after_ms", "2000".to_owned()),
+            ("max_uses_total", "NULL".to_owned()),
+            ("max_uses_per_day", "NULL".to_owned()),
+            ("uses", "0".to_owned()),
+            ("state", "'OPEN'".to_owned()),
+        ];
+        for (name, value) in overrides {
+            let Some(slot) = columns.iter_mut().find(|(column, _)| column == name) else {
+                unreachable!("{name} is a column")
+            };
+            slot.1.clone_from(value);
+        }
+        let names: Vec<&str> = columns.iter().map(|(name, _)| *name).collect();
+        let values: Vec<&str> = columns.iter().map(|(_, value)| value.as_str()).collect();
+        format!(
+            "INSERT INTO standing_grant ({}) VALUES ({})",
+            names.join(", "),
+            values.join(", ")
+        )
+    }
+
+    /// M6.4 (ADR-0084 §15): version 17 adds the standing-grant registry,
+    /// empty -- the migration grants nothing -- and the database refuses
+    /// every grant no guard would write: an A1 grant, a self-grant, a life
+    /// past 90 days or of none, a zero or inverted limit, a grant under an
+    /// earlier activation, a grant that does not start open and unused; and
+    /// it keeps an ended grant ended and every member fixed.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn version_17_adds_an_empty_grant_registry_and_refuses_what_no_guard_writes() {
+        let Ok(mut conn) = Connection::open_in_memory() else {
+            unreachable!("in-memory SQLite")
+        };
+        assert!(conn.pragma_update(None, "foreign_keys", true).is_ok());
+        let Ok(tx) = conn.transaction() else {
+            unreachable!("a transaction")
+        };
+        seventeen(&tx);
+        let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
+        for sql in [
+            "SELECT count(*) FROM standing_grant",
+            "SELECT count(*) FROM standing_grant_use",
+        ] {
+            assert_eq!(count(sql), Some(0), "{sql}: nothing is inherited");
+        }
+        let refused: [(&str, &[(&str, String)]); 14] = [
+            ("an A1 grant", &[("assurance", "'A1'".to_owned())]),
+            ("a self-grant", &[("granted_by", "'uid:1000'".to_owned())]),
+            (
+                "a life past the cap",
+                &[("not_after_ms", "7776001001".to_owned())],
+            ),
+            ("no life", &[("not_after_ms", "1000".to_owned())]),
+            ("a zero total", &[("max_uses_total", "0".to_owned())]),
+            ("a zero day", &[("max_uses_per_day", "0".to_owned())]),
+            (
+                "a day above the total",
+                &[
+                    ("max_uses_total", "3".to_owned()),
+                    ("max_uses_per_day", "4".to_owned()),
+                ],
+            ),
+            ("an exact action", &[("scope", "'exact_action'".to_owned())]),
+            ("a subtree", &[("scope", "'path_subtree'".to_owned())]),
+            (
+                "an external taint ceiling",
+                &[("max_taint", "'EXTERNAL_UNTRUSTED'".to_owned())],
+            ),
+            ("a used start", &[("uses", "1".to_owned())]),
+            ("a revoked start", &[("state", "'REVOKED'".to_owned())]),
+            (
+                "another revision",
+                &[("policy_revision", format!("'{}'", "9".repeat(64)))],
+            ),
+            (
+                "an unknown activation",
+                &[("activation_id", "2".to_owned())],
+            ),
+        ];
+        for (what, overrides) in refused {
+            assert!(
+                tx.execute(&grant_insert(overrides), []).is_err(),
+                "{what} was written"
+            );
+        }
+        // Exactly the cap is a life; one past is not (above).
+        assert!(
+            tx.execute(
+                &grant_insert(&[("not_after_ms", "7776001000".to_owned())]),
+                []
+            )
+            .is_ok(),
+            "exactly 90 days is a life"
+        );
+        let id = "e".repeat(64);
+        for (what, sql) in [
+            (
+                "a widened life",
+                "UPDATE standing_grant SET not_after_ms = 7776001001",
+            ),
+            (
+                "a new beneficiary",
+                "UPDATE standing_grant SET beneficiary = 'uid:3000'",
+            ),
+            (
+                "a new predicate",
+                "UPDATE standing_grant SET predicate = X'7b207d'",
+            ),
+            (
+                "a raised limit",
+                "UPDATE standing_grant SET max_uses_total = 5",
+            ),
+            (
+                "a use without its record",
+                "UPDATE standing_grant SET uses = 1",
+            ),
+            ("a deletion", "DELETE FROM standing_grant"),
+            (
+                "a revocation with no revoker",
+                "UPDATE standing_grant SET state = 'REVOKED', ended_ms = 5, \
+                 ended_reason = 'REVOKED_BY_GRANTOR'",
+            ),
+            (
+                "an expiry before its end",
+                "UPDATE standing_grant SET state = 'EXPIRED', ended_ms = 5, \
+                 ended_reason = 'EXPIRED'",
+            ),
+        ] {
+            assert!(tx.execute(sql, []).is_err(), "{what} was written");
+        }
+        assert!(
+            tx.execute(
+                "UPDATE standing_grant SET state = 'POLICY_INVALIDATED', ended_ms = 5, \
+                 ended_reason = 'POLICY_CHANGED' WHERE grant_id = ?1",
+                [&id],
+            )
+            .is_ok(),
+            "a grant ends"
+        );
+        assert!(
+            tx.execute(
+                "UPDATE standing_grant SET state = 'OPEN', ended_ms = NULL, ended_reason = NULL",
+                []
+            )
+            .is_err(),
+            "an ended grant never reopens"
+        );
+        assert!(
+            tx.execute("UPDATE standing_grant SET ended_reason = 'EXPIRED'", [])
+                .is_err(),
+            "an end is written once"
+        );
+        assert_eq!(verify_exact(&tx).ok(), Some(Ok(())));
+    }
+
+    /// M6.4: a version-17 migration that fails part-way -- the store holds an
+    /// object named like the use record -- leaves the store at 16 with none
+    /// of version 17: one transaction, rolled back whole.
+    #[test]
+    fn a_version_17_migration_that_fails_midway_leaves_none_of_it() {
+        let Ok(conn) = Connection::open_in_memory() else {
+            unreachable!("in-memory SQLite")
+        };
+        let sixteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 16).collect();
+        {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                unreachable!("a transaction")
+            };
+            assert_eq!(migrate(&tx, 0, &sixteen).ok(), Some(16));
+            assert!(
+                tx.execute_batch("CREATE TABLE standing_grant_use (x INTEGER) STRICT;")
+                    .is_ok()
+            );
+            assert!(tx.commit().is_ok());
+        }
+        {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                unreachable!("a transaction")
+            };
+            assert!(migrate(&tx, 16, MIGRATIONS).is_err(), "the step must fail");
+        }
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap_or(-1);
+        assert_eq!(version, 16, "the version did not move");
+        let added = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN \
+                 ('standing_grant', 'standing_grant_by_beneficiary', \
+                 'approval_use_not_on_a_grants_intent')",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok();
+        assert_eq!(added, Some(0), "nothing of version 17 remains");
+    }
+
+    /// M6.4: a version-16 store migrates to 17 with every row it held and
+    /// nothing granted.
+    #[test]
+    fn version_17_migrates_a_version_16_store_and_grants_nothing() {
+        let Ok(conn) = Connection::open_in_memory() else {
+            unreachable!("in-memory SQLite")
+        };
+        let Ok(tx) = conn.unchecked_transaction() else {
+            unreachable!("a transaction")
+        };
+        let sixteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 16).collect();
+        assert_eq!(migrate(&tx, 0, &sixteen).ok(), Some(16));
+        assert_eq!(migrate(&tx, 16, MIGRATIONS).ok(), Some(CURRENT_VERSION));
+        assert_eq!(CURRENT_VERSION, 17);
+        let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
+        assert_eq!(count("SELECT count(*) FROM standing_grant"), Some(0));
+        assert_eq!(count("SELECT count(*) FROM standing_grant_use"), Some(0));
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN ('run_fault', \
+                 'approval_request_third_denial_ends_its_run', 'approval_use_counts')"
+            ),
+            Some(3),
+            "schema 16's objects are kept"
+        );
+        assert_eq!(verify_exact(&tx).ok(), Some(Ok(())));
     }
 }

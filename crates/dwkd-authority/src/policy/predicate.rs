@@ -31,6 +31,7 @@ use core::fmt;
 
 use crate::capability::{Scope, ScopeFamily, SyntacticScope, Verb};
 
+use super::RuleId;
 use super::action::{ArgvSafety, CanonicalAction, Environment, Novelty};
 use super::context::{ConfigKey, HostPlacement, Origin, PathAnchor, PolicyContext, TaintLevel};
 use super::effect::Effect;
@@ -368,7 +369,8 @@ pub struct Unless {
     pub config: Option<ConfigKey>,
     /// `standing_grant` — a standing grant covers the action.
     ///
-    /// Parsed because it is part of the format, and never satisfied before M6:
+    /// Read in phase two only, and only for the action and primary rule a
+    /// cover names (M6.4, ADR-0084 §11); never satisfied in a shipped build:
     /// see [`StandingGrantState`](super::context::StandingGrantState).
     pub standing_grant: Option<bool>,
 }
@@ -655,17 +657,30 @@ impl Unless {
 
     /// Whether the rule is suppressed.
     ///
-    /// `unless.standing_grant = true` suppresses when a grant is held, which
-    /// through M5 is never — the state type has one variant and it is
-    /// `Unavailable`. `unless.standing_grant = false` suppresses when one is
-    /// *not* held, which through M5 is always; it is accepted because the
-    /// grammar admits a boolean, and no shipped profile writes it.
+    /// `granted` says whether, and for what, the standing grant is read
+    /// (M6.4, ADR-0084 §11): `None` in phase one, where **no grant is ever
+    /// read** -- a grant held is answered as not held, so it can never skip
+    /// a primary rule, enable one, or change which one matches; and in phase
+    /// two `Some((action, primary))`, where a grant is held only if the
+    /// context's cover names this action and this primary rule
+    /// ([`StandingGrantState::covers`](super::context::StandingGrantState::covers)).
+    ///
+    /// `unless.standing_grant = true` suppresses when such a grant is held,
+    /// which in a shipped build is never: no cover can be made there.
+    /// `unless.standing_grant = false` suppresses when one is *not* held; it
+    /// is accepted because the grammar admits a boolean, and no shipped
+    /// profile writes it. A postcondition only narrows (`Effect::meet`), so
+    /// either spelling there can at most keep a narrowing from applying.
     #[must_use]
-    pub fn suppresses(&self, context: &PolicyContext) -> bool {
+    pub fn suppresses(
+        &self,
+        context: &PolicyContext,
+        granted: Option<(&CanonicalAction, &RuleId)>,
+    ) -> bool {
         let by_config = self.config.is_some_and(|key| context.config().is_set(key));
-        let by_grant = self
-            .standing_grant
-            .is_some_and(|wanted| context.standing_grant().is_held() == wanted);
+        let held = granted
+            .is_some_and(|(action, primary)| context.standing_grant().covers(action, primary));
+        let by_grant = self.standing_grant.is_some_and(|wanted| held == wanted);
         by_config || by_grant
     }
 }
