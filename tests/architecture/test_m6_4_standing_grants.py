@@ -14,7 +14,7 @@ the mutation table:
   registry's and the route tests', the runtime's door, the identities, the
   crash table -- and each suite is its tests.
 * **The bounds are constants**, the approver protocol still version 1, the
-  store at schema 17.
+  store at schema 17 (18 since M6.5's budget ledger).
 * **The record is accepted and nothing else moved.** ADR-0084 accepted, each
   of OD-1 to OD-12 recorded, indexed and counted; its digest the one line
   added to the accepted manifest, the 72 before it unchanged.
@@ -262,12 +262,12 @@ def test_the_crash_matrix_is_the_rust_table() -> None:
         ("GrantBeforeFence", "P"),
     ):
         assert letters[point] == letter, point
-    assert dw.GRANT_CRASH_SCHEMA == 17
-    assert "const GRANT_SCHEMA: i64 = 17;" in route
+    assert dw.GRANT_CRASH_SCHEMA == 18
+    assert "const GRANT_SCHEMA: i64 = 18;" in route
     for case in dw.GRANT_CRASH_CASES:
         expected = dw.grant_crash_expected(case)
         assert expected["suite"] == "authority-standing-grant-crash"
-        assert expected["version"] in (16, 17)
+        assert expected["version"] in (16, 18)
 
 
 # --- the separation scan -------------------------------------------------------
@@ -360,7 +360,7 @@ def test_the_bounds_are_constants_and_the_protocol_is_still_version_one() -> Non
     ):
         assert grants.count(constant) == 1, constant
     schema = _read(STATE / "schema.rs")
-    assert "pub(super) const CURRENT_VERSION: i64 = 17;" in schema
+    assert "pub(super) const CURRENT_VERSION: i64 = 18;" in schema
     assert "not_after_ms - created_ms <= 7776000000" in schema
     assert "CHECK (assurance = 'A2')" in schema
     protocol = _read(REPO_ROOT / "crates" / "dwk-proto" / "src" / "approverp.rs")
@@ -445,11 +445,12 @@ def test_adr_0084_is_indexed_counted_and_its_digest_added_alone() -> None:
     assert ours[0].split()[0] == actual
     earlier = "\n".join(entry for entry in entries if entry not in ours) + "\n"
     assert hashlib.sha256(earlier.encode("utf-8")).hexdigest() == EARLIER_DIGESTS_SHA256
-    assert _statuses() == {"accepted": 69, "proposed": 12, "superseded": 4}
+    # M6.5 adds ADR-0085, Proposed.
+    assert _statuses() == {"accepted": 69, "proposed": 13, "superseded": 4}
     readme = _read(REPO_ROOT / "README.md")
     dash = chr(0x2013)
-    assert f"85 architecture decision records (0000{dash}0084): 69 accepted" in readme
-    assert f"12 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074)." in readme
+    assert f"86 architecture decision records (0000{dash}0085): 69 accepted" in readme
+    assert f"13 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074, 0085)." in readme
     report = _read(REPO_ROOT / "docs" / "M6_4_IMPLEMENTATION.md")
     for phrase in (
         "ADR-0084",

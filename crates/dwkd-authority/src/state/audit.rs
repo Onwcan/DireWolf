@@ -329,6 +329,20 @@ pub enum AuditEvent {
     /// M6.4: a start activated another policy, mode, flag set or ceiling, and
     /// a standing grant of the earlier activation ended, never to reopen.
     GrantPolicyInvalidated,
+    /// M6.5 (ADR-0085, Proposed): a run's root budget was allocated, in its
+    /// admission's transaction, from the operator's configuration.
+    BudgetAllocated,
+    /// M6.5: an effect was charged to a budget, in its intent's transaction,
+    /// before it was dispatched; never refunded.
+    BudgetSpent,
+    /// M6.5: a child budget was reserved from its parent's available
+    /// balance. Only the test builds' hierarchy records one: no child has a
+    /// production producer before the agent loop.
+    BudgetReserved,
+    /// M6.5: a child budget was settled once: what it never spent went back
+    /// to its parent, what it spent stays consumed. Test builds only, as for
+    /// a reservation.
+    BudgetSettled,
     /// The effective start-up posture of a served incarnation: each control's
     /// condition and the acknowledgement that reduced it (F-03).
     AuthorityPosture,
@@ -336,7 +350,7 @@ pub enum AuditEvent {
 
 impl AuditEvent {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 89] = [
+    pub const ALL: [Self; 93] = [
         Self::StoreCreated,
         Self::StoreOpened,
         Self::PolicyInstalled,
@@ -425,6 +439,10 @@ impl AuditEvent {
         Self::GrantRevoked,
         Self::GrantExpired,
         Self::GrantPolicyInvalidated,
+        Self::BudgetAllocated,
+        Self::BudgetSpent,
+        Self::BudgetReserved,
+        Self::BudgetSettled,
         Self::AuthorityPosture,
     ];
 
@@ -520,6 +538,10 @@ impl AuditEvent {
             Self::GrantRevoked => "grant.revoked",
             Self::GrantExpired => "grant.expired",
             Self::GrantPolicyInvalidated => "grant.policy_invalidated",
+            Self::BudgetAllocated => "budget.allocated",
+            Self::BudgetSpent => "budget.spent",
+            Self::BudgetReserved => "budget.reserved",
+            Self::BudgetSettled => "budget.settled",
             Self::AuthorityPosture => "authority.posture",
         }
     }
@@ -579,6 +601,13 @@ impl Fields {
             Some(text) => self.text(key, text),
             None => self,
         }
+    }
+
+    /// A field of any shape: a budget's amounts (M6.5) are an object of
+    /// dimensions.
+    pub(crate) fn field(mut self, key: &'static str, value: Field) -> Self {
+        self.0.push((key, value));
+        self
     }
 
     pub(crate) fn list(mut self, key: &'static str, items: Vec<Field>) -> Self {

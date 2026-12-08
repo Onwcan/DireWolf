@@ -253,6 +253,17 @@ jobs:
       # termination -- each child killed with SIGKILL at its window by the
       # supervisor, the files it left recovered by another process.
       - run: make standing-grant-crash-evidence
+      # M6.5 (ADR-0085, Proposed): the hierarchical budget ledger on the
+      # real authority and store -- the root's allocation, the charges with
+      # their intents, reservations and settlement, conservation, the last
+      # unit under contention (the fake broker running nothing) -- each case
+      # once at its level, and the runtime's DWKP door refusing every budget
+      # operation and claim.
+      - run: make budget-ledger-evidence
+      # M6.5: the ledger's crash windows with real process termination --
+      # each child killed with SIGKILL at its window by the supervisor, the
+      # files it left recovered by another process.
+      - run: make budget-ledger-crash-evidence
       - run: make authority-write-probe
         env:
           DW_PROBE_AS: nobody
@@ -1025,6 +1036,11 @@ jobs:
       # -- the presence fixture, the creation, the cover's constructor, the
       # crash children -- each first found in the unit-test build.
       - run: make standing-grant-separation
+      # M6.5: no release artifact holds the budget hierarchy's test-only
+      # seams -- the reservation, the settlement, the node charge, the
+      # refusal type, the crash children -- each first found in the
+      # unit-test build.
+      - run: make budget-ledger-separation
 
   # M5e.6 (G2, G3): the M5 gate. It runs no evidence and starts no container.
   # It downloads the bundles the jobs it needs uploaded in THIS run -- no

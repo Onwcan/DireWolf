@@ -1408,6 +1408,132 @@ fn a_grant_for_one_origin_does_not_authorise_another_and_a_spent_grant_ends_the_
     );
 }
 
+/// M6.5 (ADR-0085, Proposed): the budget ledger's lines for `net.http`.
+fn budget_evidence(case: &str, level: &str, outcome: &str) {
+    println!(
+        "BUDGET-EVIDENCE {{\"suite\":\"authority-budget-ledger\",\"case\":\"{case}\",\"level\":\"{level}\",\"outcome\":\"{outcome}\",\"count\":1}}"
+    );
+}
+
+/// M6.5 (ADR-0085 §6, §10): every hop -- a redirect's included -- is charged
+/// to its run's root budget in its intent's transaction, at the bounds its
+/// intent was charged, never refunded; and the root is a second ceiling: a
+/// child (the test builds' hierarchy) holding what the root had left refuses
+/// the next request before anything is resolved, though the route's own
+/// budget would allow it.
+#[test]
+fn m6_5_a_hop_is_charged_to_its_runs_root_and_a_child_is_a_ceiling() {
+    use crate::state::budget::{self, Dimension, Vector};
+    let mut fx = fixture();
+    let run = fx.run("r1", &[GRANT]);
+    let root: String = fx
+        .db()
+        .query_row(
+            "SELECT node_id FROM budget_node WHERE run_id = ?1 AND parent_id IS NULL",
+            [run.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let spent = |fx: &Fixture, d: Dimension| -> i64 {
+        fx.db()
+            .query_row(
+                "SELECT spent FROM budget_line WHERE node_id = ?1 AND dimension = ?2",
+                rusqlite::params![root, d.as_str()],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    fx.fake.then(response(302, &[], Some("/next"), b""));
+    let reply = fx.invoke(
+        &run,
+        following(call(HttpMethod::Get, "https://api.example.com/start")),
+        "k1",
+    );
+    assert!(matches!(reply, NetReply::Done { .. }), "{reply:?}");
+    let hops = fx.count("SELECT count(*) FROM net_hop");
+    assert_eq!(hops, 2, "the request and its redirect");
+    let out = fx.count("SELECT sum(charge_out) FROM net_hop");
+    let inbound = fx.count("SELECT sum(charge_in) FROM net_hop");
+    assert_eq!(spent(&fx, Dimension::NetRequests), hops);
+    assert_eq!(
+        spent(&fx, Dimension::NetBytesOut),
+        out,
+        "charged at the intent's bounds"
+    );
+    assert_eq!(spent(&fx, Dimension::NetBytesIn), inbound);
+    assert_eq!(
+        spent(&fx, Dimension::WorkloadLaunches),
+        0,
+        "no unit becomes another"
+    );
+    assert_eq!(
+        fx.count(
+            "SELECT count(*) FROM budget_spend s JOIN net_hop h ON h.invocation_id = \
+             s.invocation_id AND h.hop = s.hop WHERE s.source = 'NET_HOP'"
+        ),
+        3 * hops,
+        "three dimensions per hop, each on its hop's intent"
+    );
+    assert_eq!(
+        fx.events().iter().filter(|e| *e == "budget.spent").count(),
+        2
+    );
+    budget_evidence(
+        "net-hop-charged-at-intent",
+        "end-to-end-fake-broker",
+        "2-hops-redirect-charged-each",
+    );
+    // A child takes every request the root has left (98): the route's own
+    // budget (100) would allow a third hop; the root has none.
+    let left = 100 - u64::try_from(hops).unwrap();
+    let child = fx
+        .authority()
+        .transact(|work| {
+            budget::reserve_child_budget(
+                work,
+                &root,
+                "all-requests",
+                &Vector::of(&[(Dimension::NetRequests, left)]).unwrap(),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let asked = fx.fake.asked().len();
+    assert!(matches!(
+        fx.invoke(
+            &run,
+            call(HttpMethod::Get, "https://api.example.com/3"),
+            "k2"
+        ),
+        NetReply::Refused(_, R::BudgetExhausted)
+    ));
+    assert_eq!(
+        fx.fake.asked().len(),
+        asked,
+        "nothing resolved, nothing sent"
+    );
+    assert_eq!(fx.count("SELECT count(*) FROM net_hop"), hops);
+    // Settled unspent, the child's requests go back, and the request runs.
+    fx.authority()
+        .transact(|work| budget::settle_child_budget(work, &child))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        fx.invoke(
+            &run,
+            call(HttpMethod::Get, "https://api.example.com/3"),
+            "k3"
+        ),
+        NetReply::Done { .. }
+    ));
+    assert_eq!(spent(&fx, Dimension::NetRequests), hops + 1);
+    budget_evidence(
+        "net-hierarchy-ceiling",
+        "isolated-positive",
+        "child-holds-hop-refused-before-resolve",
+    );
+}
+
 #[test]
 fn budgets_are_charged_before_sending_never_refilled_and_survive_a_restart() {
     let budget = NetBudget {

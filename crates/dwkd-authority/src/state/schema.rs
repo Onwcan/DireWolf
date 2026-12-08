@@ -51,7 +51,7 @@ use rusqlite::Connection;
 pub(super) const APPLICATION_ID: i64 = 0x4457_4B44;
 
 /// The schema version this build creates and understands.
-pub(super) const CURRENT_VERSION: i64 = 17;
+pub(super) const CURRENT_VERSION: i64 = 18;
 
 /// Schema version 1, the first. Static text: nothing in it is assembled from a
 /// value, and every value the authority stores is bound as a parameter.
@@ -2195,6 +2195,195 @@ WHEN EXISTS (SELECT 1 FROM standing_grant_use WHERE invocation_id = NEW.invocati
 BEGIN SELECT RAISE(ABORT, 'an invocation spends one authority: a standing grant spent it'); END;
 ";
 
+/// Schema version 18 (M6.5, ADR-0085, Proposed): the hierarchical budget
+/// ledger -- a node per budget (a run's root, or a child reserved from a
+/// parent), a line per node and dimension, and the journal of spends.
+///
+/// **The migration allocates nothing.** All three tables start empty: no
+/// run of an older store is given a root, so none is refilled -- every run
+/// an older store held is reaped by the start that migrates it, and a run
+/// with no root fits no charge. Nothing of schema 17 changes.
+///
+/// What the database itself holds, beside what the ledger's Rust checks:
+///
+/// * **Conservation.** A line keeps its allocation `A` (immutable), its own
+///   spends `S`, what its open children hold `C` and what its settled
+///   children consumed `T`, each an integer of `0..=2^62-1`, and
+///   `S + C + T <= A` -- written as subtractions of values no larger than
+///   `A`, so no expression overflows into a `REAL`. The available balance
+///   `A - S - C - T` is never stored.
+/// * **The counts are the records.** `S` is the sum of the line's spends, `C`
+///   the sum of its open children's allocations, `T` the sum of its settled
+///   children's `S + T`; triggers write them and refuse any other value. A
+///   spend is never updated or deleted: no refund.
+/// * **Roots from admissions only.** A root is created `OPEN` for an
+///   `ACTIVE` run at the instant it was admitted, one per run, and is never
+///   settled.
+/// * **Children from open parents only.** A child is created `OPEN` under an
+///   `OPEN` parent of its own root and run, one level deeper, at most 3
+///   levels below the root, with at most 8 open siblings and 64 nodes in its
+///   tree; its lines open empty, each dimension its parent's; a parent's
+///   available balance must cover them, or the insert is refused.
+/// * **One settlement.** A child settles once, after every child of its own;
+///   its parent's `C` and `T` are recomputed in the same statement. No node
+///   is reopened, re-parented or deleted.
+/// * **A spend on its intent.** A spend names an `OPEN` node of an `ACTIVE`
+///   run, a dimension of its effect's kind, and that run's open intent: a
+///   `net.http` hop in `INTENT`, a workload `LAUNCHING`.
+pub(super) const SCHEMA_V18: &str = r"
+CREATE TABLE budget_node (
+    node_id          TEXT    PRIMARY KEY CHECK (length(node_id) = 64
+                                                AND node_id NOT GLOB '*[^0-9a-f]*'),
+    root_id          TEXT    NOT NULL REFERENCES budget_node(node_id) ON DELETE RESTRICT,
+    parent_id        TEXT    REFERENCES budget_node(node_id) ON DELETE RESTRICT,
+    run_id           TEXT    NOT NULL REFERENCES run(run_id) ON DELETE RESTRICT,
+    depth            INTEGER NOT NULL CHECK (depth BETWEEN 0 AND 3),
+    origin           TEXT    NOT NULL CHECK (origin IN ('ADMISSION', 'RESERVATION')),
+    reservation_key  TEXT    CHECK (reservation_key IS NULL
+                                    OR length(reservation_key) BETWEEN 1 AND 128),
+    state            TEXT    NOT NULL CHECK (state IN ('OPEN', 'SETTLED')),
+    created_ms       INTEGER NOT NULL CHECK (created_ms >= 0),
+    settled_ms       INTEGER CHECK (settled_ms IS NULL OR settled_ms >= created_ms),
+    CHECK ((parent_id IS NULL) = (depth = 0)),
+    CHECK ((parent_id IS NULL) = (origin = 'ADMISSION')),
+    CHECK ((parent_id IS NULL) = (root_id = node_id)),
+    CHECK ((parent_id IS NULL) = (reservation_key IS NULL)),
+    CHECK ((state = 'SETTLED') = (settled_ms IS NOT NULL)),
+    CHECK (parent_id IS NOT NULL OR state = 'OPEN'),
+    UNIQUE (parent_id, reservation_key)
+) STRICT;
+CREATE UNIQUE INDEX budget_one_root_per_run ON budget_node(run_id) WHERE parent_id IS NULL;
+CREATE INDEX budget_node_children ON budget_node(parent_id, state);
+CREATE INDEX budget_node_tree ON budget_node(root_id);
+CREATE TRIGGER budget_node_no_delete BEFORE DELETE ON budget_node
+BEGIN SELECT RAISE(ABORT, 'a budget is never deleted'); END;
+CREATE TRIGGER budget_node_fixed BEFORE UPDATE OF node_id, root_id, parent_id, run_id, depth,
+    origin, reservation_key, created_ms ON budget_node
+BEGIN SELECT RAISE(ABORT, 'a budget is immutable but for its settlement'); END;
+CREATE TRIGGER budget_root_admitted BEFORE INSERT ON budget_node
+WHEN NEW.parent_id IS NULL AND (NEW.state != 'OPEN'
+  OR NOT EXISTS (SELECT 1 FROM run r WHERE r.run_id = NEW.run_id AND r.state = 'ACTIVE'
+                 AND r.admitted_ms = NEW.created_ms))
+BEGIN SELECT RAISE(ABORT, 'a root budget is allocated with its run''s admission'); END;
+CREATE TRIGGER budget_child_reserved BEFORE INSERT ON budget_node
+WHEN NEW.parent_id IS NOT NULL AND (NEW.state != 'OPEN'
+  OR NOT EXISTS (SELECT 1 FROM budget_node p JOIN run r ON r.run_id = p.run_id
+                 WHERE p.node_id = NEW.parent_id AND p.state = 'OPEN'
+                 AND p.root_id = NEW.root_id AND p.run_id = NEW.run_id
+                 AND p.depth + 1 = NEW.depth AND r.state = 'ACTIVE')
+  OR (SELECT count(*) FROM budget_node c WHERE c.parent_id = NEW.parent_id
+      AND c.state = 'OPEN') >= 8
+  OR (SELECT count(*) FROM budget_node t WHERE t.root_id = NEW.root_id) >= 64)
+BEGIN SELECT RAISE(ABORT, 'a child budget is reserved from an open parent of its tree, within its bounds'); END;
+CREATE TRIGGER budget_node_settles_once BEFORE UPDATE OF state, settled_ms ON budget_node
+WHEN OLD.state != 'OPEN' OR NEW.state != 'SETTLED' OR NEW.parent_id IS NULL
+  OR EXISTS (SELECT 1 FROM budget_node c WHERE c.parent_id = NEW.node_id AND c.state = 'OPEN')
+BEGIN SELECT RAISE(ABORT, 'a child budget settles once, after its own children'); END;
+
+CREATE TABLE budget_line (
+    node_id    TEXT    NOT NULL REFERENCES budget_node(node_id) ON DELETE RESTRICT,
+    dimension  TEXT    NOT NULL CHECK (dimension IN ('net_requests', 'net_bytes_out',
+                                                     'net_bytes_in', 'workload_launches',
+                                                     'workload_seconds')),
+    allocated  INTEGER NOT NULL CHECK (allocated BETWEEN 0 AND 4611686018427387903),
+    spent      INTEGER NOT NULL CHECK (spent BETWEEN 0 AND allocated),
+    delegated  INTEGER NOT NULL CHECK (delegated BETWEEN 0 AND allocated - spent),
+    consumed   INTEGER NOT NULL CHECK (consumed BETWEEN 0 AND allocated - spent - delegated),
+    PRIMARY KEY (node_id, dimension)
+) STRICT;
+CREATE TRIGGER budget_line_no_delete BEFORE DELETE ON budget_line
+BEGIN SELECT RAISE(ABORT, 'a budget line is never deleted'); END;
+CREATE TRIGGER budget_line_fixed BEFORE UPDATE OF node_id, dimension, allocated ON budget_line
+BEGIN SELECT RAISE(ABORT, 'a budget''s allocation is immutable'); END;
+CREATE TRIGGER budget_line_opens_empty BEFORE INSERT ON budget_line
+WHEN NEW.spent != 0 OR NEW.delegated != 0 OR NEW.consumed != 0
+  OR NOT EXISTS (SELECT 1 FROM budget_node n WHERE n.node_id = NEW.node_id AND n.state = 'OPEN'
+                 AND NOT EXISTS (SELECT 1 FROM budget_spend s WHERE s.node_id = n.node_id)
+                 AND NOT EXISTS (SELECT 1 FROM budget_node c WHERE c.parent_id = n.node_id)
+                 AND (n.parent_id IS NULL
+                      OR EXISTS (SELECT 1 FROM budget_line pl WHERE pl.node_id = n.parent_id
+                                 AND pl.dimension = NEW.dimension)))
+BEGIN SELECT RAISE(ABORT, 'a budget line opens empty, with its node, of its parent''s dimensions'); END;
+CREATE TRIGGER budget_line_reserved AFTER INSERT ON budget_line
+WHEN (SELECT parent_id FROM budget_node WHERE node_id = NEW.node_id) IS NOT NULL
+BEGIN
+  UPDATE budget_line SET delegated = (
+      SELECT coalesce(sum(c.allocated), 0) FROM budget_line c
+      JOIN budget_node n ON n.node_id = c.node_id
+      WHERE n.parent_id = budget_line.node_id AND n.state = 'OPEN'
+      AND c.dimension = budget_line.dimension)
+  WHERE node_id = (SELECT parent_id FROM budget_node WHERE node_id = NEW.node_id)
+  AND dimension = NEW.dimension;
+END;
+CREATE TRIGGER budget_line_counts_are_its_records BEFORE UPDATE OF spent, delegated, consumed
+ON budget_line
+WHEN (SELECT state FROM budget_node WHERE node_id = NEW.node_id) != 'OPEN'
+  OR NEW.spent != (SELECT coalesce(sum(s.amount), 0) FROM budget_spend s
+                   WHERE s.node_id = NEW.node_id AND s.dimension = NEW.dimension)
+  OR NEW.delegated != (SELECT coalesce(sum(c.allocated), 0) FROM budget_line c
+                       JOIN budget_node n ON n.node_id = c.node_id
+                       WHERE n.parent_id = NEW.node_id AND n.state = 'OPEN'
+                       AND c.dimension = NEW.dimension)
+  OR NEW.consumed != (SELECT coalesce(sum(c.spent + c.consumed), 0) FROM budget_line c
+                      JOIN budget_node n ON n.node_id = c.node_id
+                      WHERE n.parent_id = NEW.node_id AND n.state = 'SETTLED'
+                      AND c.dimension = NEW.dimension)
+BEGIN SELECT RAISE(ABORT, 'a budget line''s counts are its records'); END;
+CREATE TRIGGER budget_node_settled AFTER UPDATE OF state ON budget_node
+WHEN NEW.state = 'SETTLED'
+BEGIN
+  UPDATE budget_line SET
+    delegated = (SELECT coalesce(sum(c.allocated), 0) FROM budget_line c
+                 JOIN budget_node n ON n.node_id = c.node_id
+                 WHERE n.parent_id = budget_line.node_id AND n.state = 'OPEN'
+                 AND c.dimension = budget_line.dimension),
+    consumed = (SELECT coalesce(sum(c.spent + c.consumed), 0) FROM budget_line c
+                JOIN budget_node n ON n.node_id = c.node_id
+                WHERE n.parent_id = budget_line.node_id AND n.state = 'SETTLED'
+                AND c.dimension = budget_line.dimension)
+  WHERE node_id = NEW.parent_id;
+END;
+
+CREATE TABLE budget_spend (
+    node_id        TEXT    NOT NULL,
+    dimension      TEXT    NOT NULL,
+    source         TEXT    NOT NULL CHECK (source IN ('NET_HOP', 'WORKLOAD')),
+    invocation_id  TEXT    NOT NULL CHECK (length(invocation_id) BETWEEN 1 AND 64),
+    hop            INTEGER NOT NULL,
+    amount         INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 4611686018427387903),
+    spent_ms       INTEGER NOT NULL CHECK (spent_ms >= 0),
+    PRIMARY KEY (source, invocation_id, hop, dimension),
+    FOREIGN KEY (node_id, dimension) REFERENCES budget_line(node_id, dimension)
+        ON DELETE RESTRICT,
+    CHECK ((source = 'NET_HOP' AND hop BETWEEN 1 AND 6
+            AND dimension IN ('net_requests', 'net_bytes_out', 'net_bytes_in'))
+           OR (source = 'WORKLOAD' AND hop = 0
+               AND dimension IN ('workload_launches', 'workload_seconds')))
+) STRICT;
+CREATE INDEX budget_spend_by_line ON budget_spend(node_id, dimension);
+CREATE TRIGGER budget_spend_no_update BEFORE UPDATE ON budget_spend
+BEGIN SELECT RAISE(ABORT, 'a budget spend is immutable'); END;
+CREATE TRIGGER budget_spend_no_delete BEFORE DELETE ON budget_spend
+BEGIN SELECT RAISE(ABORT, 'a budget spend is never deleted'); END;
+CREATE TRIGGER budget_spend_on_its_intent BEFORE INSERT ON budget_spend
+WHEN NOT EXISTS (SELECT 1 FROM budget_node n JOIN run r ON r.run_id = n.run_id
+                 WHERE n.node_id = NEW.node_id AND n.state = 'OPEN' AND r.state = 'ACTIVE')
+  OR (NEW.source = 'WORKLOAD'
+      AND NOT EXISTS (SELECT 1 FROM workload w JOIN budget_node n ON n.node_id = NEW.node_id
+                      WHERE w.invocation_id = NEW.invocation_id AND w.run_id = n.run_id
+                      AND w.state = 'LAUNCHING'))
+  OR (NEW.source = 'NET_HOP'
+      AND NOT EXISTS (SELECT 1 FROM net_hop h JOIN budget_node n ON n.node_id = NEW.node_id
+                      WHERE h.invocation_id = NEW.invocation_id AND h.hop = NEW.hop
+                      AND h.run_id = n.run_id AND h.state = 'INTENT'))
+BEGIN SELECT RAISE(ABORT, 'a budget spend is charged to an open budget of an active run, on its open intent'); END;
+CREATE TRIGGER budget_spend_counts AFTER INSERT ON budget_spend
+BEGIN
+  UPDATE budget_line SET spent = spent + NEW.amount
+  WHERE node_id = NEW.node_id AND dimension = NEW.dimension;
+END;
+";
+
 /// One step from a version to the next.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Migration {
@@ -2273,6 +2462,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         to: 17,
         sql: SCHEMA_V17,
+    },
+    Migration {
+        to: 18,
+        sql: SCHEMA_V18,
     },
 ];
 
@@ -2429,8 +2622,8 @@ mod tests {
     use super::{
         APPLICATION_ID, CURRENT_VERSION, MIGRATIONS, Migration, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3,
         SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
-        SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, Shape, ShapeError,
-        decide, migrate, verify_exact,
+        SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, Shape,
+        ShapeError, decide, migrate, verify_exact,
     };
     use rusqlite::Connection;
 
@@ -2506,6 +2699,7 @@ mod tests {
         assert!(conn.execute_batch(SCHEMA_V15).is_ok());
         assert!(conn.execute_batch(SCHEMA_V16).is_ok());
         assert!(conn.execute_batch(SCHEMA_V17).is_ok());
+        assert!(conn.execute_batch(SCHEMA_V18).is_ok());
         assert!(
             conn.execute_batch("DROP TRIGGER run_never_resurrects")
                 .is_ok()
@@ -2538,6 +2732,7 @@ mod tests {
         assert!(conn.execute_batch(SCHEMA_V15).is_ok());
         assert!(conn.execute_batch(SCHEMA_V16).is_ok());
         assert!(conn.execute_batch(SCHEMA_V17).is_ok());
+        assert!(conn.execute_batch(SCHEMA_V18).is_ok());
         assert!(
             conn.execute_batch("CREATE TABLE backdoor (x INTEGER)")
                 .is_ok()
@@ -4561,7 +4756,8 @@ mod tests {
         let sixteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 16).collect();
         assert_eq!(migrate(&tx, 0, &sixteen).ok(), Some(16));
         assert_eq!(migrate(&tx, 16, MIGRATIONS).ok(), Some(CURRENT_VERSION));
-        assert_eq!(CURRENT_VERSION, 17);
+        // Since M6.5 the ladder goes on to 18; what 17 added is as it was.
+        assert_eq!(CURRENT_VERSION, 18);
         let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
         assert_eq!(count("SELECT count(*) FROM standing_grant"), Some(0));
         assert_eq!(count("SELECT count(*) FROM standing_grant_use"), Some(0));
@@ -4572,6 +4768,39 @@ mod tests {
             ),
             Some(3),
             "schema 16's objects are kept"
+        );
+        assert_eq!(verify_exact(&tx).ok(), Some(Ok(())));
+    }
+
+    /// M6.5 (ADR-0085 §12): a version-17 store migrates to 18 with every
+    /// object and row it held, and the ledger's three tables empty -- no run
+    /// of the older store is allocated a root.
+    #[test]
+    fn version_18_migrates_a_version_17_store_and_allocates_nothing() {
+        let Ok(conn) = Connection::open_in_memory() else {
+            unreachable!("in-memory SQLite")
+        };
+        let Ok(tx) = conn.unchecked_transaction() else {
+            unreachable!("a transaction")
+        };
+        let seventeen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 17).collect();
+        assert_eq!(migrate(&tx, 0, &seventeen).ok(), Some(17));
+        assert_eq!(migrate(&tx, 17, MIGRATIONS).ok(), Some(18));
+        let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
+        for (table, sql) in [
+            ("budget_node", "SELECT count(*) FROM budget_node"),
+            ("budget_line", "SELECT count(*) FROM budget_line"),
+            ("budget_spend", "SELECT count(*) FROM budget_spend"),
+        ] {
+            assert_eq!(count(sql), Some(0), "{table} starts empty");
+        }
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN ('standing_grant', \
+                 'standing_grant_use', 'approval_use_not_on_a_grants_intent')"
+            ),
+            Some(3),
+            "schema 17's objects are kept"
         );
         assert_eq!(verify_exact(&tx).ok(), Some(Ok(())));
     }

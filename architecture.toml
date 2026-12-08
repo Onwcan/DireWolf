@@ -2624,6 +2624,9 @@ exempt_paths = [
     # M6.4's route tests (ADR-0084, Proposed): the test-only attachment's
     # callers, and an approval's use schema 17 must refuse.
     "crates/dwkd-authority/src/state/grant_route_tests.rs",
+    # M6.5's route tests: one approves a launch to show that a refusal for
+    # its budget spends no approval.
+    "crates/dwkd-authority/src/state/budget_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -2669,6 +2672,9 @@ exempt_paths = [
     # M6.4's route tests and crash children (ADR-0084, Proposed): the grant
     # operations as the worker makes them.
     "crates/dwkd-authority/src/state/grant_route_tests.rs",
+    # M6.5's route tests: one approves a launch to show that a refusal for
+    # its budget spends no approval.
+    "crates/dwkd-authority/src/state/budget_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = ['^(?!\s*(//|#)).*\bserve_approver\b']
@@ -2695,6 +2701,9 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
     "crates/dwkd-authority/src/state/hardening_route_tests.rs",
     "crates/dwkd-authority/src/state/grant_route_tests.rs",
+    # M6.5's route tests: one approves a launch to show that a refusal for
+    # its budget spends no approval.
+    "crates/dwkd-authority/src/state/budget_route_tests.rs",
     # M6.3.2: the worker's stop tests, which show an approver's request
     # taken after the stop is refused unbegun.
     "crates/dwkd-authority/src/server/stop_tests.rs",
@@ -2986,6 +2995,82 @@ judged by the registry under the ending section `serve_approver` enters. A
 grant operation made by a runtime, carried over DWKP, decided in the server
 past the registry or sent by any program but the trusted client would act on
 a grant under an identity no endpoint authenticated.
+"""
+
+[[text_rules]]
+id = "TX081-only-the-ledger-writes-budgets"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The ledger: a root's allocation, a spend, a reservation, a settlement.
+    "crates/dwkd-authority/src/state/budget.rs",
+    # Schema 18's tables and their triggers, which recompute a parent's
+    # counts and add a spend to its line.
+    "crates/dwkd-authority/src/state/schema.rs",
+    # The raw writes the tables must refuse, made by M6.5's route tests.
+    "crates/dwkd-authority/src/state/budget_route_tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\b(INSERT\s+(OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+budget_(node|line|spend)\b',
+]
+reason = """
+M6.5 (ADR-0085, Proposed): a budget's rows are written by the ledger alone
+-- a root allocated in its admission's transaction, a spend in its intent's,
+a reservation and a settlement through the ledger's checks -- and schema
+18's triggers keep every count its records. A write anywhere else would be a
+budget minted, refilled, refunded or released by a path that checked none of
+it.
+"""
+
+[[text_rules]]
+id = "TX082-the-budget-hierarchy-is-test-builds-alone"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The hierarchy's entry points and their refusals, each `#[cfg(test)]`.
+    "crates/dwkd-authority/src/state/budget.rs",
+    # M6.5's route tests and crash children, and the net.http ceiling test.
+    "crates/dwkd-authority/src/state/budget_route_tests.rs",
+    "crates/dwkd-authority/src/state/net_http/tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\b(reserve_child_budget|settle_child_budget|charge_budget_node|BudgetRefused)\b',
+]
+reason = """
+M6.5 (ADR-0085, Proposed): no production producer of a child budget exists:
+no route spawns a child agent, delegates to one or settles one. The
+hierarchy's reservation, settlement and node charge are compiled into the
+authority's test builds alone and named by its tests alone. Named anywhere
+else, a child budget could be reserved or settled by a path no ADR describes
+-- in a build whose release scan says it holds none of them.
+"""
+
+[[text_rules]]
+id = "TX083-only-admission-and-the-routes-reach-the-ledger"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The ledger itself.
+    "crates/dwkd-authority/src/state/budget.rs",
+    # The admission, which allocates its run's root from configuration.
+    "crates/dwkd-authority/src/state/admission.rs",
+    # The two consumers: a hop's intent and a workload's intent.
+    "crates/dwkd-authority/src/state/net_http/ledger.rs",
+    "crates/dwkd-authority/src/state/workload.rs",
+    # M6.5's route tests, which ask whether a charge fits.
+    "crates/dwkd-authority/src/state/budget_route_tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\bbudget::(allocate_root|root_allocation|charge|fits|net_hop_charge|workload_charge)\b',
+    '^(?!\s*(//|#)).*\bbudget::\{[^}]*\b(allocate_root|root_allocation|charge|fits|net_hop_charge|workload_charge)\b',
+]
+reason = """
+M6.5 (ADR-0085, Proposed): a run's root is allocated once, by its admission,
+from the operator's configuration; a spend is charged by the two routes that
+have an intent to charge it with -- a `net.http` hop and a sandboxed
+workload -- in that intent's transaction. A third caller would be an
+allocation no admission made, or a charge (or a ceiling asked) with no
+intent behind it.
 """
 
 # ===========================================================================

@@ -72,6 +72,10 @@ fn armed_hook() -> (CrashHook, Arc<Mutex<Option<CrashPoint>>>) {
     (hook, target)
 }
 
+/// The audit records one admission commits since M6.5 (ADR-0085, Proposed):
+/// its run's root budget, then the admission, in one transaction.
+const ADMISSION_RECORDS: u64 = 2;
+
 const fn committed(point: CrashPoint) -> bool {
     !matches!(
         point,
@@ -102,12 +106,16 @@ fn assert_recovered(state: &Path, point: CrashPoint, report: &StartReport) {
             "{point}: the dead process's run ended with it"
         );
     }
-    // The admission is audited exactly once: never lost, never appended twice.
-    assert_eq!(
-        audit_records(state, AuditEvent::RunAdmitted.as_str()).len(),
-        usize::try_from(expected).unwrap(),
-        "{point}: audit record count"
-    );
+    // The admission is audited exactly once: never lost, never appended twice;
+    // and so is its root budget, committed with it.
+    for event in [AuditEvent::RunAdmitted, AuditEvent::BudgetAllocated] {
+        assert_eq!(
+            audit_records(state, event.as_str()).len(),
+            usize::try_from(expected).unwrap(),
+            "{point}: {} record count",
+            event.as_str()
+        );
+    }
     let comparison = verify_audit_against_store(state).unwrap();
     assert_eq!(comparison.pending(), 0, "{point}: nothing left pending");
     assert_eq!(comparison.log_records, comparison.store_head);
@@ -116,7 +124,10 @@ fn assert_recovered(state: &Path, point: CrashPoint, report: &StartReport) {
 
     match point {
         CrashPoint::AfterCommitBeforeAudit => {
-            assert_eq!(report.audit_appended, 1, "the pending record was appended");
+            assert_eq!(
+                report.audit_appended, ADMISSION_RECORDS,
+                "the pending records were appended"
+            );
             assert_eq!(report.audit_reconciled, 0);
         }
         CrashPoint::MidAuditRecord => {
@@ -124,10 +135,16 @@ fn assert_recovered(state: &Path, point: CrashPoint, report: &StartReport) {
                 report.audit_torn_tail_bytes > 0,
                 "the torn half was removed"
             );
-            assert_eq!(report.audit_appended, 1, "and the record replayed whole");
+            assert_eq!(
+                report.audit_appended, ADMISSION_RECORDS,
+                "and the records replayed whole"
+            );
         }
         CrashPoint::AfterAuditWriteBeforeSync | CrashPoint::AfterAuditSyncBeforeMark => {
-            assert_eq!(report.audit_reconciled, 1, "found in the log: reconciled");
+            assert_eq!(
+                report.audit_reconciled, ADMISSION_RECORDS,
+                "found in the log: reconciled"
+            );
             assert_eq!(report.audit_appended, 0, "and not appended a second time");
         }
         CrashPoint::BeforeTransaction | CrashPoint::BeforeCommit | CrashPoint::AfterAuditMark => {
@@ -140,7 +157,10 @@ fn assert_recovered(state: &Path, point: CrashPoint, report: &StartReport) {
         // hop (M5c), a workload (M5d), a run's release (M5d.6) or an
         // approval's use (M6.2), a migrating start (M6.2.1), a repetition
         // fault or a revocation (M6.3.1), a standing grant's creation, use,
-        // revocation or fence (M6.4), never by an admission:
+        // revocation or fence (M6.4), a budget's spend, reservation or
+        // settlement (M6.5), never by an admission -- and a root budget's
+        // allocation (M6.5), which an admission crosses inside its
+        // transaction and `budget_route_tests`' crash children stop at:
         // `CrashPoint::ALL` does not contain them.
         CrashPoint::ToolAfterIntent
         | CrashPoint::ToolAfterOpen
@@ -182,7 +202,11 @@ fn assert_recovered(state: &Path, point: CrashPoint, report: &StartReport) {
         | CrashPoint::GrantBeforeCreate
         | CrashPoint::GrantBeforeUse
         | CrashPoint::GrantBeforeRevoke
-        | CrashPoint::GrantBeforeFence => {
+        | CrashPoint::GrantBeforeFence
+        | CrashPoint::BudgetBeforeAllocate
+        | CrashPoint::BudgetBeforeCharge
+        | CrashPoint::BudgetBeforeReserve
+        | CrashPoint::BudgetBeforeSettle => {
             unreachable!("{point} is not a transaction crash point")
         }
     }

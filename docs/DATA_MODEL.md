@@ -131,6 +131,8 @@ See [APPROVALS.md](APPROVALS.md). Never deleted, only revoked or expired — an 
 
 *As built (M6.4, [ADR-0084](adr/0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md), accepted 2026-12-06):* store schema 17's `standing_grant` and `standing_grant_use`. A grant is never deleted and ends once -- `EXHAUSTED`, `EXPIRED`, `REVOKED` or `POLICY_INVALIDATED` -- and its `uses` are its use rows, each written in its launch's intent transaction. There is no `agent_id`: a grant binds the beneficiary principal, the agent profile revision, the workspace, the rule and the policy activation. The migration grants nothing: both tables start empty.
 
+*As built (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), Proposed; [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)):* store schema 18's `budget_node` (a run's root, allocated in its admission's transaction, and -- in test builds -- its children: identity, parent, run, depth and key immutable; `OPEN` or `SETTLED`, once), `budget_line` (per node and dimension: `allocated`, immutable; `spent`, `delegated`, `consumed`, kept equal to their records by triggers, their sum never above `allocated`) and `budget_spend` (one immutable row per effect and dimension, written in its effect's intent transaction). Nothing is deleted; the start recounts every line. `budget_lease_id` above is the design's; no lease exists.
+
 ### CapabilityToken *(kernel)*
 See [CAPABILITIES.md](CAPABILITIES.md) §4. Deleted on run termination; the *grant record* (what was minted, to whom, derived from what) persists.
 

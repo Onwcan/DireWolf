@@ -97,9 +97,14 @@ pub(crate) const STANDING_GRANT: &str = "direwolf.standing_grant.v1";
 /// environment's digest -- what `grant.used` names instead of the argv.
 pub(crate) const STANDING_GRANT_ACTION: &str = "direwolf.standing_grant.action.v1";
 
+/// A budget node's identity (M6.5, ADR-0085 §4): its run, its parent's
+/// identity (none for a run's root) and the reservation's key -- so a root
+/// is its run's alone and a replayed reservation names the node it made.
+pub(crate) const BUDGET_NODE: &str = "direwolf.budget.node.v1";
+
 /// Every domain, for the test that they are pairwise distinct.
 #[cfg(test)]
-const ALL_DOMAINS: [&str; 17] = [
+const ALL_DOMAINS: [&str; 18] = [
     POLICY_REVISION,
     ADMIT_REQUEST,
     AUDIT_RECORD,
@@ -117,6 +122,7 @@ const ALL_DOMAINS: [&str; 17] = [
     APPROVAL,
     STANDING_GRANT,
     STANDING_GRANT_ACTION,
+    BUDGET_NODE,
 ];
 
 /// The plain SHA-256 of `bytes`, **not** domain-separated: for a digest an

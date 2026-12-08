@@ -201,6 +201,8 @@ Covered in [ARCHITECTURE.md](ARCHITECTURE.md) §27 and [NETWORK_SECURITY.md](NET
 
 **Defences:** subtractive budgets (children spend the parent's remaining allowance); fan-out and depth limits; the kernel is the metering point so the limit cannot be bypassed by the runtime; per-run and per-day monetary caps with hard stop.
 
+*As built (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), Proposed; [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)):* the kernel's ledger is subtractive and durable -- a child's reservation comes out of its parent's available balance and settlement returns only what was never spent, so no fan-out or settlement mints capacity (property-tested against an independent model; of 100 contenders for one last unit, one wins). But no production child run exists yet, only `net.http` and sandboxed workloads are charged, and no monetary or per-day cap is built.
+
 ### AC-9 — Self-modification
 
 **Scenario.** The agent edits DireWolf's own policy file or kernel binary.

@@ -672,3 +672,21 @@ NEXT ENGINEERING TASK: M6.5 HIERARCHICAL BUDGETS
 M6.5 HANDOFF: READY
 M6.5 IMPLEMENTATION STARTED: NO
 ```
+
+## Follow-up, 2026-12-07: the closeout's hosted CI
+
+The record above is kept as written; its `FINAL CLOSEOUT COMMIT HOSTED CI:
+PENDING` was true when it was written. Both closing commits have since
+passed every hosted job:
+
+| Commit | What it changed | CI | CodeQL |
+|---|---|---|---|
+| `9bf1710` | the five stale workload mutation anchors restored (53/53) | CI #246, run 47708085415: 33/33 `success` | CodeQL #60: `success` (4/4) |
+| `3bf50ab` | ADR-0084 accepted; this closeout | CI #247, run 47716927637: 33/33 `success` | CodeQL #61: `success` (4/4) |
+
+Open code-scanning alerts after both: 70, none dismissed. Nothing in the
+closeout's classifications changes: M6.4 stays closed by the sole
+maintainer's decision, its independent review not performed. The next
+record, M6.5's budget ledger, is
+[ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md)
+(Proposed), reported in [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md).

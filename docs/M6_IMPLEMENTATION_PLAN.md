@@ -1,6 +1,8 @@
 # M6 implementation plan: Approvals and budgets
 
-**Current state (2026-12-06).** M6.0 to M6.4 are complete. M6.3 and M6.4
+**Current state (2026-12-07).** M6.0 to M6.4 are complete; M6.5 is built
+locally on `3bf50ab` and not committed, its hosted evidence pending and
+ADR-0085 Proposed (§10). As of 2026-12-06: M6.0 to M6.4 are complete. M6.3 and M6.4
 are each closed by the sole maintainer's decision, with no independent
 review performed. M6.4 is committed as `ef82273` and hosted-verified by
 CI #245 at `07d3005`, 33 of 33; ADR-0084 is accepted. No standing grant can
@@ -377,6 +379,7 @@ fixture compiled into them alone.
 | Concurrency and crash | concurrent children on one parent; a crash mid-reservation and mid-settlement |
 | Exit | the above; fan-out mints nothing |
 | Forbidden | a budget that grows on release |
+| As built (2026-12-07) | [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md) (Proposed), schema 18: one root per admitted run from configuration, charged by `net.http` and sandboxed workloads in their intents' transactions, a second ceiling beside each route's own; reservations and settlement in test builds only ([M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)) |
 
 ### M6.6 -- host execution under approval
 
@@ -458,9 +461,20 @@ and M6.4 and M6.6 gain their A2 exits.
 
 ## 10. Next engineering task
 
-**M6.5 -- hierarchical budgets -- is the next engineering task. It has not
-started**, and it starts once M6.4's closeout records are committed and
-their CI passes.
+**M6.5 -- hierarchical budgets -- is built locally (2026-12-07) and not
+committed.** It started once M6.4's closeout records were committed
+(`9bf1710`, `3bf50ab`) and their CI passed (CI #246 and CI #247, 33 of 33
+each). Its record is
+[ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md)
+(Proposed) and its report [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md):
+every admitted run's root budget is allocated from the operator's
+configuration in its admission's transaction, and every `net.http` hop and
+sandboxed workload is charged to it in its intent's transaction, never
+refunded -- a second ceiling beside each route's own. A child's
+subtractive reservation and its settlement run in test builds only: no
+production producer of a child run exists before the agent loop. Its
+hosted evidence, the owner's decision on ADR-0085 and its formal closeout
+are pending; M6.6 has not started.
 
 **M6.4 is closed** (2026-12-06) by the sole maintainer's decision, with no
 independent review performed ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)).
@@ -490,7 +504,7 @@ independent review performed ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)
 | M6.3.1 | complete |
 | M6.3.2 | complete |
 | M6.4 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0084 accepted |
-| M6.5 | next; not started |
+| M6.5 | built locally; not committed; hosted evidence pending; ADR-0085 Proposed |
 | M6.6 | not started |
 | M6.7 | not started |
 

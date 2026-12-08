@@ -118,6 +118,8 @@ cancel requested
 
 Budgets are enforced kernel-side, so exhaustion is a hard stop rather than a request the runtime may ignore.
 
+*As built (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), Proposed; [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)):* a run's root budget and each route's own budget refuse the next `net.http` hop or workload (`BUDGET_EXHAUSTED`) before anything is resolved or launched. Nothing below -- the soft limit, the reserve, `DRAINING`, `SUSPENDED` -- is built; they need the agent loop. A charge is taken at intent and survives every crash; a restart refills nothing; a start refuses a ledger whose counts are not its records.
+
 ```
 soft limit (80%)  → warn; router prefers cheaper models
 admission         → kernel withholds a SUMMARISATION RESERVE (3% or 2k tokens, whichever

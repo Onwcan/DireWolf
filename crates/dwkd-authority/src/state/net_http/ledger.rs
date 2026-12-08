@@ -24,6 +24,7 @@ use crate::policy::{Novelty, TaintLevel};
 use super::super::Work;
 use super::super::admission;
 use super::super::audit::{AuditEvent, Field, Fields};
+use super::super::budget;
 use super::super::digest::{self, DomainHash};
 use super::super::error::AuthorityError;
 use super::super::lease::{self, to_sql};
@@ -407,7 +408,14 @@ fn assess(
         })
         .transpose()?;
     let charges = charges(hop, net.response_limit);
-    let exhausted = !within(ctx.budget, spent, charges, new_origin);
+    // M6.5 (ADR-0085 §10): the run's root budget is a second ceiling -- the
+    // route's own budgets above still hold -- and a charge it cannot
+    // represent fits nothing.
+    let ledger = match budget::net_hop_charge(charges.out, charges.inbound) {
+        Some(charge) => budget::fits(work, ctx.asked.run.as_str(), &charge)?,
+        None => false,
+    };
+    let exhausted = !within(ctx.budget, spent, charges, new_origin) || !ledger;
     Ok(Ok(Assessed {
         plan: NetPlan { net, injection },
         prepared,
@@ -814,6 +822,20 @@ fn record_hop(
             now
         ],
     ))?;
+    // M6.5 (ADR-0085 §6): the hop's spend, in its intent's transaction and
+    // after it -- charged at the hop's bounds, never refunded.
+    let spend = budget::net_hop_charge(charges.out, charges.inbound).ok_or(
+        AuthorityError::Invariant("a hop decided within its budget cannot be charged"),
+    )?;
+    budget::charge(
+        work,
+        asked.run.as_str(),
+        budget::Effect::NetHop {
+            invocation: invocation.as_str(),
+            hop: hop.number,
+        },
+        &spend,
+    )?;
     let mut fields = base_fields(ctx, Some(hop))
         .text("invocation_id", invocation.as_str())
         .list(

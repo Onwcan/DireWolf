@@ -61,6 +61,9 @@ mod anchors;
 mod approvals;
 mod audit;
 mod binding;
+// M6.5 (ADR-0085, Proposed): the hierarchical budget ledger. A child's
+// reservation and settlement are compiled into test builds only (TX082).
+mod budget;
 mod clock;
 mod config;
 mod crash;
@@ -817,6 +820,10 @@ impl Authority {
             // M5d closeout, ADR-0052 §8) and reconciliation by label performs
             // it -- it is never measured again and kept.
             environment::begin_reaped_at_start(work)?;
+            // M6.5 (ADR-0085 §13): every budget line's counts are what its
+            // journal and its children give, or the start fails closed --
+            // nothing is repaired, nothing enlarged.
+            budget::verify(work)?;
             let interrupted = fs_interrupted.saturating_add(process_interrupted);
             let unknown = fs_unknown
                 .saturating_add(process_unknown)

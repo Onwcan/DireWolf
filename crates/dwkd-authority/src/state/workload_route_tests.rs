@@ -2044,6 +2044,13 @@ mod approval;
 #[path = "grant_route_tests.rs"]
 mod grant;
 
+/// M6.5 (ADR-0085, Proposed): the hierarchical budget ledger through the
+/// real route -- roots at admission, spends with their intents, the test
+/// builds' hierarchy, the generated sequences, the races, and the crash
+/// children.
+#[path = "budget_route_tests.rs"]
+mod budget;
+
 /// M6.3.2 (ADR-0083, ADR-0052 §8): a launch still running when the server
 /// stops in order is dropped by the worker -- never waited for, never
 /// started again, its connection answered "stopped" -- and is `UNKNOWN` at

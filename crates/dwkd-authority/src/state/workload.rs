@@ -1212,6 +1212,14 @@ fn decide(
     {
         return Ok(Err("BUDGET_EXHAUSTED"));
     }
+    // M6.5 (ADR-0085 §10): and the run's root budget, a second ceiling.
+    if !super::budget::fits(
+        work,
+        run.as_str(),
+        &super::budget::workload_charge(checked.wall_clock.get()),
+    )? {
+        return Ok(Err("BUDGET_EXHAUSTED"));
+    }
     Ok(Ok(Decided {
         binding,
         environment: Some(environment),
@@ -1559,6 +1567,17 @@ fn record_intent(
             to_sql(work.now)?
         ],
     ))?;
+    // M6.5 (ADR-0085 §6): the workload's spend, in its intent's transaction
+    // and after it -- one launch and its whole wall-clock bound, never
+    // refunded.
+    super::budget::charge(
+        work,
+        run.as_str(),
+        super::budget::Effect::Workload {
+            invocation: invocation.as_str(),
+        },
+        &super::budget::workload_charge(checked.wall_clock.get()),
+    )?;
     // The public route's key, in the namespace every tool shares: bound with
     // the intent, in the same transaction, so a crash leaves both or neither.
     if let Binding::Session {

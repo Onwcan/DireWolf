@@ -30,6 +30,8 @@ DW := $(PY) scripts/dw.py
         authority-shutdown-evidence authority-shutdown-mutations \
         standing-grant-evidence standing-grant-crash-evidence \
         standing-grant-separation standing-grant-mutations \
+        budget-ledger-evidence budget-ledger-crash-evidence \
+        budget-ledger-separation budget-ledger-mutations \
         sandbox-workload-evidence \
         net-http-evidence net-http-mutations sandbox-workload-mutations sandbox-secret-evidence \
         sandbox-secret-mutations sandbox-workspace-evidence sandbox-workspace-mutations \
@@ -208,6 +210,18 @@ standing-grant-separation: ## M6.4: no release artifact holds the standing grant
 
 standing-grant-mutations: ## M6.4 mutation review (ADR-0084, Proposed): each guard of the standing grants -- the evaluator, the predicate, the limits, the fence, the revocation, the use, the schema, the protocol, the trusted client and the shipped stubs -- weakened in turn must fail a named test (Linux)
 	@$(DW) standing-grant-mutations
+
+budget-ledger-evidence: ## M6.5 (ADR-0085, Proposed): the hierarchical budget ledger -- the root allocated at admission from configuration, net.http hops and workloads charged with their intents and never refunded, subtractive reservations, exact settlement, the bounds, the database's own refusals, conservation against a reference model, the last unit under contention, a restart that refills nothing -- each case once at its level, and the runtime's DWKP door refusing every budget operation and claim (Linux; a fake broker, no containment claimed)
+	@$(DW) budget-ledger-evidence
+
+budget-ledger-crash-evidence: ## M6.5 real-process crash evidence (ADR-0085, Proposed): each case's child -- a root's allocation, a charge with its intent, a reservation, a settlement, the schema-18 migration -- killed with SIGKILL at its window, and the files it left recovered by another process (Linux)
+	@$(DW) budget-ledger-crash-evidence
+
+budget-ledger-separation: ## M6.5: no release artifact holds the budget hierarchy's test-only seams -- the reservation, the settlement, the node charge, the refusal type, the crash children -- each first found in the unit-test build (Linux)
+	@$(DW) budget-ledger-separation
+
+budget-ledger-mutations: ## M6.5 mutation review (ADR-0085, Proposed): each guard of the budget ledger -- the units and vectors, the root's allocation, the charges and their routes, the reservation and settlement checks, the start's verification, the schema's checks and triggers, the runtime's door -- weakened in turn must fail a named test (Linux)
+	@$(DW) budget-ledger-mutations
 
 sandbox-workload-evidence: ## M5d.1-M5d.2 workloads in real OCI environments: identity, bounds, wall clock, process trees ended, digests, drift, escapes, an agent-shaped workload, the authority's gates, ledger and crash windows; the public process.exec over real DWKP, serve --sandbox-config, the hygiene launcher with real git/Python/pytest; M5e.2 cross-run isolation
 	@$(DW) sandbox-workload-evidence

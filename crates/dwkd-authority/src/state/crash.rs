@@ -174,6 +174,18 @@ pub enum CrashPoint {
     /// written, before the earlier activation's open grants are ended --
     /// nothing committed.
     GrantBeforeFence,
+    /// M6.5 (ADR-0085): inside a run's admission transaction, the run
+    /// written, before its root budget -- nothing committed.
+    BudgetBeforeAllocate,
+    /// M6.5: inside an effect's intent transaction, after its intent and
+    /// before its budget spend -- neither committed.
+    BudgetBeforeCharge,
+    /// M6.5: inside a child budget's reservation (test builds' hierarchy),
+    /// every check held, before the child is written -- nothing committed.
+    BudgetBeforeReserve,
+    /// M6.5: inside a child budget's settlement (test builds' hierarchy),
+    /// every check held, before it ends -- nothing committed.
+    BudgetBeforeSettle,
 }
 
 impl CrashPoint {
@@ -240,6 +252,10 @@ impl CrashPoint {
             Self::GrantBeforeUse => 'N',
             Self::GrantBeforeRevoke => 'O',
             Self::GrantBeforeFence => 'P',
+            Self::BudgetBeforeAllocate => 'Q',
+            Self::BudgetBeforeCharge => 'R',
+            Self::BudgetBeforeReserve => 'S',
+            Self::BudgetBeforeSettle => 'T',
         }
     }
 }
@@ -328,6 +344,18 @@ impl CrashPoint {
         Self::GrantBeforeUse,
         Self::GrantBeforeRevoke,
         Self::GrantBeforeFence,
+    ];
+
+    /// The budget ledger's points (M6.5, ADR-0085): inside an admission
+    /// before its root, inside an effect's intent transaction before its
+    /// spend, and -- the test builds' hierarchy -- inside a reservation
+    /// before the child and a settlement before its end. A stop at any leaves
+    /// nothing of it.
+    pub const BUDGET: [Self; 4] = [
+        Self::BudgetBeforeAllocate,
+        Self::BudgetBeforeCharge,
+        Self::BudgetBeforeReserve,
+        Self::BudgetBeforeSettle,
     ];
 
     /// The points of a start that migrates an older store (M6.2.1), in

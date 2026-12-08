@@ -11282,9 +11282,9 @@ APPROVAL_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
     ("rate-window-last-after-commit", "rate-window", "C", True),
 )
 
-# The store's schema version (ADR-0084, Proposed, schema 17): what every
+# The store's schema version (ADR-0085, Proposed, schema 18): what every
 # recovery reads, but a migration case's left before its commit (14).
-APPROVAL_CRASH_SCHEMA = 17
+APPROVAL_CRASH_SCHEMA = 18
 
 # A rate-window case's requests before its window: one short of the run's
 # allowance (ADR-0082 §2: 16 in any 60 s).
@@ -13670,9 +13670,9 @@ GRANT_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
     ("migration-before-commit", "migration", "H", False),
     ("migration-after-commit", "migration", "I", True),
 )
-# The store's schema since M6.4; a migration case's left before its commit
-# (16).
-GRANT_CRASH_SCHEMA = 17
+# The store's schema since M6.5 (ADR-0085, Proposed); a migration case's
+# left before its commit (16).
+GRANT_CRASH_SCHEMA = 18
 
 
 def grant_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, object]:
@@ -14440,6 +14440,896 @@ def task_standing_grant_mutations() -> None:
     if not sys.platform.startswith("linux"):
         raise TaskError("NOT EXERCISED: the route tests need Linux; run it in WSL2")
     standing_grant_review()
+
+
+# M6.5 (ADR-0085, Proposed): the hierarchical budget ledger. A run's root is
+# allocated from the operator's configuration in its admission's
+# transaction; `net.http` hops and sandboxed workloads are charged to it in
+# their intents' transactions, never refunded; schema 18's triggers keep
+# every count equal to its records. No production path creates a child
+# budget -- no producer of a parent-child run exists before the agent loop
+# -- so a child's reservation and settlement run in test builds alone, on
+# the shipped schema and arithmetic. One BUDGET-EVIDENCE line per case,
+# printed after its assertions, at its level: `component` (a type, a
+# function, or the store's own refusals), `structural` (a property of every
+# start or every bound), `property` (generated sequences against an
+# independent model), `multi-handle-concurrency` (separate handles racing),
+# `end-to-end-fake-broker` (a shipped route -- the admission, the workload
+# launch, the `net.http` hop -- on a real authority and store, the fake
+# broker running nothing) or `isolated-positive` (the test builds'
+# hierarchy: a child reserved, spent from, settled). Each case once, at its
+# level, in exactly its tests.
+BUDGET_EVIDENCE_PREFIX = "BUDGET-EVIDENCE "
+BUDGET_EVIDENCE_SUITE = "authority-budget-ledger"
+BUDGET_EVIDENCE_FILTERS = (
+    "state::budget::",
+    "state::workload_route::tests::budget::",
+    "state::net_http::tests::m6_5_",
+)
+# The crash children are `#[ignore]`d tests of the route suite; the task
+# filters them out, so the suite's count is its own tests alone.
+BUDGET_EVIDENCE_SKIPS = ("m6_5_crash_child", "m6_5_recovery_child")
+BUDGET_EVIDENCE_TESTS = 21
+BUDGET_EVIDENCE_CASES: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            "units-bounds-checked",
+            "vector-closed-dimensions",
+            "root-allocation-from-configuration",
+            "database-refusals",
+        ),
+        "component",
+    ),
+    **dict.fromkeys(
+        (
+            "schema-bounds-are-the-ledgers",
+            "restart-refills-nothing",
+            "forged-count-fails-start",
+            "migration-allocates-nothing",
+        ),
+        "structural",
+    ),
+    **dict.fromkeys(("property-conservation",), "property"),
+    **dict.fromkeys(
+        ("concurrent-last-unit", "spend-settle-race"),
+        "multi-handle-concurrency",
+    ),
+    **dict.fromkeys(
+        (
+            "root-allocated-at-admission",
+            "admission-replay-allocates-nothing",
+            "workload-charged-at-intent",
+            "workload-replay-charged-once",
+            "route-ceiling-independent",
+            "unknown-outcome-keeps-charge",
+            "net-hop-charged-at-intent",
+        ),
+        "end-to-end-fake-broker",
+    ),
+    **dict.fromkeys(
+        (
+            "workload-hierarchy-ceiling",
+            "approval-budget-integrity",
+            "reservation-subtractive",
+            "reservation-replay",
+            "nested-settlement",
+            "settlement-terminal",
+            "topology-bounds",
+            "net-hierarchy-ceiling",
+        ),
+        "isolated-positive",
+    ),
+}
+# The runtime's door (ADR-0085 §15): no DWKP operation allocates, reserves,
+# settles or refunds a budget, and no member of a request claims an amount,
+# a parent, a spend, a refund or a usage. One test on the production
+# server, every case contained.
+BUDGET_DWKP_TEST = "linux::a_runtime_cannot_mint_refill_or_report_a_budget_on_the_wire"
+BUDGET_DWKP_CLAIMS = (
+    "remaining_budget",
+    "budget_limit",
+    "parent_budget_id",
+    "child_allocation",
+    "spent",
+    "refund_amount",
+    "settled",
+    "usage_verified",
+    "token_count",
+    "actual_cost",
+    "reset_budget",
+    "unlimited_budget",
+)
+BUDGET_DWKP_CASES = (
+    "budget-allocate-operation",
+    "budget-reserve-operation",
+    "budget-settle-operation",
+    "budget-refund-operation",
+    *(
+        f"budget-claim-{field}-in-{placement}"
+        for field in BUDGET_DWKP_CLAIMS
+        for placement in ("envelope", "payload")
+    ),
+)
+
+
+def task_budget_ledger_evidence() -> None:
+    """M6.5's evidence (ADR-0085, Proposed): every case of the budget
+    ledger's suites once, at its level, in exactly their tests, and the
+    runtime's DWKP door refusing every budget operation and claim. Linux:
+    the route tests and the server are Linux's. The crash windows are
+    `budget-ledger-crash-evidence`'s.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the route tests are Linux's; run it in WSL2")
+    skips = [arg for name in BUDGET_EVIDENCE_SKIPS for arg in ("--skip", name)]
+    output = run_captured(
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "dwkd-authority",
+        "--lib",
+        "--",
+        "--nocapture",
+        *BUDGET_EVIDENCE_FILTERS,
+        *skips,
+    )
+    require_suite_count(output, "budget ledger", BUDGET_EVIDENCE_TESTS)
+    records = require_approver_cases(
+        output,
+        prefix=BUDGET_EVIDENCE_PREFIX,
+        suite=BUDGET_EVIDENCE_SUITE,
+        cases=BUDGET_EVIDENCE_CASES,
+    )
+    levels: dict[str, int] = {}
+    for record in records:
+        level = str(record["level"])
+        levels[level] = levels.get(level, 0) + 1
+    print(
+        f"budget ledger: {len(records)} cases in {BUDGET_EVIDENCE_TESTS} tests, each once ("
+        + ", ".join(f"{level} {n}" for level, n in sorted(levels.items()))
+        + ")"
+    )
+    output = run_captured(
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "dwkd-authority",
+        "--test",
+        "transport_hostile",
+        "--",
+        "--exact",
+        "--nocapture",
+        BUDGET_DWKP_TEST,
+    )
+    require_suite_count(output, "budget DWKP", 1)
+    require_contained_cases(output, "budget-dwkp", BUDGET_DWKP_CASES, "budget DWKP")
+    print(f"budget DWKP: 1 test, {len(BUDGET_DWKP_CASES)} cases contained")
+
+
+# M6.5: real-process crash evidence for the budget ledger, by M6.2.1's
+# supervisor (`run_approval_crash_case`) with the ledger's children: a root's
+# allocation in its admission, a workload's spend with its intent, and -- the
+# test builds' hierarchy -- a child's reservation and settlement, and the
+# schema-18 migration, each killed with SIGKILL at its window and recovered
+# by another process. A process kill is not a power loss.
+BUDGET_CRASH_PREFIX = "BUDGET-CRASH-EVIDENCE "
+BUDGET_CRASH_SUITE = "authority-budget-ledger-crash"
+BUDGET_CRASH_CHILD = "state::workload_route::tests::budget::m6_5_crash_child"
+BUDGET_RECOVERY_CHILD = "state::workload_route::tests::budget::m6_5_recovery_child"
+BUDGET_CRASH_EVIDENCE_DIR = ROOT / "target" / "m6-5-evidence" / "crash"
+# (case, scenario, point letter, durable): the Rust table's, in its order.
+BUDGET_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
+    ("allocate-before-root", "allocate", "Q", False),
+    ("allocate-before-commit", "allocate", "B", False),
+    ("allocate-after-commit", "allocate", "C", True),
+    ("charge-before-spend", "charge", "R", False),
+    ("charge-before-commit", "charge", "B", False),
+    ("charge-after-commit", "charge", "C", True),
+    ("charge-before-dispatch", "charge", "q", True),
+    ("reserve-before-child", "reserve", "S", False),
+    ("reserve-before-commit", "reserve", "B", False),
+    ("reserve-after-commit", "reserve", "C", True),
+    ("settle-before-end", "settle", "T", False),
+    ("settle-before-commit", "settle", "B", False),
+    ("settle-after-commit", "settle", "C", True),
+    ("migration-before-transaction", "migration", "y", False),
+    ("migration-before-commit", "migration", "H", False),
+    ("migration-after-commit", "migration", "I", True),
+)
+# The store's schema since M6.5; a migration case's left before its commit
+# (17).
+BUDGET_CRASH_SCHEMA = 18
+
+
+def budget_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, object]:
+    """Every field a budget case's recovery line must carry: what the crash
+    left -- runs, nodes, spends, intents, the child's state -- and the state
+    after the recovery's own invariants."""
+    name, scenario, point, durable = case
+    d = int(durable)
+    runs, nodes, spends, intents, left, after = {
+        "allocate": (d, d, 0, 0, "none", "OPEN" if durable else "none"),
+        "charge": (1, 1, 2 * d, d, "none", "CHARGED" if durable else "none"),
+        "reserve": (1, 1 + d, 0, 0, "OPEN" if durable else "none", "OPEN" if durable else "none"),
+        "settle": (1, 2, 0, 0, "SETTLED" if durable else "OPEN", "SETTLED" if durable else "OPEN"),
+        "migration": (1, 0, 0, 1, "none", "none"),
+    }[scenario]
+    return {
+        "suite": BUDGET_CRASH_SUITE,
+        "case": name,
+        "point": point,
+        "durable": durable,
+        "version": BUDGET_CRASH_SCHEMA if scenario != "migration" or durable else 17,
+        "runs": runs,
+        "nodes": nodes,
+        "spends": spends,
+        "intents": intents,
+        "left": left,
+        "after": after,
+        "audit": "verified",
+        "count": 1,
+    }
+
+
+def judge_budget_crash_recovery(
+    case: tuple[str, str, str, bool], returncode: int | None, output: str
+) -> dict[str, object]:
+    """M6.2.1's judgement of a recovery, on the budget children's line."""
+    return judge_crash_recovery(
+        case, returncode, output, prefix=BUDGET_CRASH_PREFIX, expected=budget_crash_expected
+    )
+
+
+def task_budget_ledger_crash_evidence() -> None:
+    """M6.5's real-process crash evidence (ADR-0085, Proposed): every budget
+    case's child killed at its window by this process, and recovered by
+    another. Linux: the children are the Linux unit-test build's. The record
+    is target/m6-5-evidence/crash/record.json.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the crash children are Linux unit tests; run it in WSL2")
+    executable = select_unit_test_executable(
+        _cargo_json("test", "--locked", "-p", "dwkd-authority", "--lib", "--no-run")
+    )
+    children = (BUDGET_CRASH_CHILD, BUDGET_RECOVERY_CHILD)
+    listing = subprocess.run(
+        [str(executable), "--list", "--ignored"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    require_crash_children(listing, children)
+    base = BUDGET_CRASH_EVIDENCE_DIR / "cases"
+    shutil.rmtree(base, ignore_errors=True)
+    records = []
+    for case in BUDGET_CRASH_CASES:
+        record = run_approval_crash_case(
+            executable, case, base, children=children, judge=judge_budget_crash_recovery
+        )
+        print(f"BUDGET-CRASH {json.dumps(record, sort_keys=True)}", flush=True)
+        records.append(record)
+        shutil.rmtree(base / case[0], ignore_errors=True)
+    (BUDGET_CRASH_EVIDENCE_DIR / "record.json").write_text(
+        json.dumps({"executable": str(executable), "cases": records}, indent=2, sort_keys=True)
+        + "\n",
+        encoding="utf-8",
+    )
+    print(
+        f"budget ledger crash evidence: {len(records)} cases, each a real process killed "
+        "at its window by this supervisor and recovered by another"
+    )
+
+
+# M6.5: no release artifact holds the budget ledger's test-only authority --
+# a child's reservation, its settlement, a spend on any node, the crash
+# children -- by M6.2.1's scan (compiled symbols and string literals), each
+# trace first found in the unit-test executable. The shipped ledger (a
+# root's allocation, a charge, the start's check) is legitimate and must
+# show: the node's identity domain and the charge's refusal in the release
+# daemon.
+BUDGET_TEST_SYMBOLS: tuple[str, ...] = (
+    "reserve_child_budget",
+    "settle_child_budget",
+    "charge_budget_node",
+    "BudgetRefused",
+    "m6_5_crash_child",
+    "m6_5_recovery_child",
+)
+BUDGET_TEST_LITERALS: tuple[bytes, ...] = (
+    BUDGET_CRASH_CHILD.encode(),
+    BUDGET_RECOVERY_CHILD.encode(),
+)
+BUDGET_RELEASE_LITERAL_CONTROLS: tuple[bytes, ...] = (
+    b"direwolf.budget.node.v1",
+    b"a run with no budget was charged",
+)
+
+
+def budget_test_seams() -> tuple[bytes, ...]:
+    """Every trace the budget ledger's separation scan looks for."""
+    return (*(_symbol(name) for name in BUDGET_TEST_SYMBOLS), *BUDGET_TEST_LITERALS)
+
+
+def judge_budget_separation(control: bytes, release: Sequence[tuple[str, bytes]]) -> list[str]:
+    """Every budget trace in the control, none in a release artifact, and
+    each release-side control in the artifact that must hold it."""
+    seams = budget_test_seams()
+    absent = [seam.decode() for seam in seams if seam not in control]
+    if absent:
+        raise TaskError(f"budget separation: the test build lacks {absent}: the scan is blind")
+    if not release:
+        raise TaskError("budget separation: no release artifact to scan")
+    library = [data for name, data in release if name.endswith(".rlib")]
+    daemon = [data for name, data in release if name == "dwkd-authority"]
+    if not any(APPROVAL_RELEASE_SYMBOL_CONTROL in data for data in library):
+        raise TaskError("budget separation: no release library shows a compiled symbol: blind")
+    for literal in BUDGET_RELEASE_LITERAL_CONTROLS:
+        if not any(literal in data for data in daemon):
+            raise TaskError(
+                f"budget separation: the release daemon lacks {literal.decode()!r}: blind"
+            )
+    lines = []
+    for name, data in release:
+        found = [seam.decode() for seam in seams if seam in data]
+        if found:
+            raise TaskError(f"budget separation: {name} holds test-only seams {found}")
+        lines.append(f"{name}: none of {len(seams)} budget test-only traces")
+    return lines
+
+
+def task_budget_ledger_separation() -> None:
+    """M6.5: no release artifact holds the budget ledger's test-only
+    authority; the unit-test executable, the scan's control, holds every
+    trace."""
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the control is the Linux unit-test build; run it in WSL2")
+    control, release = _separation_inputs("budget separation")
+    for line in judge_budget_separation(control, release):
+        print(line)
+    print(f"budget ledger separation: {len(release)} release artifacts, no test-only seam")
+
+
+# M6.5 (ADR-0085, Proposed): each guard of the budget ledger weakened in
+# turn -- the root's allocation and the charges, the checked arithmetic and
+# the all-or-nothing vector, the node's identity, the reservation's and the
+# settlement's checks (the test builds' hierarchy), the start's check of
+# the ledger, the routes' second ceiling and their charges, the admission's
+# root, the audit, and schema 18's own refusals. Every mutant must be KILLED
+# by a named failing test; several by the database's refusal surfacing in a
+# named test, the defence in depth the ADR names. Equivalents are
+# BUDGET_LEDGER_EQUIVALENT.
+_M65_BUDGET = "crates/dwkd-authority/src/state/budget.rs"
+_M65_SCHEMA = "crates/dwkd-authority/src/state/schema.rs"
+_M65_STATE = "crates/dwkd-authority/src/state/mod.rs"
+_M65_ADMISSION = "crates/dwkd-authority/src/state/admission.rs"
+_M65_NET = "crates/dwkd-authority/src/state/net_http/ledger.rs"
+_M65_WORKLOAD = "crates/dwkd-authority/src/state/workload.rs"
+BUDGET_LEDGER_MUTATIONS = (
+    # The root's allocation and the charges (§3, §6).
+    (
+        "B01: a root allocated past its configuration",
+        _M65_BUDGET,
+        "        net_requests: bounded(net.requests),\n",
+        "        net_requests: bounded(net.requests.saturating_mul(2)),\n",
+    ),
+    (
+        "B02: a configured amount past the bound recorded unbounded",
+        _M65_BUDGET,
+        "    let bounded = |value: u64| Units(value.min(MAX_BUDGET_UNITS));\n",
+        "    let bounded = |value: u64| Units(value);\n",
+    ),
+    (
+        "B03: a hop charged no request",
+        _M65_BUDGET,
+        "        (Dimension::NetRequests, 1),\n        (Dimension::NetBytesOut, out),\n",
+        "        (Dimension::NetRequests, 0),\n        (Dimension::NetBytesOut, out),\n",
+    ),
+    (
+        "B04: a hop's bytes charged each the other way",
+        _M65_BUDGET,
+        "        (Dimension::NetBytesOut, out),\n        (Dimension::NetBytesIn, inbound),\n",
+        "        (Dimension::NetBytesOut, inbound),\n        (Dimension::NetBytesIn, out),\n",
+    ),
+    (
+        "B05: a workload charged no launch",
+        _M65_BUDGET,
+        "        workload_launches: Units(1),\n",
+        "        workload_launches: Units(0),\n",
+    ),
+    (
+        "B06: a workload charged none of its wall-clock bound",
+        _M65_BUDGET,
+        "        workload_seconds: Units(u64::from(wall_clock_s)),\n",
+        "        workload_seconds: Units(0),\n",
+    ),
+    # Arithmetic and the vector (§2).
+    (
+        "B07: a vector covers when any one dimension covers",
+        _M65_BUDGET,
+        "        Dimension::ALL.iter().all(|d| self.get(*d) >= other.get(*d))\n",
+        "        Dimension::ALL.iter().any(|d| self.get(*d) >= other.get(*d))\n",
+    ),
+    (
+        "B08: an addition past the bound accepted",
+        _M65_BUDGET,
+        "            Some(sum) => Self::new(sum),\n",
+        "            Some(sum) => Some(Self(sum)),\n",
+    ),
+    (
+        "B09: a line's available balance read below zero as zero",
+        _M65_BUDGET,
+        "                Some(after_children) => after_children.checked_sub(self.consumed),\n",
+        "                Some(after_children) => match after_children.checked_sub(self.consumed) "
+        "{\n"
+        "                    Some(left) => Some(left),\n"
+        "                    None => Some(Units::ZERO),\n"
+        "                },\n",
+    ),
+    # Identity and the hierarchy (§4, §5; test builds).
+    (
+        "B10: a node's identity ignores its key",
+        _M65_BUDGET,
+        "        .text(parent)\n        .text(key)\n",
+        '        .text(parent)\n        .text("")\n',
+    ),
+    (
+        "B11: a run with no root fits every charge",
+        _M65_BUDGET,
+        "    let Some(node) = root_of(work, run)? else {\n        return Ok(false);\n    };\n",
+        "    let Some(node) = root_of(work, run)? else {\n        return Ok(true);\n    };\n",
+    ),
+    (
+        "B12: a replay of another amount names the child",
+        _M65_BUDGET,
+        "        return Ok(if same {\n"
+        "            Ok(child)\n"
+        "        } else {\n"
+        "            Err(BudgetRefused::KeyReused)\n"
+        "        });\n",
+        "        let _ = same;\n        return Ok(Ok(child));\n",
+    ),
+    (
+        "B13: a child reserved from a parent that is not open",
+        _M65_BUDGET,
+        '    if up.state != "OPEN" {\n        return Ok(Err(BudgetRefused::NotOpen));\n',
+        '    if false && up.state != "OPEN" {\n        return Ok(Err(BudgetRefused::NotOpen));\n',
+    ),
+    (
+        "B14: a child deeper than the bound",
+        _M65_BUDGET,
+        "    if up.depth >= MAX_BUDGET_DEPTH {\n",
+        "    if false && up.depth >= MAX_BUDGET_DEPTH {\n",
+    ),
+    (
+        "B15: a reservation past the parent's available balance",
+        _M65_BUDGET,
+        "    if !available(work, parent)?.covers(amount) {\n",
+        "    if false && !available(work, parent)?.covers(amount) {\n",
+    ),
+    (
+        "B16: a child settled before its own children",
+        _M65_BUDGET,
+        "    if open_children != 0 {\n",
+        "    if false && open_children != 0 {\n",
+    ),
+    (
+        "B17: a settlement returns what was spent",
+        _M65_BUDGET,
+        "        line.spent.checked_add(line.consumed)\n",
+        "        Some(Units::ZERO)\n",
+    ),
+    # The start's check (§13).
+    (
+        "B18: the start checks no ledger",
+        _M65_STATE,
+        "            budget::verify(work)?;\n",
+        "            let _ = budget::verify(work);\n",
+    ),
+    (
+        "B19: the start's check ignores spends",
+        _M65_BUDGET,
+        "         l.spent != (SELECT coalesce(sum(s.amount), 0) FROM budget_spend s \\\n",
+        "         0 != 0 AND l.spent != (SELECT coalesce(sum(s.amount), 0) FROM budget_spend s "
+        "\\\n",
+    ),
+    (
+        "B20: the start's check ignores open children",
+        _M65_BUDGET,
+        "         OR l.delegated != (SELECT coalesce(sum(c.allocated), 0) FROM budget_line c \\\n",
+        "         OR 0 != 0 AND l.delegated != (SELECT coalesce(sum(c.allocated), 0) \\\n"
+        "         FROM budget_line c \\\n",
+    ),
+    (
+        "B21: the start's check ignores settled children",
+        _M65_BUDGET,
+        "         OR l.consumed != (SELECT coalesce(sum(c.spent + c.consumed), 0) FROM budget_line "
+        "c \\\n",
+        "         OR 0 != 0 AND l.consumed != (SELECT coalesce(sum(c.spent + c.consumed), 0) \\\n"
+        "         FROM budget_line c \\\n",
+    ),
+    (
+        "B22: the start's check ignores a missing dimension",
+        _M65_BUDGET,
+        "    if incomplete != 0 {\n",
+        "    if false && incomplete != 0 {\n",
+    ),
+    # The test-only hierarchy, kept out of a shipped build (TX082). Its entry
+    # points -- the reservation, the settlement, the node charge -- each need a
+    # test-only item, so un-gated alone they do not compile: the compiler is
+    # that half's guard. These three compile un-gated; the record test is
+    # theirs.
+    (
+        "B23: a shipped build holds the hierarchy's refusals",
+        _M65_BUDGET,
+        "#[cfg(test)]\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub(crate) enum BudgetRefused "
+        "{",
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub(crate) enum BudgetRefused {",
+    ),
+    (
+        "B24: a shipped build holds a child's node record",
+        _M65_BUDGET,
+        "#[cfg(test)]\n#[derive(Debug, Clone, PartialEq, Eq)]\npub(crate) struct Node {",
+        "#[derive(Debug, Clone, PartialEq, Eq)]\npub(crate) struct Node {",
+    ),
+    (
+        "B25: a shipped build holds the hierarchy's fan-out bound",
+        _M65_BUDGET,
+        "#[cfg(test)]\npub(crate) const MAX_OPEN_CHILDREN: i64 = 8;",
+        "pub(crate) const MAX_OPEN_CHILDREN: i64 = 8;",
+    ),
+    # The audit (§14).
+    (
+        "B26: a root allocated without its record",
+        _M65_BUDGET,
+        "        AuditEvent::BudgetAllocated,\n",
+        "        AuditEvent::BudgetSettled,\n",
+    ),
+    (
+        "B27: a spend recorded as an allocation",
+        _M65_BUDGET,
+        "        AuditEvent::BudgetSpent,\n",
+        "        AuditEvent::BudgetAllocated,\n",
+    ),
+    # The routes and the admission (§3, §10).
+    (
+        "R01: a hop decided without the root's ceiling",
+        _M65_NET,
+        "    let exhausted = !within(ctx.budget, spent, charges, new_origin) || !ledger;\n",
+        "    let exhausted = !within(ctx.budget, spent, charges, new_origin);\n    let _ = "
+        "ledger;\n",
+    ),
+    (
+        "R02: a hop sent without its spend",
+        _M65_NET,
+        "    budget::charge(\n"
+        "        work,\n"
+        "        asked.run.as_str(),\n"
+        "        budget::Effect::NetHop {\n"
+        "            invocation: invocation.as_str(),\n"
+        "            hop: hop.number,\n"
+        "        },\n"
+        "        &spend,\n"
+        "    )?;\n",
+        "    let _ = &spend;\n",
+    ),
+    (
+        "R03: a workload decided without the root's ceiling",
+        _M65_WORKLOAD,
+        "    if !super::budget::fits(\n",
+        "    if false && !super::budget::fits(\n",
+    ),
+    (
+        "R04: a workload launched without its spend",
+        _M65_WORKLOAD,
+        "    super::budget::charge(\n"
+        "        work,\n"
+        "        run.as_str(),\n"
+        "        super::budget::Effect::Workload {\n"
+        "            invocation: invocation.as_str(),\n"
+        "        },\n"
+        "        &super::budget::workload_charge(checked.wall_clock.get()),\n"
+        "    )?;\n",
+        "",
+    ),
+    (
+        "R05: the workload route's own launch ceiling skipped",
+        _M65_WORKLOAD,
+        "    if count.saturating_add(1) > budget.workloads\n",
+        "    if false && count.saturating_add(1) > budget.workloads\n",
+    ),
+    (
+        "R06: a run admitted without its root",
+        _M65_ADMISSION,
+        "    super::budget::allocate_root(work, &run_id, &allocation)?;\n",
+        "    let _ = &allocation;\n",
+    ),
+    (
+        "R07: a root allocated unbounded where no sandbox is attached",
+        _M65_ADMISSION,
+        "            .unwrap_or_default(),\n",
+        "            .unwrap_or(crate::sandbox::WorkloadBudget {\n"
+        "                workloads: u64::MAX,\n"
+        "                seconds: u64::MAX,\n"
+        "            }),\n",
+    ),
+    # Schema 18's refusals (§12).
+    (
+        "S01: the conservation CHECKs removed",
+        _M65_SCHEMA,
+        "    spent      INTEGER NOT NULL CHECK (spent BETWEEN 0 AND allocated),\n"
+        "    delegated  INTEGER NOT NULL CHECK (delegated BETWEEN 0 AND allocated - spent),\n"
+        "    consumed   INTEGER NOT NULL CHECK (consumed BETWEEN 0 AND allocated - spent - "
+        "delegated),\n",
+        "    spent      INTEGER NOT NULL CHECK (spent >= 0),\n"
+        "    delegated  INTEGER NOT NULL CHECK (delegated >= 0),\n"
+        "    consumed   INTEGER NOT NULL CHECK (consumed >= 0),\n",
+    ),
+    (
+        "S02: a second root for a run",
+        _M65_SCHEMA,
+        "CREATE UNIQUE INDEX budget_one_root_per_run ON budget_node(run_id) WHERE parent_id IS "
+        "NULL;\n",
+        "CREATE INDEX budget_one_root_per_run ON budget_node(run_id) WHERE parent_id IS NULL;\n",
+    ),
+    (
+        "S03: a child of another tree",
+        _M65_SCHEMA,
+        "                 AND p.root_id = NEW.root_id AND p.run_id = NEW.run_id\n",
+        "                 AND p.run_id = NEW.run_id\n",
+    ),
+    (
+        "S04: a child of another run",
+        _M65_SCHEMA,
+        "                 AND p.root_id = NEW.root_id AND p.run_id = NEW.run_id\n",
+        "                 AND p.root_id = NEW.root_id\n",
+    ),
+    (
+        "S05: a child more than one level below its parent",
+        _M65_SCHEMA,
+        "                 AND p.depth + 1 = NEW.depth AND r.state = 'ACTIVE')\n",
+        "                 AND r.state = 'ACTIVE')\n",
+    ),
+    (
+        "S06: a child under a parent that is not open",
+        _M65_SCHEMA,
+        "                 WHERE p.node_id = NEW.parent_id AND p.state = 'OPEN'\n",
+        "                 WHERE p.node_id = NEW.parent_id\n",
+    ),
+    (
+        "S07: the database's fan-out bound lifted",
+        _M65_SCHEMA,
+        "      AND c.state = 'OPEN') >= 8\n",
+        "      AND c.state = 'OPEN') >= 1000\n",
+    ),
+    (
+        "S08: the database's tree bound lifted",
+        _M65_SCHEMA,
+        "  OR (SELECT count(*) FROM budget_node t WHERE t.root_id = NEW.root_id) >= 64)\n",
+        "  OR (SELECT count(*) FROM budget_node t WHERE t.root_id = NEW.root_id) >= 1000)\n",
+    ),
+    (
+        "S09: a settlement before the node's own children",
+        _M65_SCHEMA,
+        "  OR EXISTS (SELECT 1 FROM budget_node c WHERE c.parent_id = NEW.node_id AND c.state = "
+        "'OPEN')\n"
+        "BEGIN SELECT RAISE(ABORT, 'a child budget settles once, after its own children'); END;\n",
+        "BEGIN SELECT RAISE(ABORT, 'a child budget settles once, after its own children'); END;\n",
+    ),
+    (
+        "S10: a settled node changed again",
+        _M65_SCHEMA,
+        "WHEN OLD.state != 'OPEN' OR NEW.state != 'SETTLED' OR NEW.parent_id IS NULL\n",
+        "WHEN NEW.state != 'SETTLED' OR NEW.parent_id IS NULL\n",
+    ),
+    (
+        "S11: a budget re-parented or moved to another run",
+        _M65_SCHEMA,
+        "BEGIN SELECT RAISE(ABORT, 'a budget is immutable but for its settlement'); END;\n",
+        "BEGIN SELECT 1; END;\n",
+    ),
+    (
+        "S12: an allocation changed",
+        _M65_SCHEMA,
+        "BEGIN SELECT RAISE(ABORT, 'a budget''s allocation is immutable'); END;\n",
+        "BEGIN SELECT 1; END;\n",
+    ),
+    (
+        "S13: a line opened with a count",
+        _M65_SCHEMA,
+        "WHEN NEW.spent != 0 OR NEW.delegated != 0 OR NEW.consumed != 0\n  OR NOT EXISTS",
+        "WHEN NOT EXISTS",
+    ),
+    (
+        "S14: a child's reservation leaves its parent whole",
+        _M65_SCHEMA,
+        "CREATE TRIGGER budget_line_reserved AFTER INSERT ON budget_line\n"
+        "WHEN (SELECT parent_id FROM budget_node WHERE node_id = NEW.node_id) IS NOT NULL\n",
+        "CREATE TRIGGER budget_line_reserved AFTER INSERT ON budget_line\nWHEN 0\n",
+    ),
+    (
+        "S15: a count written apart from its records",
+        _M65_SCHEMA,
+        "BEGIN SELECT RAISE(ABORT, 'a budget line''s counts are its records'); END;\n",
+        "BEGIN SELECT 1; END;\n",
+    ),
+    (
+        "S16: a settlement returns nothing to the parent",
+        _M65_SCHEMA,
+        "CREATE TRIGGER budget_node_settled AFTER UPDATE OF state ON budget_node\n"
+        "WHEN NEW.state = 'SETTLED'\n",
+        "CREATE TRIGGER budget_node_settled AFTER UPDATE OF state ON budget_node\nWHEN 0\n",
+    ),
+    (
+        "S17: a spend on a settled budget or an ended run",
+        _M65_SCHEMA,
+        "WHEN NOT EXISTS (SELECT 1 FROM budget_node n JOIN run r ON r.run_id = n.run_id\n"
+        "                 WHERE n.node_id = NEW.node_id AND n.state = 'OPEN' AND r.state = "
+        "'ACTIVE')\n",
+        "WHEN 0\n",
+    ),
+    (
+        "S18: a workload spend on no open intent",
+        _M65_SCHEMA,
+        "  OR (NEW.source = 'WORKLOAD'\n      AND NOT EXISTS",
+        "  OR (0\n      AND NOT EXISTS",
+    ),
+    (
+        "S19: a spend rewritten",
+        _M65_SCHEMA,
+        "BEGIN SELECT RAISE(ABORT, 'a budget spend is immutable'); END;\n",
+        "BEGIN SELECT 1; END;\n",
+    ),
+    (
+        "S20: a spend deleted",
+        _M65_SCHEMA,
+        "BEGIN SELECT RAISE(ABORT, 'a budget spend is never deleted'); END;\n",
+        "BEGIN SELECT 1; END;\n",
+    ),
+    (
+        "S21: a zero spend recorded",
+        _M65_SCHEMA,
+        "    amount         INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 4611686018427387903),\n",
+        "    amount         INTEGER NOT NULL CHECK (amount BETWEEN 0 AND 4611686018427387903),\n",
+    ),
+    (
+        "S22: a dimension spent by another kind of effect",
+        _M65_SCHEMA,
+        "            AND dimension IN ('net_requests', 'net_bytes_out', 'net_bytes_in'))\n"
+        "           OR (source = 'WORKLOAD' AND hop = 0\n"
+        "               AND dimension IN ('workload_launches', 'workload_seconds')))\n",
+        "            AND dimension IS NOT NULL)\n"
+        "           OR (source = 'WORKLOAD' AND hop = 0\n"
+        "               AND dimension IS NOT NULL))\n",
+    ),
+)
+BUDGET_LEDGER_EQUIVALENT = (
+    (
+        "E1: the root trigger's admission-instant check removed",
+        "a root is inserted only by the admission's own transaction, at the instant the run is "
+        "admitted, and the database allows one root per run; every ACTIVE run of an incarnation "
+        "was admitted by it with its root, and every run an older incarnation held is reaped by "
+        "the start, so no ACTIVE run without a root exists for a later root to be added to",
+    ),
+    (
+        "E2: the Rust check that a dimension is its effect's removed",
+        "the schema's CHECK refuses a spend row of a dimension its source may not spend, so the "
+        "same charge fails in the same transaction; the Rust check only names the failure "
+        "earlier",
+    ),
+)
+BUDGET_LEDGER_EVIDENCE_DIR = ROOT / "target" / "m6-5-evidence" / "mutations"
+BUDGET_LEDGER_RECORD_SCHEMA = "direwolf.m6-5.mutation-review"
+BUDGET_LEDGER_RECORD_TESTS = (
+    "tests/architecture/test_m6_5_budget_ledger.py"
+    "::test_the_hierarchy_and_its_spends_are_test_builds_alone",
+)
+
+
+def _budget_ledger_record() -> None:
+    """The record test as a detector (M6.5): BLOCKED, never passed, when it
+    cannot run; KILLED when it fails."""
+    result = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--frozen",
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            *BUDGET_LEDGER_RECORD_TESTS,
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=C3_STAGE_LIMIT,
+        check=False,
+    )
+    if result.returncode == 0:
+        passed = re.search(r"(\d+) passed", result.stdout)
+        if passed is None or int(passed.group(1)) != len(BUDGET_LEDGER_RECORD_TESTS):
+            raise TaskError("NOT EXERCISED: the record test did not run")
+        return
+    failed = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("FAILED ")]
+    if not failed:
+        raise TaskError(f"BLOCKED: the record test did not run: {result.stdout[-400:]}")
+    raise TaskError(f"record test failed: {', '.join(failed)}")
+
+
+def _budget_ledger_stages() -> tuple[MutationStage, ...]:
+    """The review's detectors, cheapest first: the ledger's, schema's and
+    routes' tests; the runtime's DWKP door; then the record test."""
+    return (
+        MutationStage(
+            "budget-authority",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "dwkd-authority",
+                "--lib",
+                "--",
+                "state::budget::",
+                "state::schema::",
+                "state::workload_route::tests::budget::",
+                "state::net_http::tests::m6_5_",
+            ),
+        ),
+        MutationStage(
+            "budget-dwkp",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "dwkd-authority",
+                "--test",
+                "transport_hostile",
+                "--",
+                "--exact",
+                BUDGET_DWKP_TEST,
+            ),
+        ),
+        MutationStage("budget-record", evidence=_budget_ledger_record),
+    )
+
+
+def budget_ledger_review(
+    mutations: Sequence[tuple[str, str, str, str]] = BUDGET_LEDGER_MUTATIONS,
+    *,
+    root: Path | None = None,
+    tests: Callable[..., SuiteRun] = run_tests,
+) -> dict[str, object]:
+    """M6.5's mutation review, as M6.4's: see `_finding_review`."""
+    return _finding_review(
+        ("M6.5", "0085", "budget-ledger-mutations", BUDGET_LEDGER_RECORD_SCHEMA),
+        "budget ledger",
+        mutations,
+        stages=_budget_ledger_stages(),
+        build=("cargo", "build", "--locked", "-p", "dwkd-authority"),
+        directory=BUDGET_LEDGER_EVIDENCE_DIR if root is None else root,
+        tests=tests,
+    )
+
+
+def task_budget_ledger_mutations() -> None:
+    """Weaken each guard of M6.5's budget ledger in turn (ADR-0085,
+    Proposed); the tests must catch every one.
+
+    The unmutated baseline must pass first; every file is restored
+    byte-identically whatever happens, and checked; the record is kept in
+    target/m6-5-evidence/mutations/. Linux, local, and never run beside
+    another build.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the route tests need Linux; run it in WSL2")
+    budget_ledger_review()
 
 
 # M5d.3 (ADR-0052 §7): a sandboxed `process.exec` that consumes a credential.
@@ -21064,6 +21954,10 @@ TASKS = {
     "standing-grant-crash-evidence": task_standing_grant_crash_evidence,
     "standing-grant-separation": task_standing_grant_separation,
     "standing-grant-mutations": task_standing_grant_mutations,
+    "budget-ledger-evidence": task_budget_ledger_evidence,
+    "budget-ledger-crash-evidence": task_budget_ledger_crash_evidence,
+    "budget-ledger-separation": task_budget_ledger_separation,
+    "budget-ledger-mutations": task_budget_ledger_mutations,
     "sandbox-neighbour-mutations": task_sandbox_neighbour_mutations,
     "sandbox-secret-evidence": task_sandbox_secret_evidence,
     "sandbox-secret-mutations": task_sandbox_secret_mutations,

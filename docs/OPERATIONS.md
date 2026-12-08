@@ -397,7 +397,8 @@ rule `operator-egress-ceiling`.
   A1 sandboxed `process.exec` -- a standing grant's creation (an A2 act;
   M6.4 built the record, its listing and its revocation), a presence factor
   (none in M6), revocation by any approver but the grantor (ADR-0082 OD-4)
-  -- and budgets (M6.5); model providers and model egress (M7); host
+  -- and child budgets (M6.5 charges each run's root budget; a child's
+  exists only in test builds); model providers and model egress (M7); host
   execution (M6.6).
 - Model search and download (ADR-0072 OM-2, after M7).
 - Per-environment uid remapping (F-05, blocked on the runtime); the broker's
@@ -441,8 +442,11 @@ M6's host execution; host execution itself (M6); a `model_download`
 operation and its streaming (ADR-0071 OF-3, ADR-0072 OM-2); per-entry egress
 quotas (OF-3); F-12's artifact capture (M8).
 
-**Planned.** M6, the approval registry and hierarchical budgets; M3.5, the
+**Planned.** M6, the approval registry and the rest of hierarchical budgets; M3.5, the
 vertical slice; M7, model providers and model egress; online model downloads,
 after M7; M8, durable runtime state; M9, the agent loop; M10 to M17, tools,
 context, memory, skills, subagents, the task graph, MCP and the command line;
 M18, V1 hardening and releases.
+
+
+**Budgets (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), Proposed).** Nothing to configure: each admitted run's root budget is the authority's `net.http` budget (its built-in defaults: 100 requests, 8 MiB out, 64 MiB in) and the attached sandbox configuration's workload budget (100 launches, 3 600 s by default). A request either budget cannot cover is refused `BUDGET_EXHAUSTED`. A start refuses to serve a store whose budget counts are not its records; the remedy is restoring the store, never editing it.

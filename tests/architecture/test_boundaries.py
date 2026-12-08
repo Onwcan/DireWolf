@@ -1117,6 +1117,38 @@ def test_only_the_approver_protocol_reaches_a_grant_operation(
     }
 
 
+def test_only_the_ledger_writes_budgets(violation_rules: list[str]) -> None:
+    """M6.5 (ADR-0085): a spend forgotten, and a spend's record removed,
+    outside the ledger are caught; the comment naming the write is not."""
+    rule = "TX081-only-the-ledger-writes-budgets"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/budget_refill.rs", 4),
+        ("crates/dwkd-authority/src/state/budget_refill.rs", 5),
+    }
+
+
+def test_the_budget_hierarchy_is_test_builds_alone(violation_rules: list[str]) -> None:
+    """M6.5 (ADR-0085): a child's budget reserved by the server is caught;
+    the comment naming the reservation is not."""
+    rule = "TX082-the-budget-hierarchy-is-test-builds-alone"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/server/child_budget.rs", 4),
+    }
+
+
+def test_only_admission_and_the_routes_reach_the_ledger(violation_rules: list[str]) -> None:
+    """M6.5 (ADR-0085): a root allocated past the admission, and the ceiling
+    imported by a path with no intent, are caught; the comment is not."""
+    rule = "TX083-only-admission-and-the-routes-reach-the-ledger"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/budget_topup.rs", 4),
+        ("crates/dwkd-authority/src/state/budget_topup.rs", 5),
+    }
+
+
 def test_the_server_seam_is_named_only_by_the_server(violation_rules: list[str]) -> None:
     """M5d.2 (ADR-0052 §17): `serve_authority` and `Served::operate` -- the
     evidence's door -- are named by the server module alone; the CLI fixture
@@ -1385,6 +1417,9 @@ def test_the_required_boundary_rules_are_all_declared() -> None:
         "TX078-a-grant-cover-is-made-in-test-builds-alone",
         "TX079-no-presence-is-verified-outside-the-test-fixture",
         "TX080-only-the-approver-protocol-reaches-a-grant-operation",
+        "TX081-only-the-ledger-writes-budgets",
+        "TX082-the-budget-hierarchy-is-test-builds-alone",
+        "TX083-only-admission-and-the-routes-reach-the-ledger",
         "DEP001-no-agent-framework-dependency",
         "DEP002-runtime-has-no-transport-dependency",
         "RS001-authority-depends-on-nothing-in-tree",

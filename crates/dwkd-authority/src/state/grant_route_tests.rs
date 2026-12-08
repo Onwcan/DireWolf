@@ -1693,8 +1693,8 @@ fn armed_hook(
     (hook, armed)
 }
 
-/// The store's schema since M6.4.
-const GRANT_SCHEMA: i64 = 17;
+/// The store's schema since M6.5 (ADR-0085, Proposed).
+const GRANT_SCHEMA: i64 = 18;
 
 /// The real-process crash child: builds its case in the supervisor's
 /// directory, arms the window, and stands still there until the supervisor
@@ -1710,15 +1710,16 @@ fn m6_4_crash_child() {
     let (hook, armed) = armed_hook(case.marker, case.point, move |at| reach.reached(at));
     let scratch = Scratch::kept(assignment.dir().to_owned());
     if case.scenario == GrantScenario::Migration {
-        // A schema-16 store with a run on it -- schema 17's objects dropped,
-        // nothing else -- then a start that migrates it.
+        // A schema-16 store with a run on it -- schema 17 and 18's objects
+        // dropped, nothing else -- then a start that migrates it.
         let mut fx = Fixture::with_declared_in(scratch, grant_policy(), None, DECLARED);
         fx.attach(IMAGE);
         ready_run(&mut fx, "r1");
         drop(fx.authority.take());
         fx.db()
             .execute_batch(
-                "DROP TRIGGER approval_use_not_on_a_grants_intent; \
+                "DROP TABLE budget_spend; DROP TABLE budget_line; DROP TABLE budget_node; \
+                 DROP TRIGGER approval_use_not_on_a_grants_intent; \
                  DROP TABLE standing_grant_use; DROP TABLE standing_grant; \
                  PRAGMA user_version = 16;",
             )

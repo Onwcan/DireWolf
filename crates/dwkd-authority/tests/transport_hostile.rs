@@ -605,6 +605,89 @@ mod linux {
         );
     }
 
+    /// M6.5 (ADR-0085 §15): the runtime cannot mint, refill, reserve, settle
+    /// or report a budget on the wire. No DWKP operation names a budget, and
+    /// no member of a request asserts an amount, a parent, a spend, a refund
+    /// or a usage: each is undecodable before the state layer, and the
+    /// honest admission that follows is allocated from configuration alone.
+    #[test]
+    fn a_runtime_cannot_mint_refill_or_report_a_budget_on_the_wire() {
+        let fx = Fixture::new("h-budget");
+        let _server = Server::start(&fx.args(&[]));
+        let mut audit = Audit::new(&fx);
+        let s = session(2);
+        let mut owner = connected(&fx);
+        let e = lease(&mut owner, &s).get();
+        let before = audit.state_records();
+        let budget_evidence = |case: &str| {
+            evidence("budget-dwkp", case, "decoder", true, true);
+        };
+        for (case, schema) in [
+            ("budget-allocate-operation", "direwolf.budget.allocate"),
+            ("budget-reserve-operation", "direwolf.budget.reserve"),
+            ("budget-settle-operation", "direwolf.budget.settle"),
+            ("budget-refund-operation", "direwolf.budget.refund"),
+        ] {
+            let mut client = connected(&fx);
+            client.body(envelope(schema, "", "").as_bytes()).unwrap();
+            let (code, _, _) = protocol_error(&mut client);
+            assert_eq!(code, ErrorCode::UnknownOperation, "{schema}");
+            audit.expect("malformed", Some(ErrorCode::UnknownOperation.as_str()));
+            budget_evidence(case);
+        }
+        let claims = [
+            ("remaining_budget", "1000000"),
+            // The largest integer DWKP decodes: a larger one is refused
+            // earlier, as out of its domain.
+            ("budget_limit", "9007199254740991"),
+            ("parent_budget_id", "\"00\""),
+            ("child_allocation", "{}"),
+            ("spent", "0"),
+            ("refund_amount", "100"),
+            ("settled", "true"),
+            ("usage_verified", "true"),
+            ("token_count", "0"),
+            ("actual_cost", "\"0.00\""),
+            ("reset_budget", "true"),
+            ("unlimited_budget", "true"),
+        ];
+        for (field, value) in claims {
+            for placement in ["envelope", "payload"] {
+                let member = format!(r#","{field}":{value}"#);
+                let text = if placement == "envelope" {
+                    admit_json(&s, e, "budget-key", &member, "")
+                } else {
+                    admit_json(&s, e, "budget-key", "", &member)
+                };
+                let mut client = connected(&fx);
+                client.body(text.as_bytes()).unwrap();
+                let (code, violation, path) = protocol_error(&mut client);
+                assert_eq!(
+                    code,
+                    ErrorCode::SchemaViolation,
+                    "{field} in the {placement}"
+                );
+                assert_eq!(violation, Some(Violation::UnknownField), "{field}");
+                assert!(path.ends_with(field), "{path}");
+                audit.expect("malformed", Some("PROTOCOL_SCHEMA_VIOLATION"));
+                budget_evidence(&format!("budget-claim-{field}-in-{placement}"));
+            }
+        }
+        // None reached the state layer; the honest request still admits.
+        assert_eq!(audit.state_records(), before);
+        let admitted = owner.call(&admit_simple(
+            &s,
+            Epoch::new(e).unwrap(),
+            "budget-key",
+            &["model.call:*"],
+        ));
+        assert!(
+            matches!(admitted.body, DwkpBody::RunGrant(_)),
+            "{:?}",
+            admitted.body
+        );
+    }
+
     #[test]
     fn the_connection_protocol_is_handshake_first_and_once() {
         let fx = Fixture::new("h-order");

@@ -1020,6 +1020,18 @@ fn persist(
         ],
     ))?;
     insert_skills(work, &run_id, skills)?;
+    // M6.5 (ADR-0085 §3): the run's root budget, in this transaction, from
+    // the operator's configuration alone -- nothing the request carries. A
+    // replay is answered before this point and allocates nothing.
+    let allocation = super::budget::root_allocation(
+        work.shared.net_budget,
+        work.shared
+            .sandbox
+            .get()
+            .map(crate::sandbox::SandboxConfig::workload_budget)
+            .unwrap_or_default(),
+    );
+    super::budget::allocate_root(work, &run_id, &allocation)?;
     let mut grants = Vec::with_capacity(granted.len());
     for (ordinal, capability) in granted.into_iter().enumerate() {
         let cap_id = work.cap_id()?;
