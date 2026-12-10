@@ -882,26 +882,76 @@ fn a_file_the_kernel_will_not_execute_is_refused_after_the_helper_tried() {
     evidence("exec-failure", "EXEC_FAILED-zero-running");
 }
 
+/// Set in the copy of this test binary that makes the launches alone.
+const LAUNCHES_ALONE: &str = "DW_BROKER_LAUNCHES_ALONE";
+
+/// What the copy prints once its counts are back where they started.
+const LAUNCHES_ALONE_DONE: &str = "LAUNCHES-ALONE";
+
+/// No pidfd, pipe or supervision thread outlives a launch. The counts are
+/// the whole process's, and other modules' tests in this binary open pipes
+/// and pidfds of their own at any moment -- a spawned worker's output, a
+/// hop's secret -- without [`SERIAL`]: a baseline taken beside them is never
+/// returned to, and one of theirs closing as one of ours leaked would hide
+/// the leak. So the launches run in a copy of this test binary that runs
+/// this test and nothing else, and this process reads how they ended.
 #[test]
 fn launches_leave_no_descriptor_or_thread_behind() {
+    if std::env::var_os(LAUNCHES_ALONE).is_some() {
+        launches_alone();
+        return;
+    }
+    let _serial = serial();
+    let mut alone = std::process::Command::new(std::env::current_exe().unwrap());
+    alone
+        .args([
+            "--exact",
+            "process::tests::launches_leave_no_descriptor_or_thread_behind",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(LAUNCHES_ALONE, "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let child = {
+        let _fork = super::fork_guard();
+        alone.spawn().unwrap()
+    };
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // libtest prints the test's name on the same line, before its output.
+    let done = text
+        .lines()
+        .find_map(|line| line.find(LAUNCHES_ALONE_DONE).map(|at| &line[at..]))
+        .unwrap_or_else(|| panic!("the copy never reported its launches: {text}"));
+    assert!(
+        done.starts_with(&format!(
+            "{LAUNCHES_ALONE_DONE} launches={} ",
+            3 * MAX_PROCESSES
+        )),
+        "{text}"
+    );
+    println!("measured alone: {done}");
+    evidence("leak-24-launches", "pidfds-pipes-threads-baseline");
+}
+
+/// The launches, in the copy that runs them alone. Nothing has launched in
+/// it before, so no supervision thread exists; after the table is dropped,
+/// every pidfd, pipe and supervision thread the launches made must be gone.
+fn launches_alone() {
     let _serial = serial();
     let dir = Scratch::new("leak");
-    // An earlier test's last process may still be being reaped: its drains
-    // and reaper end moments after its test returns. Wait for them, bounded,
-    // so this test measures its own launches and nothing else.
-    let until = Instant::now() + Duration::from_secs(10);
-    let baseline = loop {
-        let now = fdcheck::launch_resources().unwrap();
-        if now.1 == 0 {
-            break now;
-        }
-        assert!(
-            Instant::now() < until,
-            "no supervision thread before: {} remain from earlier tests",
-            now.1
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let baseline = fdcheck::launch_resources().unwrap();
+    assert_eq!(
+        baseline.1, 0,
+        "a supervision thread before this process's first launch"
+    );
     {
         let p = processes(Duration::from_secs(60));
         for n in 0..(3 * MAX_PROCESSES) {
@@ -914,7 +964,8 @@ fn launches_leave_no_descriptor_or_thread_behind() {
         }
         assert_eq!(p.table().len(), MAX_PROCESSES);
     }
-    // The table's pidfds went with it; every drain and reaper has ended.
+    // The table's pidfds went with it; the drains and the reaper end moments
+    // later, so wait for them, bounded.
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let now = fdcheck::launch_resources().unwrap();
@@ -923,11 +974,14 @@ fn launches_leave_no_descriptor_or_thread_behind() {
         }
         assert!(
             Instant::now() < until,
-            "pidfds, pipes and supervision threads returned to {baseline:?}, not {now:?}"
+            "pidfds, pipes and supervision threads stayed at {now:?}, not back to {baseline:?}"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    evidence("leak-24-launches", "pidfds-pipes-threads-baseline");
+    println!(
+        "{LAUNCHES_ALONE_DONE} launches={} pidfds-pipes-threads={baseline:?} before and after",
+        3 * MAX_PROCESSES
+    );
 }
 
 #[test]

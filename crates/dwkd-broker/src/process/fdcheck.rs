@@ -60,9 +60,10 @@ pub(crate) fn inheritable() -> io::Result<Vec<u32>> {
     Ok(found)
 }
 
-/// The descriptors of the kinds a launch creates — pidfds, pipes and
-/// sockets — and the supervision threads alive: for the leak campaign, which
-/// must not be confused by what other tests in the same process open.
+/// The descriptors of the kinds a launch creates — pidfds and pipes — and
+/// the supervision threads alive, in this whole process. Other tests open
+/// such descriptors too, so the leak test reads this in a copy of the test
+/// binary that runs that test alone.
 ///
 /// # Errors
 ///
