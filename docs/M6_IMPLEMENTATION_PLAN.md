@@ -1,11 +1,13 @@
 # M6 implementation plan: Approvals and budgets
 
-**Current state (2026-12-10).** M6.0 to M6.4 are complete. M6.5 is
-committed as `82de598`, and its hosted evidence passed on CI #257 at
-`33b1be1` (33 of 33). M6.5.1 -- process-output capture capacity and
-`PROXY_ONLY` environment allowances in the same ledger -- is built locally on
-`33b1be1` and not committed; its hosted evidence is pending and ADR-0085,
-revised, is still Proposed (§10). *As of 2026-12-07:* M6.5 was built locally
+**Current state (2026-12-11).** M6.0 to M6.5 are complete. M6.5 --
+`82de598`, and M6.5.1, its process-output and `PROXY_ONLY` integrations,
+`b5a571a` -- is closed by the sole maintainer's decision, with no
+independent review performed; ADR-0085 is accepted, OD-1 to OD-14 as
+revised, on CI #260's evidence at `0bf010f`, 33 of 33
+([M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md)). M6.6 is next and has
+not started (§10). *As of 2026-12-10:* M6.5.1 was built locally on
+`33b1be1` and not committed. *As of 2026-12-07:* M6.5 was built locally
 on `3bf50ab` and not committed. As of 2026-12-06: M6.0 to M6.4 are complete. M6.3 and M6.4
 are each closed by the sole maintainer's decision, with no independent
 review performed. M6.4 is committed as `ef82273` and hosted-verified by
@@ -384,7 +386,8 @@ fixture compiled into them alone.
 | Exit | the above; fan-out mints nothing |
 | Forbidden | a budget that grows on release |
 | As built (2026-12-07) | [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md) (Proposed), schema 18: one root per admitted run from configuration, charged by `net.http` and sandboxed workloads in their intents' transactions, a second ceiling beside each route's own; reservations and settlement in test builds only ([M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)) |
-| As built (M6.5.1, 2026-12-10) | ADR-0085 revised, still Proposed; schema 19: a workload's capture capacity (both streams at the final policy-narrowed bound) charged with its intent, and a `PROXY_ONLY` environment's whole delegated allowance charged with its preparation's intent before the broker is asked -- eight dimensions, never refunded; the start checks every required charge ([M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)) |
+| As built (M6.5.1, 2026-12-10) | ADR-0085 revised; schema 19: a workload's capture capacity (both streams at the final policy-narrowed bound) charged with its intent, and a `PROXY_ONLY` environment's whole delegated allowance charged with its preparation's intent before the broker is asked -- eight dimensions, never refunded; the start checks every required charge ([M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)) |
+| Closed (2026-12-11) | committed `82de598` and `b5a571a`; CI #260 at `0bf010f`, 33 of 33; ADR-0085 accepted, OD-1 to OD-14 as revised; closed by the sole maintainer's decision, its independent review not performed ([M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md)) |
 
 ### M6.6 -- host execution under approval
 
@@ -461,12 +464,30 @@ and M6.4 and M6.6 gain their A2 exits.
 | domain fronting, the shared kernel | accepted residuals | not closed |
 | M6.3.2's authority change without a second reviewer; deferred 2026-12-05 by the sole maintainer's decision, not performed. M6.3's and M6.3.1's (`acfc9c0`, `2a3543c`) have none recorded either | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed `c04121c`'s authority change and the review is recorded; to revisit when a qualified reviewer is available, and before any stronger assurance or production-readiness claim |
 | M6.4's authority change (`ef82273`) without a second reviewer; its closure the sole maintainer's decision of 2026-12-06, a recorded variance for that revision alone | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed `ef82273`'s authority change and the review is recorded ([M6_4_FORMAL_CLOSEOUT](M6_4_FORMAL_CLOSEOUT.md) §14) |
+| M6.5's and M6.5.1's authority changes (`82de598`, `b5a571a`) without a second reviewer; their closure the sole maintainer's decision of 2026-12-11, a recorded variance for those revisions alone | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than their author has reviewed both and the review is recorded ([M6_5_FORMAL_CLOSEOUT](M6_5_FORMAL_CLOSEOUT.md) §27) |
+| sixteen code-scanning alerts opened by M6.5's and M6.5.1's analyses (#78 to #93, `rust/cleartext-storage-database` and `rust/cleartext-logging` in the test-only `budget_route_tests.rs`, `budget_resource_tests.rs` and `tests/sandbox_lifecycle.rs`) | engineering | each triaged; none dismissed by this record |
 | six code-scanning alerts opened by M6.4's analysis (#72 to #77, `rust/cleartext-logging` and `rust/cleartext-storage-database` in the test-only `state/grant_route_tests.rs`) | engineering | each triaged; none dismissed by this record |
 | RUSTSEC-2026-0620, a reviewed exception | engineering; [issue #37](https://github.com/Onwcan/DireWolf/issues/37) | a release of `age` takes a fixed `curve25519-dalek`, and the exception is removed |
 
 ## 10. Next engineering task
 
-**M6.5.1 -- the ledger's process-output and `PROXY_ONLY` integrations -- is
+**M6.6 -- host execution under approval -- is next and has not started.**
+Its entry is [M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md) §30: the
+host floor (ADR-0045) wired to approvals and shown to deny -- every host
+action is A2 (ADR-0078), M6 has no presence factor, an A1 approval never
+stands in for it, and no budget, standing grant or operator setting enables
+a host launch. It starts once this closeout is committed and its CI passes,
+on the owner's authorization.
+
+**M6.5 is closed** (2026-12-11) by the sole maintainer's decision, with no
+independent review performed
+([M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md)): `82de598` and
+`b5a571a` built it; CI #260 (run 48831410927) at `0bf010f`, whose only
+change after `b5a571a` is three `pyproject.toml` build requirements, passed
+33 of 33 jobs, its macOS `make test` in the second attempt; ADR-0085 is
+accepted, OD-1 to OD-14 as revised. No production child budget exists.
+
+*Earlier (2026-12-10):* **M6.5.1 -- the ledger's process-output and `PROXY_ONLY` integrations -- was
 built locally (2026-12-10) on `33b1be1` and not committed.** Its record is
 ADR-0085, revised and still Proposed, and its report
 [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md):
@@ -524,14 +545,14 @@ independent review performed ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)
 | M6.3.1 | complete |
 | M6.3.2 | complete |
 | M6.4 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0084 accepted |
-| M6.5 | committed (`82de598`); hosted evidence passed on CI #257 at `33b1be1`; ADR-0085 Proposed; formal closeout pending |
-| M6.5.1 | built locally; not committed; hosted evidence pending; ADR-0085 revised, Proposed |
+| M6.5 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0085 accepted |
+| M6.5.1 | complete (`b5a571a`); part of M6.5's closure |
 | M6.6 | not started |
 | M6.7 | not started |
 
 M6 itself is not complete.
 
-M6.5's entry is [M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md) §17. In
+*Earlier (2026-12-06):* M6.5's entry was [M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md) §17. In
 short: a subtractive ledger -- a child's reservation taken from its parent's,
 durable spends, a settlement that never returns more than was reserved --
 in checked arithmetic, under its own ADR (expected to be the next record,

@@ -12,18 +12,21 @@ the mutation table:
   tests', the `net.http` test's, the runtime's door, the crash table -- and
   each suite is its tests.
 * **The bounds are constants**, one value in Rust and in schema 18.
-* **The record is Proposed and nothing else moved.** ADR-0085 indexed and
-  counted as Proposed; no digest added; the 73 accepted digests unchanged.
+* **The record is accepted and nothing else moved** (2026-12-11). ADR-0085
+  accepted, each of OD-1 to OD-14 recorded, indexed and counted; its digest
+  the one line added after the 73 earlier ones, which are unchanged.
 * **The report claims only what the evidence shows**: its counts are the
   task runner's contract, every positive child case is a test build's, and it
   never says that a production child hierarchy, token or cost metering, the
   independent review or M6.6 exists.
 
 M6.5.1 extended the ledger (eight dimensions, schema 19) under the same
-Proposed ADR-0085: the code and the inventories are held here as they are
-now; the M6.5 report is held to the evidence it recorded then (its 26 cases,
-12 claims and 16 crash windows), and `test_m6_5_1_resource_budgets.py` holds
-M6.5.1's own record.
+ADR-0085: the code and the inventories are held here as they are now; the
+M6.5 report is held to the evidence it recorded then (its 26 cases, 12
+claims and 16 crash windows), and `test_m6_5_1_resource_budgets.py` holds
+M6.5.1's own record. M6.5's closeout (`M6_5_FORMAL_CLOSEOUT.md`) is held to
+the evidence contract too, and to claiming no child hierarchy, refund, A2,
+usable grant, host execution, review, compliance or M6.6.
 """
 
 from __future__ import annotations
@@ -48,6 +51,7 @@ ADR_NAME = (
 )
 ADR = REPO_ROOT / "docs" / "adr" / ADR_NAME
 REPORT = REPO_ROOT / "docs" / "M6_5_IMPLEMENTATION.md"
+CLOSEOUT = REPO_ROOT / "docs" / "M6_5_FORMAL_CLOSEOUT.md"
 # The 73 accepted and historical digests as recorded at 3bf50ab, hashed as
 # their lines in manifest order: M6.5 adds none and changes none.
 ACCEPTED_DIGESTS_SHA256 = "db3bddb6a3c433de64664e321f0fa129f7e9356ad75c9ad750efbb5a7849f24c"
@@ -392,9 +396,27 @@ def _statuses() -> Counter[str]:
     return found
 
 
-def test_adr_0085_is_proposed_indexed_counted_and_has_no_digest() -> None:
+def test_adr_0085_is_accepted_indexed_counted_and_its_digest_added_alone() -> None:
     text = _read(ADR)
-    assert re.search(r"^\*\*Status:\*\*\s*Proposed\b", text, re.M)
+    assert re.search(r"^\*\*Status:\*\* Accepted · \*\*Date:\*\* 2026-12-07 ", text, re.M)
+    status = next(line for line in text.splitlines() if line.startswith("**Status:**"))
+    for words in (
+        "committed as `82de598`",
+        "committed as `b5a571a`",
+        "CI #260 (run 48831410927) at `0bf010f`",
+        "accepted 2026-12-11 on the owner's authorization, OD-1 to OD-14 as revised",
+        "no production child budget exists",
+    ):
+        assert words in status, words
+    decisions = text[text.index("## Owner decisions") : text.index("## Evidence")]
+    assert "Each is Proposed." not in text
+    blocks = decisions.split("\n### OD-")[1:]
+    assert len(blocks) == 14
+    for number, block in enumerate(blocks, start=1):
+        assert block.startswith(f"{number}:"), number
+        assert block.rstrip().endswith("**Accepted 2026-12-11.**"), number
+    evidence = " ".join(text[text.index("## Evidence") : text.index("## Revisit if")].split())
+    assert "CI #260" in evidence and "is pending" not in evidence
     for number in range(1, 15):
         assert f"### OD-{number}:" in text, number
     for words in (
@@ -410,22 +432,31 @@ def test_adr_0085_is_proposed_indexed_counted_and_has_no_digest() -> None:
         assert " ".join(text.split()).count(f"**{words}**") == 14, words
     index = _read(REPO_ROOT / "docs" / "adr" / "README.md")
     row = next(line for line in index.splitlines() if "[0085]" in line)
-    assert row.startswith("| [0085](0085-") and "**Proposed**" in row
+    assert row.startswith("| **[0085](0085-")
+    assert "**Proposed**" not in row and "would amend" not in row
+    assert "accepted 2026-12-11, OD-1 to OD-14 as revised" in row and "CI #260" in row
     row39 = next(line for line in index.splitlines() if "[0039](" in line)
     assert "schema version 17, the standing grants, by 0084" in row39
-    assert "schema version 18, the budget ledger, by 0085 (Proposed)" in row39
-    assert "schema version 19, the ledger's new dimensions, by 0085 (Proposed)" in row39
+    assert "schema version 18, the budget ledger, by 0085" in row39
+    assert "schema version 19, the ledger's new dimensions, by 0085" in row39
+    row13 = next(line for line in index.splitlines() if "[0013](" in line)
+    assert "point 4 refined by 0085" in row13
+    for amended in (row39, row13):
+        assert "0085 (Proposed)" not in amended
     manifest = (REPO_ROOT / "docs" / "adr" / "accepted.sha256").read_bytes().decode("utf-8")
     entries = re.findall(r"^[0-9a-f]{64}  \d{4}-[^\s]+\.md$", manifest, re.M)
-    assert len(entries) == 73
-    assert not any(entry.endswith("  " + ADR_NAME) for entry in entries)
-    joined = "\n".join(entries) + "\n"
+    assert len(entries) == 74
+    # The 73 recorded before, byte for byte; ADR-0085's the one line after them.
+    joined = "\n".join(entries[:73]) + "\n"
     assert hashlib.sha256(joined.encode("utf-8")).hexdigest() == ACCEPTED_DIGESTS_SHA256
-    assert _statuses() == {"accepted": 69, "proposed": 13, "superseded": 4}
+    digest = hashlib.sha256(ADR.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert entries[73] == f"{digest}  {ADR_NAME}"
+    assert sum(entry.endswith("  " + ADR_NAME) for entry in entries) == 1
+    assert _statuses() == {"accepted": 70, "proposed": 12, "superseded": 4}
     readme = _read(REPO_ROOT / "README.md")
     dash = chr(0x2013)
-    assert f"86 architecture decision records (0000{dash}0085): 69 accepted" in readme
-    assert f"13 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074, 0085)." in readme
+    assert f"86 architecture decision records (0000{dash}0085): 70 accepted" in readme
+    assert f"12 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074)." in readme
 
 
 # --- the report ------------------------------------------------------------------
@@ -598,3 +629,180 @@ def test_the_m6_4_closeout_records_its_own_hosted_verification() -> None:
         assert words in follow, words
     # The record before the follow-up is preserved as it was written.
     assert "FINAL CLOSEOUT COMMIT HOSTED CI: PENDING" in closeout
+
+
+# --- the closeout (2026-12-11) ------------------------------------------------------
+
+CLOSEOUT_SECTIONS = (
+    "Verified baseline",
+    "The M6.5 implementation",
+    "The M6.5.1 resource integrations",
+    "The separate dependency remediation",
+    "The broker leak-test isolation",
+    "PR #40 and PR #39",
+    "Hosted CI: #259 and #260",
+    "CodeQL",
+    "Platform tests",
+    "Budget ledger evidence",
+    "The runtime's refusal",
+    "Real-process crash evidence",
+    "The real-OCI ledger cases",
+    "Approval and standing-grant regressions",
+    "Orderly shutdown",
+    "Release artifact separation",
+    "The integrated M5 gate",
+    "Mutation evidence",
+    "The owner's decisions A to I",
+    "ADR-0085 accepted",
+    "ADR inventory and digests",
+    "The conservation contract",
+    "Production route coverage",
+    "The migrations, reconciled",
+    "Dependencies and code scanning",
+    "Review status",
+    "The sole maintainer's decision",
+    "Limitations kept",
+    "M6.5's closure",
+    "M6.6's entry: host execution under approval",
+)
+
+
+def test_the_closeout_has_its_thirty_sections_in_order() -> None:
+    text = _read(CLOSEOUT)
+    assert "@@" not in text, "an unfinished placeholder"
+    headings = re.findall(r"^## (\d+)\. (.+)$", text, re.M)
+    assert [(int(n), title) for n, title in headings] == list(enumerate(CLOSEOUT_SECTIONS, start=1))
+
+
+# Each campaign the closeout names, and its inventory in the task runner.
+CAMPAIGNS = {
+    "budget ledger": "BUDGET_LEDGER_MUTATIONS",
+    "`net.http`": "NET_HTTP_MUTATIONS",
+    "sandbox workload (real OCI)": "WORKLOAD_MUTATIONS",
+    "approval registry": "APPROVAL_REGISTRY_MUTATIONS",
+    "authority concurrency": "CONCURRENCY_MUTATIONS",
+    "authority shutdown": "SHUTDOWN_MUTATIONS",
+    "sandbox release (real OCI)": "RELEASE_MUTATIONS",
+}
+
+
+def test_the_closeout_counts_are_the_evidence_contract() -> None:
+    text = _read(CLOSEOUT)
+    flat = " ".join(text.split())
+    levels = Counter(dw.BUDGET_EVIDENCE_CASES.values())
+    line = (
+        f"budget ledger: {len(dw.BUDGET_EVIDENCE_CASES)} cases in {dw.BUDGET_EVIDENCE_TESTS} "
+        "tests, each once ("
+        + ", ".join(f"{level} {n}" for level, n in sorted(levels.items()))
+        + ")"
+    )
+    assert line in text
+    for case in set(dw.BUDGET_EVIDENCE_CASES) - set(M6_5_CASES):
+        assert f"`{case}`" in text, case
+    assert "**The 11 isolated-positive cases are test-build cases; none is evidence" in flat
+    assert f"budget DWKP: 2 tests, {len(dw.BUDGET_DWKP_CASES)} cases contained" in text
+    for claim in dw.BUDGET_DWKP_RESOURCE_CLAIMS:
+        assert f"`{claim}`" in text, claim
+    assert (
+        f"budget ledger crash evidence: {len(dw.BUDGET_CRASH_CASES)} cases, each a real process"
+        in flat
+    )
+    for case, _scenario, point, _durable in dw.BUDGET_CRASH_CASES[16:]:
+        assert f"({point})" in text and case.replace("migration-19-", "") in text, case
+    assert "These are process kills, not power loss" in flat
+    ledger = [case for suite, case in dw.EGRESS_CASES if case.startswith("ledger-")]
+    assert len(ledger) == 5
+    for case in ledger:
+        assert re.search(rf"^\| `{case}` \| `[^`]+` \| ", text, re.M), case
+    for scan in ("approval registry", "standing grant", "budget ledger"):
+        assert f"{scan} separation: 7 release artifacts, no test-only seam" in text, scan
+    # The mutation table is the task runner's inventory, and it sums.
+    table = text[text.index("| campaign | meaningful mutants killed |") :]
+    table = table[: table.index("\n\n")]
+    total = 0
+    for name, inventory in CAMPAIGNS.items():
+        n = len(getattr(dw, inventory))
+        assert f"| {name} | {n} of {n} |" in table, name
+        total += n
+    assert total == 271 and "| | **271 of 271** |" in table
+    assert "it is not added to the 92" in flat
+    for letter in "ABCDEFGHI":
+        assert re.search(rf"^\| {letter} \| [a-zA-Z`_ ]+ \| ", text, re.M), letter
+    for number in range(1, 15):
+        assert f"| OD-{number} | " in text, number
+    for row in (
+        "| Accepted | 69 | **70** |",
+        "| Proposed | 13 | **12** (0051, 0060-0061, 0065-0066, 0068-0074) |",
+        "| `accepted.sha256` entries | 73 | **74** |",
+    ):
+        assert row in text, row
+
+
+# The closeout's final status: what it must say, and what it may never say.
+REQUIRED = (
+    "ADR-0085: ACCEPTED (OD-1 TO OD-14, AS REVISED)",
+    "ACCEPTED DIGEST ENTRIES: 74 (1 NEW; 73 PRESERVED)",
+    "CI REQUIREMENTS: UNCHANGED",
+    "MACOS EXCEPTION CREATED: NO",
+    "M5 EVALS: 2 PASSED, 2 PENDING",
+    "INDEPENDENT HUMAN REVIEW: DEFERRED; NOT PERFORMED",
+    "GOVERNANCE COMPLIANCE: NOT MET",
+    "GLOBAL REVIEW POLICY: UNCHANGED",
+    "M6.5.2 CREATED: NO",
+    "FINAL CLOSEOUT COMMIT HOSTED CI: PENDING",
+    "PRODUCTION CHILD-AGENT AUTHORITY ENABLED: NO",
+    "COMMITTED CHARGE REFUNDS ENABLED: NO",
+    "A2 PRESENCE FACTOR ENABLED: NO",
+    "PRODUCTION STANDING GRANT CREATION ENABLED: NO",
+    "HOST-LOCAL EXECUTION ENABLED: NO",
+    "M6.6 IMPLEMENTATION STARTED: NO",
+)
+FORBIDDEN = (
+    "COMMITTED CHARGE REFUNDS ENABLED: YES",
+    "RUNTIME BUDGET SELF-MINTING ENABLED: YES",
+    "PRODUCTION CHILD-AGENT AUTHORITY ENABLED: YES",
+    "A2 PRESENCE FACTOR ENABLED: YES",
+    "PRODUCTION STANDING GRANT CREATION ENABLED: YES",
+    "PRODUCTION STANDING GRANT USE ENABLED: YES",
+    "HOST-LOCAL EXECUTION ENABLED: YES",
+    "INDEPENDENT HUMAN REVIEW: PERFORMED",
+    "GOVERNANCE COMPLIANCE: MET",
+    "M6.6 IMPLEMENTATION STARTED: YES",
+    "M5 EVALS: 4 PASSED",
+    "MACOS EXCEPTION CREATED: YES",
+    "M6.5.2 CREATED: YES",
+    "MIGRATION-CREATED AUTHORITY: YES",
+    "INDEPENDENT ROUTE CEILINGS: REPLACED",
+    "PREVIOUS ACCEPTED DIGESTS: CHANGED",
+)
+
+
+def _violations(text: str) -> list[str]:
+    """What the closeout's final status lacks or claims that it must not."""
+    block = text[text.index("## Final status") :]
+    missing = [line for line in REQUIRED if f"\n{line}\n" not in block]
+    claimed = [claim for claim in FORBIDDEN if claim in text]
+    return missing + claimed
+
+
+def test_the_closeout_claims_no_child_hierarchy_refund_a2_review_or_m6_6() -> None:
+    text = _read(CLOSEOUT)
+    assert _violations(text) == []
+    flat = " ".join(text.split())
+    for words in (
+        "**No production child budget exists.**",
+        "**That review has not been performed**",
+        "an exemption for any later change",
+        "a CI evidence exception",
+        "**Compliance: not met.**",
+        "no record 0086 exists",
+        "Nothing of it is started here.",
+        "A1 is never recorded or accepted as A2",
+    ):
+        assert words in flat, words
+    # The controls: each forbidden claim, and each required line removed, is
+    # caught.
+    for claim in FORBIDDEN:
+        assert claim in _violations(text + "\n" + claim + "\n"), claim
+    for line in REQUIRED:
+        assert line in _violations(text.replace(f"\n{line}\n", "\n")), line

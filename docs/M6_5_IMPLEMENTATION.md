@@ -555,6 +555,17 @@ ADR-0085 revised, still Proposed. Its account and its evidence, against
 schema 19, are
 [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md).
 
+## Follow-up, 2026-12-11: committed, verified, accepted, closed
+
+M6.5.1 is committed as `b5a571a`; CI #260 at `0bf010f`, whose only change
+after it is three `pyproject.toml` build requirements, passed 33 of 33
+jobs (its macOS `make test` in the run's second attempt). ADR-0085 was
+accepted on 2026-12-11, OD-1 to OD-14 as revised, and M6.5 -- this report's
+ledger and M6.5.1's integrations -- is closed by the sole maintainer's
+decision, with the independent review of `82de598` and `b5a571a` not
+performed. The record is [M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md).
+This report's sections and counts above are M6.5's, as run, unchanged.
+
 ## The evidence lines
 
 - budget ledger: 26 cases in 21 tests, each once (component 4, end-to-end-fake-broker 7, isolated-positive 8, multi-handle-concurrency 2, property 1, structural 4)

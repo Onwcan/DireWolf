@@ -687,6 +687,26 @@ optional; nothing was triggered from here.
    it for this change alone.
 4. M6.5's formal closeout. M6.6 does not start before.
 
+## Follow-up, 2026-12-11: committed, hosted-verified, accepted
+
+This report is kept as written; its pending items were pending when it was
+written. Since then:
+
+- The change is committed as `b5a571a`, byte for byte the delivered tree.
+  CI #259 at `b5a571a` ran every job but the macOS `make test`, cancelled
+  unexecuted. CI #260 at `0bf010f` -- `b5a571a` and three `pyproject.toml`
+  build requirements -- passed 33 of 33 jobs: the macOS `make test` in its
+  second attempt, every other job in its first. §33's hosted requirements
+  are met: 50 budget cases in 39 tests, 40 DWKP cases, 25 crash cases, seven
+  release artifacts, the five `ledger-*` cases on a real runtime, and
+  `make test` on Linux, macOS and Windows.
+- The history-anchor test and `make adr-history`, which §32 could not run in
+  a copy without `.git`, passed in the hosted jobs at `0bf010f`.
+- ADR-0085 was accepted on 2026-12-11, OD-1 to OD-14 as revised and the
+  package A to I below as stated, and M6.5 is closed by the sole
+  maintainer's decision; the independent review was not performed
+  ([M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md)).
+
 ## Route coverage matrix
 
 Classifications: PRODUCTION INTEGRATED, INDEPENDENT CEILING PRESERVED,

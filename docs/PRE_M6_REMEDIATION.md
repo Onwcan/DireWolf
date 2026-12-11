@@ -107,8 +107,10 @@ platforms.
   2026-12-06, in the plan, [M6_4_IMPLEMENTATION.md](M6_4_IMPLEMENTATION.md)
   and [M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md);
   [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md) (M6.5's
-  hierarchical budget ledger), Proposed, in the plan and
-  [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md). ADR-0064 (F-02), this
+  hierarchical budget ledger, extended by M6.5.1), accepted on 2026-12-11, in
+  the plan, [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md),
+  [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)
+  and [M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md). ADR-0064 (F-02), this
   ledger's, was accepted on 2026-11-27, as written, on hosted evidence from
   CI #201 to CI #228: M6.2's revocation and run- and lease-end races (CI
   #227) and M6.2.1's lease takeover against an open approval and the

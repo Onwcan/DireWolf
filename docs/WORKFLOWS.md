@@ -191,7 +191,7 @@ Every field is a control the operator can see and change. Three are load-bearing
 - **`notify_on: CHANGE`** is the default for monitors, because a daily "still fine" message trains people to ignore the alert.
 - **Cumulative budget**, not just per-fire: an intent firing hourly for 90 days is 2 160 runs, and per-fire limits alone do not bound that.
 
-*As built (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), Proposed; [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)):* a run's budget is a finite lifetime balance with no window and no rollover; nothing refills it. A scheduled intent's cumulative budget, and the task graph's `BudgetReservation`, are not built.
+*As built (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), accepted 2026-12-11; [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)):* a run's budget is a finite lifetime balance with no window and no rollover; nothing refills it. A scheduled intent's cumulative budget, and the task graph's `BudgetReservation`, are not built.
 
 ```console
 $ direwolf intent list

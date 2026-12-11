@@ -1,6 +1,6 @@
 # ADR-0085: Hierarchical budgets -- typed resource units, subtractive reservations, durable spends, exact settlement and no authority amplification
 
-**Status:** Proposed · **Date:** 2026-12-07 (proposed for M6.5; built locally on `3bf50ab`; revised 2026-12-10 for M6.5.1, built locally on `33b1be1` -- the revision below; hosted evidence of the revised contract pending; its decisions are the owner's, OD-1 to OD-14 below) · **Builds on:** [ADR-0013](0013-subagent-isolation.md) (a subagent is a run with its own budget reservation; budgets are subtractive), [ADR-0039](0039-durable-authority-state.md) (durable, fenced, audited state), [ADR-0048](0048-m5b-proxy-only-topology-and-connect-proxy.md) (`PROXY_ONLY`: the broker's CONNECT proxy and its socket byte budgets), [ADR-0050](0050-m5c-kernel-performed-net-http-ssrf-redirects-and-credential-egress.md) (`net.http`'s per-run budget, charged at each hop's intent), [ADR-0052](0052-m5d-sandboxed-process-exec.md) (the workload budget, OD-8: launches and wall-clock seconds, each workload charged its whole bound; each stream's bound), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (authority endings serialised with decided effects), [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (a use written with its effect's intent, in one transaction), [ADR-0036](0036-m3-authority-operations-and-the-capability-wire-form.md) (which DWKP operations exist) · **Amends:** [ADR-0039](0039-durable-authority-state.md) (store schemas 18 and 19) · **Refines:** [ADR-0013](0013-subagent-isolation.md) point 4 (what "subtractive" and "unused portions return" mean, exactly, as a ledger) · **Leaves unchanged:** DWKP and every runtime operation, the private broker protocol, the approver protocol, `AdmitRun`'s contract (no parent field), every route's own ceiling (`net.http`'s `NetBudget`, the workload budget, the `PROXY_ONLY` socket budgets and tunnel bounds, each workload's stream limit), approvals, standing grants, the orderly stop, the dependency set
+**Status:** Accepted · **Date:** 2026-12-07 (proposed for M6.5, built on `3bf50ab` and committed as `82de598`; revised 2026-12-10 for M6.5.1, built on `33b1be1` and committed as `b5a571a`; hosted-verified by CI #260 (run 48831410927) at `0bf010f`, whose only change after `b5a571a` is three `pyproject.toml` build requirements -- 33 of 33 jobs, its macOS `make test` run in the second attempt after the first's was cancelled unexecuted, the other jobs' evidence the first attempt's; `make test` on Linux, macOS and Windows; in `authority boundary`, 50 budget cases in 39 tests (component 7, end-to-end with a fake broker 19, isolated positive 11, multi-handle concurrency 5, property 1, structural 7), 40 DWKP refusals in two tests and 25 real-process crash cases; in `sandbox egress`, the five real-OCI `ledger-*` cases; in `release build`, seven artifacts with no budget seam; accepted 2026-12-11 on the owner's authorization, OD-1 to OD-14 as revised; no production child budget exists) · **Builds on:** [ADR-0013](0013-subagent-isolation.md) (a subagent is a run with its own budget reservation; budgets are subtractive), [ADR-0039](0039-durable-authority-state.md) (durable, fenced, audited state), [ADR-0048](0048-m5b-proxy-only-topology-and-connect-proxy.md) (`PROXY_ONLY`: the broker's CONNECT proxy and its socket byte budgets), [ADR-0050](0050-m5c-kernel-performed-net-http-ssrf-redirects-and-credential-egress.md) (`net.http`'s per-run budget, charged at each hop's intent), [ADR-0052](0052-m5d-sandboxed-process-exec.md) (the workload budget, OD-8: launches and wall-clock seconds, each workload charged its whole bound; each stream's bound), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (authority endings serialised with decided effects), [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (a use written with its effect's intent, in one transaction), [ADR-0036](0036-m3-authority-operations-and-the-capability-wire-form.md) (which DWKP operations exist) · **Amends:** [ADR-0039](0039-durable-authority-state.md) (store schemas 18 and 19) · **Refines:** [ADR-0013](0013-subagent-isolation.md) point 4 (what "subtractive" and "unused portions return" mean, exactly, as a ledger) · **Leaves unchanged:** DWKP and every runtime operation, the private broker protocol, the approver protocol, `AdmitRun`'s contract (no parent field), every route's own ceiling (`net.http`'s `NetBudget`, the workload budget, the `PROXY_ONLY` socket budgets and tunnel bounds, each workload's stream limit), approvals, standing grants, the orderly stop, the dependency set
 
 > **Every admitted run gets one root budget, allocated once from the
 > operator's configuration in its admission's transaction; every
@@ -523,10 +523,24 @@ defaults refuse nothing the routes' counts allow; DWKP and the private
 broker protocol are unchanged. Its evidence -- against schema 19 -- is in
 [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](../M6_5_1_RESOURCE_BUDGET_INTEGRATION.md).
 
+**Acceptance (2026-12-11).** OD-1 to OD-14 accepted as revised, after the
+hosted evidence of the revised contract passed (CI #260 at `0bf010f`, its
+production sources `b5a571a`'s). No decision was altered in accepting it;
+the contract text above is the one built, revised and verified. The record
+of the acceptance and its evidence is
+[M6_5_FORMAL_CLOSEOUT.md](../M6_5_FORMAL_CLOSEOUT.md).
+
 ## Owner decisions
 
-Each is Proposed. Acceptance requires the hosted evidence below and the
-owner's explicit authorisation of the decisions as revised.
+Each was proposed with the answer "accept". The owner accepted all fourteen
+on 2026-12-11, as revised for M6.5.1, after the hosted evidence below
+passed -- and with them the revision's package as
+[M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](../M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)
+states it: A, the eight dimensions (OD-1, OD-2); B, capture capacity (OD-8,
+OD-12); C, the `PROXY_ONLY` allowance (OD-6, OD-8, OD-12); D, the
+independent ceilings (OD-12); E, no refunds (OD-6 to OD-8); F, the
+migration (OD-11); G, the operator's configuration (OD-2, OD-3); H, the
+protocols (OD-13); I, the evidence (OD-14).
 
 ### OD-1: Budget dimensions and units
 
@@ -548,7 +562,7 @@ location.** `state/budget.rs` (`Dimension`), schemas 18 and 19.
 `schema-bounds-are-the-ledgers`, `process-output-charge-bounds`,
 `proxy-allowance-charge-bounds`. **Remaining limitations.** No tool-call,
 token or money dimension; no combined network cap. **Recommended owner
-decision.** Accept the eight.
+decision.** Accept the eight. **Accepted 2026-12-11.**
 
 ### OD-2: Numeric representation and checked arithmetic
 
@@ -567,7 +581,7 @@ a refusal never silently changes an amount. **Compatibility impact.** None.
 `units-bounds-checked`, `database-refusals` (an amount of 2^62 refused),
 `process-output-charge-bounds`, `proxy-allowance-charge-bounds`,
 `run-resources-configured-or-derived`, `property-conservation`. **Remaining
-limitations.** None known. **Recommended owner decision.** Accept.
+limitations.** None known. **Recommended owner decision.** Accept. **Accepted 2026-12-11.**
 
 ### OD-3: Trusted root allocation
 
@@ -595,7 +609,7 @@ and `budget_node_contract` triggers. **Supporting evidence.**
 `no-network-no-proxy-authority`, the `allocate-*` crash cases.
 **Remaining limitations.** A sandbox attached after admission changes
 nothing of the root. **Recommended owner decision.** Accept, with the
-derived defaults.
+derived defaults. **Accepted 2026-12-11.**
 
 ### OD-4: Parent-child reservation and topology
 
@@ -615,7 +629,7 @@ impact.** None: no production producer. **Implementation location.**
 `mixed-dimension-reservation`, `output-hierarchy-ceiling`,
 `proxy-hierarchy-ceiling`. **Remaining limitations.** Test builds only.
 **Recommended owner decision.** Accept the contract; the production
-producer is a later record's.
+producer is a later record's. **Accepted 2026-12-11.**
 
 ### OD-5: Conservation invariant and journal model
 
@@ -635,7 +649,7 @@ charges differ from its records. **Implementation location.** The schemas;
 against an independent model), `forged-count-fails-start`,
 `uncharged-effect-fails-start`, `database-refusals`. **Remaining
 limitations.** A forged store stops the authority; repair is an operator's
-restore. **Recommended owner decision.** Accept.
+restore. **Recommended owner decision.** Accept. **Accepted 2026-12-11.**
 
 ### OD-6: Durable spend and intent linkage
 
@@ -657,7 +671,7 @@ evidence.** `net-hop-charged-at-intent`, `workload-charged-at-intent`,
 `workload-replay-charged-once`, `spend-at-its-intents-bound`,
 `proxy-allowance-charged-at-preparation`, the `charge-*` and `proxy-*` crash
 cases. **Remaining limitations.** None known. **Recommended owner
-decision.** Accept.
+decision.** Accept. **Accepted 2026-12-11.**
 
 ### OD-7: Settlement and terminal transitions
 
@@ -671,7 +685,7 @@ location.** `settle_child_budget` (`#[cfg(test)]`), the
 `budget_node_settles_once` and `budget_node_settled` triggers. **Supporting
 evidence.** `nested-settlement`, `settlement-terminal`, `spend-settle-race`,
 `mixed-dimension-reservation`, the `settle-*` crash cases. **Remaining
-limitations.** Test builds only. **Recommended owner decision.** Accept.
+limitations.** Test builds only. **Recommended owner decision.** Accept. **Accepted 2026-12-11.**
 
 ### OD-8: Unknown outcomes and conservative charging
 
@@ -688,7 +702,7 @@ charged so. **Implementation location.** The charge points (OD-6).
 `charge-before-dispatch`, `output-charge-kept-every-outcome`,
 `proxy-failure-keeps-charge`, `proxy-recreation-no-refill`, the `proxy-*`
 crash cases. **Remaining limitations.** Over-charge for effects that used
-less. **Recommended owner decision.** Accept.
+less. **Recommended owner decision.** Accept. **Accepted 2026-12-11.**
 
 ### OD-9: Time, rollover and future monetary semantics
 
@@ -701,7 +715,7 @@ refill a balance; no untrusted usage report is ever a charge.
 **Compatibility impact.** None. **Implementation location.** None (no
 window exists). **Supporting evidence.** `restart-refills-nothing`.
 **Remaining limitations.** No principal-wide or daily allocation.
-**Recommended owner decision.** Accept.
+**Recommended owner decision.** Accept. **Accepted 2026-12-11.**
 
 ### OD-10: Authority-ending and lifecycle
 
@@ -717,7 +731,7 @@ lose consumption. **Compatibility impact.** None on the endings themselves.
 (`r.state = 'ACTIVE'`). **Supporting evidence.** `restart-refills-nothing`,
 `database-refusals` (a spend on an ended run), `settlement-terminal`,
 `preparation-racing-release`. **Remaining limitations.** None known.
-**Recommended owner decision.** Accept.
+**Recommended owner decision.** Accept. **Accepted 2026-12-11.**
 
 ### OD-11: Schema and legacy migration
 
@@ -738,7 +752,7 @@ evidence.** `migration-allocates-nothing`,
 `version_18_migrates_a_version_17_store_and_allocates_nothing`,
 `version_19_migrates_a_version_18_store_and_allocates_nothing`.
 **Remaining limitations.** None known. **Recommended owner decision.**
-Accept.
+Accept. **Accepted 2026-12-11.**
 
 ### OD-12: Current production route integration
 
@@ -768,7 +782,7 @@ evidence.** `route-ceiling-independent`, `output-ceiling-independent`,
 the real-OCI `ledger-*` cases, `workload-hierarchy-ceiling`,
 `net-hierarchy-ceiling`, `approval-budget-integrity`. **Remaining
 limitations.** As the residuals. **Recommended owner decision.** Accept
-both integrations.
+both integrations. **Accepted 2026-12-11.**
 
 ### OD-13: Runtime protocol and test-only hierarchy boundary
 
@@ -782,7 +796,7 @@ mint, refill or report usage. **Compatibility impact.** None.
 **Implementation location.** `dwk-proto` (unchanged), `state/budget.rs`,
 TX082. **Supporting evidence.** The 40 DWKP cases; the release separation
 scan. **Remaining limitations.** None known. **Recommended owner
-decision.** Accept.
+decision.** Accept. **Accepted 2026-12-11.**
 
 ### OD-14: Audit, architecture and evidence requirements
 
@@ -800,18 +814,22 @@ evidence.** The evidence tasks and the mutation review
 ([M6_5_IMPLEMENTATION.md](../M6_5_IMPLEMENTATION.md),
 [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](../M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)).
 **Remaining limitations.** The mutation review is local. **Recommended
-owner decision.** Accept once the hosted evidence passes.
+owner decision.** Accept once the hosted evidence passes. **Accepted 2026-12-11.**
 
 ## Evidence
 
 Local evidence and its counts are in
 [M6_5_IMPLEMENTATION.md](../M6_5_IMPLEMENTATION.md) (schema 18, as run) and
 [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](../M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)
-(schema 19). Hosted evidence of the revised contract --
+(schema 19). Hosted evidence of the revised contract passed on CI #260
+(run 48831410927) at `0bf010f`, whose production sources are `b5a571a`'s:
 `make budget-ledger-evidence` and `make budget-ledger-crash-evidence` in
 the authority boundary job, `make budget-ledger-separation` in the release
-build job, `make sandbox-egress-evidence` (its `ledger-*` cases), and
-`make test` on three platforms -- is pending the owner's commit.
+build job, `make sandbox-egress-evidence` with its five `ledger-*` cases,
+and `make test` on Linux, macOS and Windows -- 33 of 33 jobs, the macOS
+`make test` in the run's second attempt, the rest in its first. CI #259 at
+`b5a571a` ran every job but the macOS `make test`, cancelled unexecuted.
+The record is [M6_5_FORMAL_CLOSEOUT.md](../M6_5_FORMAL_CLOSEOUT.md).
 
 ## Revisit if
 

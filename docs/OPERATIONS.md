@@ -450,9 +450,9 @@ context, memory, skills, subagents, the task graph, MCP and the command line;
 M18, V1 hardening and releases.
 
 
-**Budgets (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), Proposed).** Nothing to configure: each admitted run's root budget is the authority's `net.http` budget (its built-in defaults: 100 requests, 8 MiB out, 64 MiB in) and the attached sandbox configuration's workload budget (100 launches, 3 600 s by default). A request either budget cannot cover is refused `BUDGET_EXHAUSTED`. A start refuses to serve a store whose budget counts are not its records; the remedy is restoring the store, never editing it.
+**Budgets (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), accepted 2026-12-11).** Nothing to configure: each admitted run's root budget is the authority's `net.http` budget (its built-in defaults: 100 requests, 8 MiB out, 64 MiB in) and the attached sandbox configuration's workload budget (100 launches, 3 600 s by default). A request either budget cannot cover is refused `BUDGET_EXHAUSTED`. A start refuses to serve a store whose budget counts are not its records; the remedy is restoring the store, never editing it.
 
-**Run budgets for capture and proxy bytes (M6.5.1, ADR-0085 revised, Proposed).** Three optional keys in the sandbox file's `[budget]`, each a plain decimal integer of bytes, at most 4 611 686 018 427 387 903:
+**Run budgets for capture and proxy bytes (M6.5.1, ADR-0085 as revised, accepted 2026-12-11).** Three optional keys in the sandbox file's `[budget]`, each a plain decimal integer of bytes, at most 4 611 686 018 427 387 903:
 
 ```toml
 [budget]

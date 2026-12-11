@@ -20,10 +20,11 @@ with a control showing the check can fail:
 * **The evidence tells production from test builds**: no new case is
   labelled above its level, the real-OCI cases are the ledger's, and the
   task's own judge refuses a mislabelled, missing or repeated case.
-* **The record and report say only that**: ADR-0085 revised and still
-  Proposed, no digest added; the report's sections, counts, coverage matrix
-  and decision package; no M6.6, no acceptance, no independent review
-  claimed; hosted verification pending.
+* **The record and report say only that**: ADR-0085 revised, then accepted
+  (2026-12-11) with its one digest after the 73 earlier ones; the report's
+  sections, counts, coverage matrix and decision package, its final status
+  kept as written (pending when written) and a dated follow-up; no M6.6 and
+  no independent review claimed.
 
 M6.5's own record, as it was at schema 18, stays
 `test_m6_5_budget_ledger.py`'s.
@@ -52,7 +53,8 @@ ADR_NAME = (
 ADR = REPO_ROOT / "docs" / "adr" / ADR_NAME
 REPORT = REPO_ROOT / "docs" / "M6_5_1_RESOURCE_BUDGET_INTEGRATION.md"
 # The 73 accepted and historical digests, hashed as their lines in manifest
-# order: unchanged since 3bf50ab; M6.5.1 adds none.
+# order: unchanged since 3bf50ab. M6.5.1 added none; ADR-0085's acceptance
+# (2026-12-11) adds its own after them.
 ACCEPTED_DIGESTS_SHA256 = "db3bddb6a3c433de64664e321f0fa129f7e9356ad75c9ad750efbb5a7849f24c"
 
 DIMENSIONS = (
@@ -391,9 +393,9 @@ def _judge(output: str) -> list[dict[str, object]]:
 # --- the record -----------------------------------------------------------------
 
 
-def test_adr_0085_is_revised_and_still_proposed_with_no_digest() -> None:
+def test_adr_0085_is_revised_then_accepted_with_its_one_digest() -> None:
     text = _read(ADR)
-    assert re.search(r"^\*\*Status:\*\*\s*Proposed\b", text, re.M)
+    assert re.search(r"^\*\*Status:\*\*\s*Accepted\b", text, re.M)
     history = text[text.index("## Revision history") : text.index("## Owner decisions")]
     assert "**Original (M6.5, 2026-12-07).**" in history
     assert "**Revision 1 (M6.5.1, 2026-12-10).**" in history
@@ -403,13 +405,15 @@ def test_adr_0085_is_revised_and_still_proposed_with_no_digest() -> None:
         assert f"### OD-{number}:" in text, number
     manifest = _read(REPO_ROOT / "docs" / "adr" / "accepted.sha256")
     entries = re.findall(r"^[0-9a-f]{64}  \d{4}-[^\s]+\.md$", manifest, re.M)
-    assert len(entries) == 73
-    assert not any(entry.endswith("  " + ADR_NAME) for entry in entries)
-    joined = "\n".join(entries) + "\n"
+    assert len(entries) == 74
+    joined = "\n".join(entries[:73]) + "\n"
     assert hashlib.sha256(joined.encode("utf-8")).hexdigest() == ACCEPTED_DIGESTS_SHA256
+    digest = hashlib.sha256(ADR.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert entries[73] == f"{digest}  {ADR_NAME}"
+    assert history.count("**Acceptance (2026-12-11).**") == 1
     index = _read(REPO_ROOT / "docs" / "adr" / "README.md")
     row = next(line for line in index.splitlines() if "[0085]" in line)
-    assert "**Proposed**" in row and "eight" in row
+    assert row.startswith("| **[0085](") and "**Proposed**" not in row and "eight" in row
 
 
 REPORT_SECTIONS = (
@@ -551,9 +555,10 @@ def test_the_report_claims_no_acceptance_no_review_no_hosted_result_and_no_m6_6(
         "COMMIT CREATED: YES",
     ):
         assert claim not in text, claim
+    # The report's status was true when written; its follow-up says what since.
+    follow = text[text.index("## Follow-up, 2026-12-11") : text.index("## Route coverage matrix")]
+    for words in ("`b5a571a`", "CI #259", "CI #260", "33 of 33", "M6_5_FORMAL_CLOSEOUT.md"):
+        assert words in follow, words
     plan = _read(REPO_ROOT / "docs" / "M6_IMPLEMENTATION_PLAN.md")
-    assert (
-        "| M6.5.1 | built locally; not committed; hosted evidence pending; "
-        "ADR-0085 revised, Proposed |"
-    ) in plan
+    assert "| M6.5.1 | complete (`b5a571a`); part of M6.5's closure |" in plan
     assert "| M6.6 | not started |" in plan
