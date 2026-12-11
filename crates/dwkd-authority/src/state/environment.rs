@@ -185,6 +185,10 @@ pub(super) fn begin_prepare(
             }
         }
     };
+    let allowance = match allowance(work, run, egress.as_ref())? {
+        Ok(allowance) => allowance,
+        Err(reason) => return Ok(Begun::Refused(reason)),
+    };
     let environment = work.environment_id()?;
     let invocation = work.invocation_id()?;
     let kind = EnvironmentKind::Oci;
@@ -192,12 +196,13 @@ pub(super) fn begin_prepare(
         .map_err(|_| AuthorityError::Invariant("the incarnation does not fit"))?;
     let now =
         i64::try_from(work.now).map_err(|_| AuthorityError::Invariant("the clock does not fit"))?;
+    let (upload, download) = delegated(egress.as_ref())?;
     work.db(work.tx.execute(
         "INSERT INTO environment (environment_id, run_id, profile, network, image, \
          probe_sha256, declared, measured, effective, container, state, failure, incarnation, \
-         intent_ms, ended_ms) \
+         intent_ms, ended_ms, egress_upload_bytes, egress_download_bytes) \
          VALUES (?1, ?2, 'OCI_STRICT', ?3, ?4, ?5, ?6, NULL, NULL, NULL, 'PREPARING', \
-         NULL, ?7, ?8, NULL)",
+         NULL, ?7, ?8, NULL, ?9, ?10)",
         rusqlite::params![
             environment.as_str(),
             run.as_str(),
@@ -207,8 +212,11 @@ pub(super) fn begin_prepare(
             level(kind.declared().0),
             incarnation,
             now,
+            upload,
+            download,
         ],
     ))?;
+    charge_allowance(work, run, &environment, allowance.as_ref())?;
     let mut fields = Fields::new()
         .text("environment_id", environment.as_str())
         .text("run_id", run.as_str())
@@ -249,6 +257,74 @@ pub(super) fn begin_prepare(
         binding,
         egress,
     })))
+}
+
+/// M6.5.1 (ADR-0085, Proposed): what a `PROXY_ONLY` environment's
+/// preparation is charged -- the grant's own two budgets, the very values its
+/// proxy is delegated, whole -- if the run's root covers both directions;
+/// `Err("BUDGET_EXHAUSTED")` if not: no environment is recorded, none is
+/// dispatched, no other topology is tried, nothing of either direction is
+/// charged. `Ok(None)` for `NO_NETWORK`: no allowance, no charge.
+fn allowance(
+    work: &Work<'_>,
+    run: &RunId,
+    egress: Option<&EgressGrant>,
+) -> Result<Result<Option<super::budget::Vector>, &'static str>, AuthorityError> {
+    let Some(grant) = egress else {
+        return Ok(Ok(None));
+    };
+    let charge = super::budget::proxy_allowance_charge(
+        grant.max_upload_bytes.get(),
+        grant.max_download_bytes.get(),
+    )
+    .ok_or(AuthorityError::Invariant(
+        "a proxy allowance is past the ledger's bound",
+    ))?;
+    Ok(if super::budget::fits(work, run.as_str(), &charge)? {
+        Ok(Some(charge))
+    } else {
+        Err("BUDGET_EXHAUSTED")
+    })
+}
+
+/// Charge `allowance` to `run`'s root for `environment`, after the intent
+/// it names and in its transaction: the database accepts it only at exactly
+/// the allowance the environment's row records, and it is never refunded --
+/// not for a refused or unknown preparation, a destruction, or traffic that
+/// never came.
+fn charge_allowance(
+    work: &mut Work<'_>,
+    run: &RunId,
+    environment: &EnvironmentId,
+    allowance: Option<&super::budget::Vector>,
+) -> Result<(), AuthorityError> {
+    match allowance {
+        None => Ok(()),
+        Some(charge) => super::budget::charge(
+            work,
+            run.as_str(),
+            super::budget::Effect::ProxyEnvironment {
+                environment: environment.as_str(),
+            },
+            charge,
+        ),
+    }
+}
+
+/// The allowance a `PROXY_ONLY` environment's record holds -- upload, then
+/// download -- or neither for `NO_NETWORK`.
+fn delegated(egress: Option<&EgressGrant>) -> Result<(Option<i64>, Option<i64>), AuthorityError> {
+    let stored = |bytes: u64| {
+        i64::try_from(bytes)
+            .map_err(|_| AuthorityError::Invariant("a proxy allowance does not fit"))
+    };
+    Ok(match egress {
+        None => (None, None),
+        Some(grant) => (
+            Some(stored(grant.max_upload_bytes.get())?),
+            Some(stored(grant.max_download_bytes.get())?),
+        ),
+    })
 }
 
 /// How a preparation ended, before it is recorded.

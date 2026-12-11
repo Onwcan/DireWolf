@@ -6,7 +6,7 @@
 //! | what | where | who |
 //! |---|---|---|
 //! | a root, from trusted configuration only | the run's admission transaction | [`allocate_root`] |
-//! | a spend, charged before the effect, never refunded | the effect's intent transaction | [`charge`] (`net.http`, the sandboxed workload) |
+//! | a spend, charged before the effect, never refunded | the effect's intent transaction | [`charge`] (`net.http`, the sandboxed workload with its capture capacity, a `PROXY_ONLY` environment's allowance) |
 //! | whether a charge fits | the deciding transaction | [`fits`] |
 //! | the counts checked against the journal | every start | [`verify`] |
 //! | a child reservation, its settlement | test builds only (no producer of a child exists before the agent loop) | `reserve_child_budget`, `settle_child_budget` |
@@ -32,6 +32,16 @@
 //! spent, once; a spend is never deleted or decremented. A replayed
 //! admission, a reconnect, a restart, a retry, a policy change, an approval
 //! or a standing grant allocates nothing.
+//!
+//! **M6.5.1: a charge is a bound, never a measurement.** A workload is
+//! charged its launch, its whole wall-clock bound and the capture capacity
+//! its two streams were authorised -- the policy-narrowed per-stream bound,
+//! twice -- whatever it printed; a `PROXY_ONLY` environment is charged the
+//! whole upload and download allowance delegated to its broker proxy,
+//! whatever crossed it. Neither is measured, so neither is refunded: not for
+//! an empty stream, a failure, an `UNKNOWN` outcome, a destruction or a
+//! restart. Schema 19's trigger accepts a spend only at exactly the bound
+//! its intent's record holds.
 
 use dwk_proto::wire::id::RunId;
 use rusqlite::OptionalExtension as _;
@@ -43,12 +53,21 @@ use super::digest::{self, DomainHash};
 use super::error::AuthorityError;
 use super::lease::to_sql;
 use super::net_http::NetBudget;
-use crate::sandbox::WorkloadBudget;
+use crate::sandbox::{SandboxConfig, WorkloadBudget};
+use dwk_proto::brokerp::StreamLimit;
 
 /// The largest amount of any dimension a line can hold: `2^62 - 1`. Any two
 /// such amounts sum within SQLite's signed 64-bit `INTEGER`, so no
 /// expression the triggers evaluate overflows into a `REAL`.
 pub(crate) const MAX_BUDGET_UNITS: u64 = (1 << 62) - 1;
+/// The capture capacity one workload's streams are at most authorised:
+/// each of stdout and stderr keeps at most [`StreamLimit::MAX`] bytes.
+pub(crate) const MAX_OUTPUT_PER_WORKLOAD: u64 = 2 * 131_072;
+const _: () = assert!(StreamLimit::MAX == 131_072);
+/// The ledger's contract a node is allocated under: schema 19's (eight
+/// dimensions). A node of an older store keeps `18`, the contract it was
+/// allocated under -- its new dimensions allocated zero.
+pub(crate) const LEDGER_CONTRACT: i64 = 19;
 /// The deepest node: a root is depth 0. Schema 18 holds the same bound.
 #[cfg(test)]
 pub(crate) const MAX_BUDGET_DEPTH: u8 = 3;
@@ -74,19 +93,41 @@ pub(crate) enum Dimension {
     WorkloadLaunches,
     /// Wall-clock seconds, each workload charged its whole bound (seconds).
     WorkloadSeconds,
+    /// M6.5.1: capture capacity a workload's streams were authorised --
+    /// its final per-stream bound, for stdout and for stderr (bytes); never
+    /// what it printed.
+    ProcessOutputBytes,
+    /// M6.5.1: the upload allowance a `PROXY_ONLY` environment's proxy was
+    /// delegated, whole, at its preparation (bytes).
+    ProxyBytesOut,
+    /// M6.5.1: the download allowance a `PROXY_ONLY` environment's proxy was
+    /// delegated, whole, at its preparation (bytes).
+    ProxyBytesIn,
 }
 
 impl Dimension {
     /// Every dimension.
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::NetRequests,
         Self::NetBytesOut,
         Self::NetBytesIn,
         Self::WorkloadLaunches,
         Self::WorkloadSeconds,
+        Self::ProcessOutputBytes,
+        Self::ProxyBytesOut,
+        Self::ProxyBytesIn,
     ];
 
-    /// The spelling schema 18 admits.
+    /// The dimensions schema 19 added: a node allocated under schema 18
+    /// holds them at zero.
+    #[cfg(test)]
+    pub(crate) const ADDED_IN_19: [Self; 3] = [
+        Self::ProcessOutputBytes,
+        Self::ProxyBytesOut,
+        Self::ProxyBytesIn,
+    ];
+
+    /// The spelling schema 19 admits.
     #[must_use]
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
@@ -95,6 +136,9 @@ impl Dimension {
             Self::NetBytesIn => "net_bytes_in",
             Self::WorkloadLaunches => "workload_launches",
             Self::WorkloadSeconds => "workload_seconds",
+            Self::ProcessOutputBytes => "process_output_bytes",
+            Self::ProxyBytesOut => "proxy_bytes_out",
+            Self::ProxyBytesIn => "proxy_bytes_in",
         }
     }
 
@@ -105,11 +149,16 @@ impl Dimension {
     }
 
     /// The effect that may spend this dimension: a `net.http` hop the
-    /// network's, a workload the workload's -- never another's.
+    /// network's, a workload the workload's (its capture capacity included),
+    /// a `PROXY_ONLY` environment's preparation the proxy's -- never
+    /// another's.
     const fn source(self) -> Source {
         match self {
             Self::NetRequests | Self::NetBytesOut | Self::NetBytesIn => Source::NetHop,
-            Self::WorkloadLaunches | Self::WorkloadSeconds => Source::Workload,
+            Self::WorkloadLaunches | Self::WorkloadSeconds | Self::ProcessOutputBytes => {
+                Source::Workload
+            }
+            Self::ProxyBytesOut | Self::ProxyBytesIn => Source::ProxyEnvironment,
         }
     }
 }
@@ -178,6 +227,9 @@ pub(crate) struct PerDimension<T> {
     net_bytes_in: T,
     workload_launches: T,
     workload_seconds: T,
+    process_output_bytes: T,
+    proxy_bytes_out: T,
+    proxy_bytes_in: T,
 }
 
 impl<T: Copy> PerDimension<T> {
@@ -190,6 +242,9 @@ impl<T: Copy> PerDimension<T> {
             Dimension::NetBytesIn => self.net_bytes_in,
             Dimension::WorkloadLaunches => self.workload_launches,
             Dimension::WorkloadSeconds => self.workload_seconds,
+            Dimension::ProcessOutputBytes => self.process_output_bytes,
+            Dimension::ProxyBytesOut => self.proxy_bytes_out,
+            Dimension::ProxyBytesIn => self.proxy_bytes_in,
         }
     }
 
@@ -200,6 +255,9 @@ impl<T: Copy> PerDimension<T> {
             Dimension::NetBytesIn => &mut self.net_bytes_in,
             Dimension::WorkloadLaunches => &mut self.workload_launches,
             Dimension::WorkloadSeconds => &mut self.workload_seconds,
+            Dimension::ProcessOutputBytes => &mut self.process_output_bytes,
+            Dimension::ProxyBytesOut => &mut self.proxy_bytes_out,
+            Dimension::ProxyBytesIn => &mut self.proxy_bytes_in,
         }
     }
 
@@ -211,6 +269,9 @@ impl<T: Copy> PerDimension<T> {
             net_bytes_in: value(Dimension::NetBytesIn)?,
             workload_launches: value(Dimension::WorkloadLaunches)?,
             workload_seconds: value(Dimension::WorkloadSeconds)?,
+            process_output_bytes: value(Dimension::ProcessOutputBytes)?,
+            proxy_bytes_out: value(Dimension::ProxyBytesOut)?,
+            proxy_bytes_in: value(Dimension::ProxyBytesIn)?,
         })
     }
 }
@@ -226,6 +287,9 @@ impl PerDimension<Units> {
         net_bytes_in: Units::ZERO,
         workload_launches: Units::ZERO,
         workload_seconds: Units::ZERO,
+        process_output_bytes: Units::ZERO,
+        proxy_bytes_out: Units::ZERO,
+        proxy_bytes_in: Units::ZERO,
     };
 
     /// The vector of `pairs`, or `None`: an amount past the bound, or a
@@ -278,21 +342,81 @@ impl PerDimension<Units> {
     }
 }
 
-/// What a root is allocated: the operator's trusted configuration, read at
-/// the run's admission -- `net.http`'s budgets (ADR-0050 §10) and the
-/// sandbox's workload budget (ADR-0052 OD-8). A configured amount past
-/// [`MAX_BUDGET_UNITS`] is recorded at the bound: a narrowing, never a
-/// widening; each route still holds its own ceiling as well.
+/// A root's allocation and, for its audit, the dimensions whose amount
+/// was derived from the configuration rather than stated in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RootAllocation {
+    /// What the root is allocated.
+    pub(crate) amounts: Vector,
+    /// Which amounts are a stated value's derivation (M6.5.1's defaults).
+    pub(crate) derived: PerDimension<bool>,
+}
+
+/// The default capture capacity of a run: every workload its budget allows,
+/// each at the most its two streams can be authorised -- so the default
+/// never refuses a launch the workload count would allow.
 #[must_use]
-pub(crate) fn root_allocation(net: NetBudget, workloads: WorkloadBudget) -> Vector {
+pub(crate) const fn default_output_bytes(workloads: WorkloadBudget) -> u64 {
+    match workloads.workloads.checked_mul(MAX_OUTPUT_PER_WORKLOAD) {
+        Some(bytes) => bytes,
+        None => u64::MAX,
+    }
+}
+
+/// The default proxy allowance of a run, one direction: every environment
+/// the route lets a run prepare (`MAX_ENVIRONMENTS_PER_RUN`), each at the
+/// allowance its proxy is delegated -- so the default never refuses an
+/// environment the route's own count would allow.
+#[must_use]
+pub(crate) fn default_proxy_bytes(per_environment: u64) -> u64 {
+    let environments = u64::try_from(super::workload::MAX_ENVIRONMENTS_PER_RUN).unwrap_or(0);
+    per_environment.saturating_mul(environments)
+}
+
+/// What a root is allocated: the operator's trusted configuration, read at
+/// the run's admission -- `net.http`'s budgets (ADR-0050 §10), the
+/// sandbox's workload budget (ADR-0052 OD-8) and, M6.5.1, the run's capture
+/// capacity and `PROXY_ONLY` allowances: stated in `[budget]`, or derived
+/// from it ([`default_output_bytes`], [`default_proxy_bytes`]). With no
+/// sandbox attached at admission the workload budget is OD-8's default and
+/// the proxy allowances are zero: a sandbox attached later gives an
+/// admitted run nothing. A configured amount past [`MAX_BUDGET_UNITS`] is
+/// recorded at the bound: a narrowing, never a widening; each route still
+/// holds its own ceiling as well.
+#[must_use]
+pub(crate) fn root_allocation(net: NetBudget, sandbox: Option<&SandboxConfig>) -> RootAllocation {
     let bounded = |value: u64| Units(value.min(MAX_BUDGET_UNITS));
-    Vector {
+    let workloads = sandbox
+        .map(SandboxConfig::workload_budget)
+        .unwrap_or_default();
+    let stated = sandbox
+        .map(SandboxConfig::run_resources)
+        .unwrap_or_default();
+    let output = stated.output_bytes;
+    let (upload, download) = match sandbox.and_then(SandboxConfig::egress) {
+        None => (Some(0), Some(0)),
+        Some(_) => (stated.proxy_upload_bytes, stated.proxy_download_bytes),
+    };
+    let per_environment = sandbox
+        .and_then(SandboxConfig::egress)
+        .map_or((0, 0), |egress| {
+            (egress.max_upload_bytes(), egress.max_download_bytes())
+        });
+    let amounts = Vector {
         net_requests: bounded(net.requests),
         net_bytes_out: bounded(net.bytes_out),
         net_bytes_in: bounded(net.bytes_in),
         workload_launches: bounded(workloads.workloads),
         workload_seconds: bounded(workloads.seconds),
-    }
+        process_output_bytes: bounded(output.unwrap_or_else(|| default_output_bytes(workloads))),
+        proxy_bytes_out: bounded(upload.unwrap_or_else(|| default_proxy_bytes(per_environment.0))),
+        proxy_bytes_in: bounded(download.unwrap_or_else(|| default_proxy_bytes(per_environment.1))),
+    };
+    let mut derived = PerDimension::<bool>::default();
+    *derived.slot(Dimension::ProcessOutputBytes) = output.is_none();
+    *derived.slot(Dimension::ProxyBytesOut) = upload.is_none();
+    *derived.slot(Dimension::ProxyBytesIn) = download.is_none();
+    RootAllocation { amounts, derived }
 }
 
 /// What a `net.http` hop is charged: one request and the bytes its intent
@@ -306,15 +430,31 @@ pub(crate) fn net_hop_charge(out: u64, inbound: u64) -> Option<Vector> {
     ])
 }
 
-/// What a workload is charged: one launch and its whole wall-clock bound
-/// (ADR-0052 §10), never what it turned out to use.
+/// What a workload is charged: one launch, its whole wall-clock bound
+/// (ADR-0052 §10) and -- M6.5.1 -- the capture capacity its two streams were
+/// authorised: `stream_limit`, the final per-stream bound after policy's
+/// obligations narrowed it, once for stdout and once for stderr. Never what
+/// it turned out to use or print.
 #[must_use]
-pub(crate) fn workload_charge(wall_clock_s: u32) -> Vector {
+pub(crate) fn workload_charge(wall_clock_s: u32, stream_limit: u32) -> Vector {
     Vector {
         workload_launches: Units(1),
         workload_seconds: Units(u64::from(wall_clock_s)),
+        process_output_bytes: Units(u64::from(stream_limit).saturating_mul(2)),
         ..Vector::ZERO
     }
+}
+
+/// What a `PROXY_ONLY` environment is charged at its preparation (M6.5.1):
+/// the whole upload and download allowance its proxy is delegated --
+/// capacity handed to the broker, never bytes that crossed it. `None` past
+/// the bound.
+#[must_use]
+pub(crate) fn proxy_allowance_charge(upload: u64, download: u64) -> Option<Vector> {
+    Vector::of(&[
+        (Dimension::ProxyBytesOut, upload),
+        (Dimension::ProxyBytesIn, download),
+    ])
 }
 
 /// A node's identity: its run, its parent's identity (`""` for a root) and
@@ -426,18 +566,18 @@ pub(crate) fn root_of(work: &Work<'_>, run: &str) -> Result<Option<String>, Auth
 pub(crate) fn allocate_root(
     work: &mut Work<'_>,
     run: &RunId,
-    allocation: &Vector,
+    allocation: &RootAllocation,
 ) -> Result<String, AuthorityError> {
     let node = node_id(run.as_str(), "", "");
     work.shared.crash(CrashPoint::BudgetBeforeAllocate)?;
     let now = to_sql(work.now)?;
     work.db(work.tx.execute(
         "INSERT INTO budget_node (node_id, root_id, parent_id, run_id, depth, origin, \
-         reservation_key, state, created_ms, settled_ms) \
-         VALUES (?1, ?1, NULL, ?2, 0, 'ADMISSION', NULL, 'OPEN', ?3, NULL)",
-        rusqlite::params![node, run.as_str(), now],
+         reservation_key, state, created_ms, settled_ms, contract) \
+         VALUES (?1, ?1, NULL, ?2, 0, 'ADMISSION', NULL, 'OPEN', ?3, NULL, ?4)",
+        rusqlite::params![node, run.as_str(), now, LEDGER_CONTRACT],
     ))?;
-    insert_lines(work, &node, allocation)?;
+    insert_lines(work, &node, &allocation.amounts)?;
     work.audit(
         AuditEvent::BudgetAllocated,
         Fields::new()
@@ -446,7 +586,16 @@ pub(crate) fn allocate_root(
             .text("run_id", run.as_str())
             .text("origin", "ADMISSION")
             .text("provenance", "operator-configuration")
-            .field("allocated", allocation.field()),
+            .int("contract", u64::try_from(LEDGER_CONTRACT).unwrap_or(0))
+            .field("allocated", allocation.amounts.field())
+            .list(
+                "derived",
+                Dimension::ALL
+                    .iter()
+                    .filter(|d| allocation.derived.get(**d))
+                    .map(|d| Field::Text(d.as_str().to_owned()))
+                    .collect(),
+            ),
     )?;
     Ok(node)
 }
@@ -492,6 +641,12 @@ pub(crate) enum Effect<'a> {
         /// The workload's invocation.
         invocation: &'a str,
     },
+    /// M6.5.1: a `PROXY_ONLY` environment's preparation intent, by the
+    /// environment it prepares -- the allowance its proxy is delegated.
+    ProxyEnvironment {
+        /// The environment, `PREPARING`.
+        environment: &'a str,
+    },
 }
 
 /// Which kind of effect a spend's row names.
@@ -499,20 +654,51 @@ pub(crate) enum Effect<'a> {
 enum Source {
     NetHop,
     Workload,
+    ProxyEnvironment,
 }
 
-impl Effect<'_> {
+impl<'a> Effect<'a> {
     const fn source(self) -> Source {
         match self {
             Self::NetHop { .. } => Source::NetHop,
             Self::Workload { .. } => Source::Workload,
+            Self::ProxyEnvironment { .. } => Source::ProxyEnvironment,
         }
     }
 
-    fn row(self) -> (&'static str, i64) {
+    /// The row's source, its invocation or environment, its hop, and what
+    /// the charge is a bound of, for the audit.
+    fn row(
+        self,
+    ) -> (
+        &'static str,
+        Option<&'a str>,
+        Option<&'a str>,
+        i64,
+        &'static str,
+    ) {
         match self {
-            Self::NetHop { hop, .. } => ("NET_HOP", i64::from(hop)),
-            Self::Workload { .. } => ("WORKLOAD", 0),
+            Self::NetHop { invocation, hop } => (
+                "NET_HOP",
+                Some(invocation),
+                None,
+                i64::from(hop),
+                "intent-bounds",
+            ),
+            Self::Workload { invocation } => (
+                "WORKLOAD",
+                Some(invocation),
+                None,
+                0,
+                "intent-bounds-and-authorised-capture-capacity",
+            ),
+            Self::ProxyEnvironment { environment } => (
+                "PROXY_ENVIRONMENT",
+                None,
+                Some(environment),
+                0,
+                "delegated-allowance",
+            ),
         }
     }
 }
@@ -546,10 +732,7 @@ fn spend(
     amount: &Vector,
 ) -> Result<(), AuthorityError> {
     work.shared.crash(CrashPoint::BudgetBeforeCharge)?;
-    let (source, hop) = effect.row();
-    let invocation = match effect {
-        Effect::NetHop { invocation, .. } | Effect::Workload { invocation } => invocation,
-    };
+    let (source, invocation, environment, hop, basis) = effect.row();
     let now = to_sql(work.now)?;
     for d in Dimension::ALL {
         let units = amount.get(d);
@@ -562,14 +745,15 @@ fn spend(
             ));
         }
         work.db(work.tx.execute(
-            "INSERT INTO budget_spend (node_id, dimension, source, invocation_id, hop, amount, \
-             spent_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO budget_spend (node_id, dimension, source, invocation_id, hop, \
+             environment_id, amount, spent_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             rusqlite::params![
                 node,
                 d.as_str(),
                 source,
                 invocation,
                 hop,
+                environment,
                 units.to_sql()?,
                 now
             ],
@@ -581,23 +765,92 @@ fn spend(
             .text("node_id", node)
             .text("run_id", run)
             .text("source", source)
-            .text("invocation_id", invocation)
+            .maybe_text("invocation_id", invocation.map(str::to_owned))
+            .maybe_text("environment_id", environment.map(str::to_owned))
             .int("hop", u64::try_from(hop).unwrap_or(0))
+            .text("basis", basis)
             .field("charged", amount.field()),
     )
 }
 
+/// What each effect a rooted run recorded must have been charged, as SQL
+/// counting the records that break it (M6.5.1): every spend on a record of
+/// its node's run at exactly the bound that record holds, and every
+/// workload, `net.http` hop and `PROXY_ONLY` environment of a run with a
+/// root charged in full. A node allocated under schema 18 (`contract` 18)
+/// was never charged capture capacity, and its environments were delegated
+/// an allowance no record holds: its workloads owe two spends, its
+/// environments none. A run with no root (admitted before schema 18) owes
+/// nothing.
+const UNCHARGED: &[(&str, &str)] = &[
+    (
+        "a spend names no record of its run, or not at that record's bound",
+        "SELECT count(*) FROM budget_spend s JOIN budget_node n ON n.node_id = s.node_id \
+         WHERE NOT ((s.source = 'WORKLOAD' AND EXISTS (SELECT 1 FROM workload w \
+                     WHERE w.invocation_id = s.invocation_id AND w.run_id = n.run_id \
+                     AND s.amount = CASE s.dimension WHEN 'workload_launches' THEN 1 \
+                         WHEN 'workload_seconds' THEN w.wall_clock_s \
+                         WHEN 'process_output_bytes' THEN 2 * w.stream_limit END)) \
+                 OR (s.source = 'NET_HOP' AND EXISTS (SELECT 1 FROM net_hop h \
+                     WHERE h.invocation_id = s.invocation_id AND h.hop = s.hop \
+                     AND h.run_id = n.run_id \
+                     AND s.amount = CASE s.dimension WHEN 'net_requests' THEN 1 \
+                         WHEN 'net_bytes_out' THEN h.charge_out \
+                         WHEN 'net_bytes_in' THEN h.charge_in END)) \
+                 OR (s.source = 'PROXY_ENVIRONMENT' AND EXISTS (SELECT 1 FROM environment e \
+                     WHERE e.environment_id = s.environment_id AND e.run_id = n.run_id \
+                     AND e.network = 'PROXY_ONLY' \
+                     AND s.amount = CASE s.dimension WHEN 'proxy_bytes_out' THEN e.egress_upload_bytes \
+                         WHEN 'proxy_bytes_in' THEN e.egress_download_bytes END)))",
+    ),
+    (
+        "a workload of a run with a budget was not charged in full",
+        "SELECT count(*) FROM workload w JOIN budget_node r \
+         ON r.run_id = w.run_id AND r.parent_id IS NULL \
+         WHERE (SELECT count(*) FROM budget_spend s WHERE s.source = 'WORKLOAD' \
+                AND s.invocation_id = w.invocation_id) \
+               != CASE r.contract WHEN 18 THEN 2 ELSE 3 END",
+    ),
+    (
+        "a net.http hop of a run with a budget was not charged in full",
+        "SELECT count(*) FROM net_hop h JOIN budget_node r \
+         ON r.run_id = h.run_id AND r.parent_id IS NULL \
+         WHERE (SELECT count(*) FROM budget_spend s WHERE s.source = 'NET_HOP' \
+                AND s.invocation_id = h.invocation_id AND s.hop = h.hop) \
+               != 1 + (h.charge_out > 0) + (h.charge_in > 0)",
+    ),
+    (
+        "a PROXY_ONLY environment of a run with a budget holds no allowance, or was not charged it",
+        "SELECT count(*) FROM environment e JOIN budget_node r \
+         ON r.run_id = e.run_id AND r.parent_id IS NULL \
+         WHERE r.contract != 18 AND e.network = 'PROXY_ONLY' \
+         AND (e.egress_upload_bytes IS NULL OR e.egress_download_bytes IS NULL \
+              OR (SELECT count(*) FROM budget_spend s WHERE s.source = 'PROXY_ENVIRONMENT' \
+                  AND s.environment_id = e.environment_id) != 2)",
+    ),
+    (
+        "a budget allocated before schema 19 holds a dimension schema 19 added",
+        "SELECT count(*) FROM budget_line l JOIN budget_node n ON n.node_id = l.node_id \
+         WHERE n.contract = 18 AND l.dimension IN ('process_output_bytes', 'proxy_bytes_out', \
+                                                   'proxy_bytes_in') AND l.allocated != 0",
+    ),
+];
+
 /// The start's check of the ledger (ADR-0085 §13): every node with a line
-/// per dimension, and every line's counts equal to what its journal and its
-/// children give. A difference is the store's fault and fails the start
-/// closed: nothing is repaired, nothing is enlarged. Returns how many lines
-/// were checked.
+/// per dimension, every line's counts equal to what its journal and its
+/// children give -- and, M6.5.1, every spend on a record of its run at that
+/// record's bound and every effect of a run with a budget charged in full
+/// ([`UNCHARGED`]): a ledger whose sums agree but that is missing a charge
+/// fails too. A difference is the store's fault and fails the start
+/// closed: nothing is repaired, nothing is enlarged, no historical spend is
+/// synthesised. Returns how many lines were checked.
 ///
 /// # Errors
 ///
 /// [`AuthorityError::Invariant`] for a line whose counts the records do not
-/// give, or a node missing a dimension; [`AuthorityError`] for a store that
-/// cannot be read.
+/// give, a node missing a dimension, or an effect not charged as its
+/// record's bounds require; [`AuthorityError`] for a store that cannot be
+/// read.
 pub(crate) fn verify(work: &Work<'_>) -> Result<u64, AuthorityError> {
     let mismatched: i64 = work.db(work.tx.query_row(
         "SELECT count(*) FROM budget_line l WHERE \
@@ -621,7 +874,7 @@ pub(crate) fn verify(work: &Work<'_>) -> Result<u64, AuthorityError> {
     }
     let incomplete: i64 = work.db(work.tx.query_row(
         "SELECT count(*) FROM budget_node n WHERE \
-         (SELECT count(*) FROM budget_line l WHERE l.node_id = n.node_id) != 5",
+         (SELECT count(*) FROM budget_line l WHERE l.node_id = n.node_id) != 8",
         [],
         |row| row.get(0),
     ))?;
@@ -629,6 +882,12 @@ pub(crate) fn verify(work: &Work<'_>) -> Result<u64, AuthorityError> {
         return Err(AuthorityError::Invariant(
             "a budget node is missing a dimension",
         ));
+    }
+    for (why, sql) in UNCHARGED {
+        let broken: i64 = work.db(work.tx.query_row(sql, [], |row| row.get(0)))?;
+        if broken != 0 {
+            return Err(AuthorityError::Invariant(why));
+        }
     }
     let checked: i64 =
         work.db(work
@@ -764,8 +1023,8 @@ pub(crate) fn reserve_child_budget(
     let now = to_sql(work.now)?;
     work.db(work.tx.execute(
         "INSERT INTO budget_node (node_id, root_id, parent_id, run_id, depth, origin, \
-         reservation_key, state, created_ms, settled_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5, 'RESERVATION', ?6, 'OPEN', ?7, NULL)",
+         reservation_key, state, created_ms, settled_ms, contract) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 'RESERVATION', ?6, 'OPEN', ?7, NULL, ?8)",
         rusqlite::params![
             child,
             up.root_id,
@@ -773,7 +1032,8 @@ pub(crate) fn reserve_child_budget(
             up.run_id,
             i64::from(up.depth) + 1,
             key,
-            now
+            now,
+            LEDGER_CONTRACT
         ],
     ))?;
     insert_lines(work, &child, amount)?;

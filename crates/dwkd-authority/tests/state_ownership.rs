@@ -662,12 +662,17 @@ fn a_retired_session_is_held_by_nobody_again() {
 // ---------------------------------------------------------------------------
 
 /// Turn the harness's store into a version-13 one -- its ownership records
-/// gone, as no version-13 store ever had them -- and start it, migrating.
+/// gone, as no version-13 store ever had them, and schema 19's allowance
+/// columns on `environment` with their triggers -- and start it, migrating.
 fn as_version_thirteen(h: &mut Harness) {
     h.stop();
     raw(&h.state())
         .execute_batch(
             "DROP TABLE budget_spend; DROP TABLE budget_line; DROP TABLE budget_node; \
+             DROP TRIGGER environment_allowance_recorded; \
+             DROP TRIGGER environment_allowance_fixed; \
+             ALTER TABLE environment DROP COLUMN egress_download_bytes; \
+             ALTER TABLE environment DROP COLUMN egress_upload_bytes; \
              DROP TABLE standing_grant_use; DROP TABLE standing_grant; \
              DROP TABLE run_fault; DROP TABLE approval_use; DROP TABLE approval; DROP TABLE approval_request; DROP TABLE approval_clock; DROP TABLE ownership_revocation_run; DROP TABLE ownership_revocation; \
              DROP TABLE session_delegate; \

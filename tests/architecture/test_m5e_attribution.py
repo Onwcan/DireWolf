@@ -392,12 +392,24 @@ def test_every_required_case_is_attributed_and_every_rule_is_used() -> None:
     assert len(dw.HYGIENE_PIP_CASES) == 21
     assert len(dw.HYGIENE_CASES) == 44
     assert len(dw.E6_CASES) == 18
-    assert len(inventory) == 675
+    # 675, and M6.5.1's five real-OCI ledger cases.
+    assert len(inventory) == 680
 
 
 BEFORE_F17 = Path(__file__).with_name("m5e_cases_before_f17.txt")
 BEFORE_F01 = Path(__file__).with_name("m5e_cases_before_f01.txt")
 BEFORE_F18 = Path(__file__).with_name("m5e_cases_before_f18.txt")
+# M6.5.1 (ADR-0085, Proposed): the ledger's real-OCI cases in the egress
+# evidence -- a PROXY_ONLY environment's allowance charged as delegated, never
+# refunded, refused before anything exists once the root cannot fund it; a
+# workload's capture capacity charged at its recorded bound.
+M6_5_1_LEDGER_CASES = (
+    "ledger-allowance-charged-with-the-intent",
+    "ledger-workload-uses-the-charged-environment",
+    "ledger-workload-capture-charged-at-its-bound",
+    "ledger-new-environment-charged-anew",
+    "ledger-exhausted-preparation-creates-nothing",
+)
 
 
 def test_no_case_before_f17_is_lost_renamed_or_reattributed() -> None:
@@ -441,7 +453,9 @@ def test_no_case_before_f01_is_lost_renamed_or_reattributed() -> None:
         )
     added = sorted(set(dw.ATTRIBUTED_CASES) - {(s, c) for s, c, _, _ in pinned})
     assert all(suite == "sandbox-authority-egress" for suite, _ in added), added
-    assert len(added) == 7, added
+    # F-01's seven, and M6.5.1's five ledger cases.
+    assert len(added) == 12, added
+    assert {c for _, c in added} >= set(M6_5_1_LEDGER_CASES)
 
 
 def test_no_case_before_f18_is_lost_renamed_or_reattributed() -> None:
@@ -464,7 +478,14 @@ def test_no_case_before_f18_is_lost_renamed_or_reattributed() -> None:
         assert attributed == (level, frozenset(mechanisms.split(","))), (
             f"{suite}/{case} was re-attributed: {attributed}"
         )
-    assert set(dw.ATTRIBUTED_CASES) == {(s, c) for s, c, _, _ in pinned}
+    # M6.5.1 adds the ledger's five real-OCI cases and re-attributes nothing.
+    added = set(dw.ATTRIBUTED_CASES) - {(s, c) for s, c, _, _ in pinned}
+    assert added == {("sandbox-authority-egress", c) for c in M6_5_1_LEDGER_CASES}, added
+    for case in M6_5_1_LEDGER_CASES:
+        assert dw.attribution("sandbox-authority-egress", case) == (
+            "real-oci",
+            frozenset({"authority-ledger"}),
+        ), case
 
 
 def test_the_vocabulary_is_closed_used_and_documented() -> None:

@@ -53,7 +53,8 @@ def test_the_record_is_accepted_and_names_its_schema() -> None:
     # Proposed) 18 -- the budget ledger -- after it, changing none of 15's
     # tables.
     assert "pub(super) const SCHEMA_V15: &str" in schema
-    assert "pub(super) const CURRENT_VERSION: i64 = 18;" in schema
+    # M6.5.1 moved the store to 19; this record's schema is unchanged.
+    assert "pub(super) const CURRENT_VERSION: i64 = 19;" in schema
     for table in ("approval_clock", "approval_request", "approval", "approval_use"):
         assert f"CREATE TABLE {table} (" in schema, table
         assert f"`{table}`" in adr, table

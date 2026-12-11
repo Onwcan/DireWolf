@@ -295,8 +295,32 @@ pub struct SandboxConfig {
     executables: Vec<(ImagePath, ContentDigest)>,
     /// Each run's workload budget (M5d.1, ADR-0052 §10).
     workload_budget: WorkloadBudget,
+    /// Each run's capture capacity and `PROXY_ONLY` allowances, as the
+    /// operator stated them (M6.5.1, ADR-0085, Proposed).
+    run_resources: RunResources,
     /// What every run's workspace is (M5d.4).
     workspace: WorkspaceSetting,
+}
+
+/// The largest amount a run's resource budget may state: the ledger's
+/// bound, `2^62 - 1` (ADR-0085 OD-2).
+pub const MAX_RUN_RESOURCE_UNITS: u64 = (1 << 62) - 1;
+
+/// What one run's root budget is allocated of the dimensions M6.5.1 added,
+/// as the operator states them in `[budget]` -- each `None` where the
+/// operator states nothing and the ledger derives its default from the rest
+/// of the configuration (`crate::state` documents the derivation): never
+/// unlimited, never a value a runtime supplies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RunResources {
+    /// Capture capacity, bytes: what every workload of the run is charged
+    /// for its two streams together, at their authorised bounds.
+    pub output_bytes: Option<u64>,
+    /// `PROXY_ONLY` upload allowance, bytes: what every environment of the
+    /// run is delegated together.
+    pub proxy_upload_bytes: Option<u64>,
+    /// `PROXY_ONLY` download allowance, bytes: likewise.
+    pub proxy_download_bytes: Option<u64>,
 }
 
 /// The most executables one image manifest names.
@@ -363,6 +387,19 @@ impl EgressConfig {
     #[must_use]
     pub const fn relay_sha256(&self) -> &ContentDigest {
         &self.relay_sha256
+    }
+
+    /// The upload allowance every environment's proxy is delegated, bytes.
+    #[must_use]
+    pub const fn max_upload_bytes(&self) -> u64 {
+        self.max_upload_bytes.get()
+    }
+
+    /// The download allowance every environment's proxy is delegated,
+    /// bytes.
+    #[must_use]
+    pub const fn max_download_bytes(&self) -> u64 {
+        self.max_download_bytes.get()
     }
 
     /// The grant for `targets`: these destinations, these budgets.
@@ -486,6 +523,11 @@ pub enum SandboxConfigError {
     ExecutableDigest,
     /// The manifest names a path twice, or more executables than it may.
     Manifest,
+    /// A run budget past the ledger's bound (M6.5.1).
+    RunBudget,
+    /// A `PROXY_ONLY` allowance stated for a configuration without egress
+    /// (M6.5.1).
+    ProxyBudgetWithoutEgress,
 }
 
 impl SandboxConfigError {
@@ -503,6 +545,8 @@ impl SandboxConfigError {
             Self::ExecutablePath => "EXECUTABLE_PATH",
             Self::ExecutableDigest => "EXECUTABLE_DIGEST",
             Self::Manifest => "MANIFEST",
+            Self::RunBudget => "RUN_BUDGET",
+            Self::ProxyBudgetWithoutEgress => "PROXY_BUDGET_WITHOUT_EGRESS",
         }
     }
 }
@@ -597,6 +641,7 @@ impl SandboxConfig {
             egress,
             executables: Vec::new(),
             workload_budget: WorkloadBudget::default(),
+            run_resources: RunResources::default(),
             workspace,
         })
     }
@@ -658,6 +703,46 @@ impl SandboxConfig {
     #[must_use]
     pub const fn workload_budget(&self) -> WorkloadBudget {
         self.workload_budget
+    }
+
+    /// The same configuration, with each run's capture capacity and
+    /// `PROXY_ONLY` allowances as the operator states them (M6.5.1).
+    ///
+    /// # Errors
+    ///
+    /// [`SandboxConfigError::RunBudget`] for an amount past
+    /// [`MAX_RUN_RESOURCE_UNITS`];
+    /// [`SandboxConfigError::ProxyBudgetWithoutEgress`] for a proxy
+    /// allowance in a configuration with no egress.
+    pub fn with_run_resources(
+        mut self,
+        resources: RunResources,
+    ) -> Result<Self, SandboxConfigError> {
+        let stated = [
+            resources.output_bytes,
+            resources.proxy_upload_bytes,
+            resources.proxy_download_bytes,
+        ];
+        if stated
+            .into_iter()
+            .flatten()
+            .any(|amount| amount > MAX_RUN_RESOURCE_UNITS)
+        {
+            return Err(SandboxConfigError::RunBudget);
+        }
+        if self.egress.is_none()
+            && (resources.proxy_upload_bytes.is_some() || resources.proxy_download_bytes.is_some())
+        {
+            return Err(SandboxConfigError::ProxyBudgetWithoutEgress);
+        }
+        self.run_resources = resources;
+        Ok(self)
+    }
+
+    /// Each run's capture capacity and `PROXY_ONLY` allowances, as stated.
+    #[must_use]
+    pub const fn run_resources(&self) -> RunResources {
+        self.run_resources
     }
 
     /// The longest wall clock one workload may ask for, in seconds.

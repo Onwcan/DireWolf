@@ -543,6 +543,18 @@ The commit's hosted CI green; ADR-0085 accepted by the owner on that
 evidence; the independent review performed or a recorded owner decision;
 then M6.5's formal closeout. M6.6 does not start before.
 
+## Follow-up, 2026-12-10: M6.5.1
+
+This report is M6.5's, as built and as its evidence ran, against schema 18:
+its counts above are that evidence's and are not rewritten. M6.5 is
+committed as `82de598`; its hosted evidence passed on CI #257 at `33b1be1`
+(33 of 33). M6.5.1 closed the two residuals recorded in §24 and §25 in the
+same ledger -- a workload's capture capacity and a `PROXY_ONLY`
+environment's delegated allowance, schema 19, eight dimensions -- under
+ADR-0085 revised, still Proposed. Its account and its evidence, against
+schema 19, are
+[M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md).
+
 ## The evidence lines
 
 - budget ledger: 26 cases in 21 tests, each once (component 4, end-to-end-fake-broker 7, isolated-positive 8, multi-handle-concurrency 2, property 1, structural 4)

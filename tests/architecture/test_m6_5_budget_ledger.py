@@ -18,6 +18,12 @@ the mutation table:
   task runner's contract, every positive child case is a test build's, and it
   never says that a production child hierarchy, token or cost metering, the
   independent review or M6.6 exists.
+
+M6.5.1 extended the ledger (eight dimensions, schema 19) under the same
+Proposed ADR-0085: the code and the inventories are held here as they are
+now; the M6.5 report is held to the evidence it recorded then (its 26 cases,
+12 claims and 16 crash windows), and `test_m6_5_1_resource_budgets.py` holds
+M6.5.1's own record.
 """
 
 from __future__ import annotations
@@ -135,6 +141,7 @@ def test_the_inventories_are_the_tests_own_lines() -> None:
     found = {
         **_evidence(STATE / "budget_tests.rs"),
         **_evidence(STATE / "budget_route_tests.rs"),
+        **_evidence(STATE / "budget_resource_tests.rs"),
         **_evidence(STATE / "net_http" / "tests.rs"),
     }
     assert found == dw.BUDGET_EVIDENCE_CASES
@@ -152,14 +159,31 @@ def test_the_inventories_are_the_tests_own_lines() -> None:
         for field in claims
         for placement in ("envelope", "payload")
     ]
-    assert (*operations, *placed) == dw.BUDGET_DWKP_CASES
-    assert len(dw.BUDGET_DWKP_CASES) == 28
+    assert (*operations, *placed) == dw.BUDGET_DWKP_CASES[:28]
+    # M6.5.1's claims: a test of their own, on a server of their own.
+    resources = hostile[
+        hostile.index(
+            "fn a_runtime_cannot_claim_capture_capacity_or_a_proxy_allowance_on_the_wire"
+        ) :
+    ]
+    resources = resources[: resources.index("\n    #[test]")]
+    start = resources.index("let claims = [")
+    claims = re.findall(r'\(\s*"([a-z_]+)",', resources[start : resources.index("];", start)])
+    assert tuple(claims) == dw.BUDGET_DWKP_RESOURCE_CLAIMS
+    assert dw.BUDGET_DWKP_CASES[28:] == tuple(
+        f"budget-claim-{field}-in-{placement}"
+        for field in claims
+        for placement in ("envelope", "payload")
+    )
+    assert len(dw.BUDGET_DWKP_CASES) == 40
+    assert dw.BUDGET_DWKP_TESTS == (dw.BUDGET_DWKP_TEST, dw.BUDGET_DWKP_RESOURCE_TEST)
 
 
 def test_each_suite_is_its_tests_and_no_case_is_labelled_above_its_level() -> None:
     counts = {
-        STATE / "budget_tests.rs": 4,
+        STATE / "budget_tests.rs": 7,
         STATE / "budget_route_tests.rs": 16,
+        STATE / "budget_resource_tests.rs": 15,
     }
     for path, count in counts.items():
         text = _read(path)
@@ -168,12 +192,12 @@ def test_each_suite_is_its_tests_and_no_case_is_labelled_above_its_level() -> No
     assert len(re.findall(r"\n#\[test\]\nfn m6_5_\w+\(", net)) == 1
     assert sum(counts.values()) + 1 == dw.BUDGET_EVIDENCE_TESTS
     assert Counter(dw.BUDGET_EVIDENCE_CASES.values()) == {
-        "component": 4,
-        "structural": 4,
+        "component": 7,
+        "structural": 7,
         "property": 1,
-        "multi-handle-concurrency": 2,
-        "end-to-end-fake-broker": 7,
-        "isolated-positive": 8,
+        "multi-handle-concurrency": 5,
+        "end-to-end-fake-broker": 19,
+        "isolated-positive": 11,
     }
     # A child budget exists only in the test builds' hierarchy: every case
     # that reserves, spends from or settles one is isolated-positive, never
@@ -185,6 +209,9 @@ def test_each_suite_is_its_tests_and_no_case_is_labelled_above_its_level() -> No
         "settlement-terminal",
         "workload-hierarchy-ceiling",
         "net-hierarchy-ceiling",
+        "output-hierarchy-ceiling",
+        "proxy-hierarchy-ceiling",
+        "mixed-dimension-reservation",
     ):
         assert case in isolated, case
     assert dw.BUDGET_EVIDENCE_SKIPS == ("m6_5_crash_child", "m6_5_recovery_child")
@@ -199,7 +226,7 @@ def test_the_crash_matrix_is_the_rust_table() -> None:
     route = _read(STATE / "budget_route_tests.rs")
     table = route[route.index("const BUDGET_CRASHES") : route.index("fn budget_crash_named")]
     rows = re.findall(
-        r'case\(\s*"([a-z-]+)",\s*S::(\w+),\s*P::(\w+),\s*(?:None|Some\(P::\w+\)),\s*'
+        r'case\(\s*"([a-z0-9-]+)",\s*S::(\w+),\s*P::(\w+),\s*(?:None|Some\(P::\w+\)),\s*'
         r"(true|false),\s*\)",
         table,
     )
@@ -208,7 +235,7 @@ def test_the_crash_matrix_is_the_rust_table() -> None:
         (name, scenario.lower(), letters[point], durable == "true")
         for name, scenario, point, durable in rows
     ] == list(dw.BUDGET_CRASH_CASES)
-    assert len(dw.BUDGET_CRASH_CASES) == 16
+    assert len(dw.BUDGET_CRASH_CASES) == 25
     for point, letter in (
         ("BudgetBeforeAllocate", "Q"),
         ("BudgetBeforeCharge", "R"),
@@ -217,11 +244,11 @@ def test_the_crash_matrix_is_the_rust_table() -> None:
     ):
         assert letters[point] == letter, point
     assert len(set(letters.values())) == len(letters), "each window its own letter"
-    assert dw.BUDGET_CRASH_SCHEMA == 18
+    assert dw.BUDGET_CRASH_SCHEMA == 19
     for case in dw.BUDGET_CRASH_CASES:
         expected = dw.budget_crash_expected(case)
         assert expected["suite"] == "authority-budget-ledger-crash"
-        assert expected["version"] in (17, 18)
+        assert expected["version"] in (17, 18, 19)
 
 
 # --- the separation scan -------------------------------------------------------
@@ -267,14 +294,19 @@ def test_each_mutants_anchor_is_in_its_file_once() -> None:
     assert names == [
         *(f"B{n:02d}" for n in range(1, 28)),
         *(f"R{n:02d}" for n in range(1, 8)),
-        *(f"S{n:02d}" for n in range(1, 23)),
+        # M6.5.1: S22 is equivalent under schema 19 (E3).
+        *(f"S{n:02d}" for n in range(1, 22)),
+        *(f"P{n:02d}" for n in range(1, 7)),
+        *(f"X{n:02d}" for n in range(1, 13)),
+        *(f"V{n:02d}" for n in range(1, 7)),
+        *(f"M{n:02d}" for n in range(1, 14)),
     ]
     for name, path, anchor, mutant in dw.BUDGET_LEDGER_MUTATIONS:
         text = _read(REPO_ROOT / path)
         assert text.count(anchor) == 1, f"{name}: {text.count(anchor)} matches"
         assert mutant != anchor, name
     labels = [name.split(":")[0] for name, _ in dw.BUDGET_LEDGER_EQUIVALENT]
-    assert labels == ["E1", "E2"]
+    assert labels == ["E1", "E2", "E3"]
     for _, why in dw.BUDGET_LEDGER_EQUIVALENT:
         assert len(why) > 80, why
     assert dw.TASKS["budget-ledger-mutations"] is dw.task_budget_ledger_mutations
@@ -308,7 +340,8 @@ def test_the_bounds_are_constants_one_value_in_rust_and_in_schema_18() -> None:
     budget = _read(STATE / "budget.rs")
     assert "pub(crate) const MAX_BUDGET_UNITS: u64 = (1 << 62) - 1;" in budget
     schema = _read(STATE / "schema.rs")
-    assert "pub(super) const CURRENT_VERSION: i64 = 18;" in schema
+    # M6.5.1: the store is at 19; schema 18's text is as M6.5 wrote it.
+    assert "pub(super) const CURRENT_VERSION: i64 = 19;" in schema
     v18 = schema[schema.index("pub(super) const SCHEMA_V18") :]
     v18 = v18[: v18.index('\n";\n')]
     assert v18.count("4611686018427387903") == 2
@@ -322,13 +355,26 @@ def test_the_bounds_are_constants_one_value_in_rust_and_in_schema_18() -> None:
         "consumed   INTEGER NOT NULL CHECK (consumed BETWEEN 0 AND allocated - spent - delegated),",
     ):
         assert check in v18, check
-    # Five dimensions, closed, in Rust and in SQL alike.
-    dimensions = re.findall(r'Self::\w+ => "([a-z_]+)",', budget)
-    assert sorted(set(dimensions)) == sorted(
-        ["net_requests", "net_bytes_out", "net_bytes_in", "workload_launches", "workload_seconds"]
-    )
-    for dimension in dimensions:
+    # Schema 18's five dimensions, closed; M6.5.1's eight in Rust and in
+    # schema 19 alike.
+    m6_5 = [
+        "net_requests",
+        "net_bytes_out",
+        "net_bytes_in",
+        "workload_launches",
+        "workload_seconds",
+    ]
+    for dimension in m6_5:
         assert f"'{dimension}'" in v18, dimension
+    dimensions = re.findall(r'Self::\w+ => "([a-z_]+)",', budget)
+    added = ["process_output_bytes", "proxy_bytes_out", "proxy_bytes_in"]
+    assert sorted(set(dimensions)) == sorted(m6_5 + added)
+    v19 = schema[schema.index("pub(super) const SCHEMA_V19") :]
+    v19 = v19[: v19.index('\n";\n')]
+    for dimension in dimensions:
+        assert f"'{dimension}'" in v19, dimension
+    for dimension in added:
+        assert f"'{dimension}'" not in v18, dimension
     digest = _read(STATE / "digest.rs")
     assert 'pub(crate) const BUDGET_NODE: &str = "direwolf.budget.node.v1";' in digest
 
@@ -368,6 +414,7 @@ def test_adr_0085_is_proposed_indexed_counted_and_has_no_digest() -> None:
     row39 = next(line for line in index.splitlines() if "[0039](" in line)
     assert "schema version 17, the standing grants, by 0084" in row39
     assert "schema version 18, the budget ledger, by 0085 (Proposed)" in row39
+    assert "schema version 19, the ledger's new dimensions, by 0085 (Proposed)" in row39
     manifest = (REPO_ROOT / "docs" / "adr" / "accepted.sha256").read_bytes().decode("utf-8")
     entries = re.findall(r"^[0-9a-f]{64}  \d{4}-[^\s]+\.md$", manifest, re.M)
     assert len(entries) == 73
@@ -432,6 +479,38 @@ def test_the_report_has_its_forty_sections_in_order() -> None:
     assert [(int(n), title) for n, title in headings] == list(enumerate(REPORT_SECTIONS, start=1))
 
 
+# M6.5's own evidence, as its report recorded it before M6.5.1 extended the
+# inventories: the first 26 cases, the first 12 claims, the first 16 windows.
+M6_5_CASES = (
+    "units-bounds-checked",
+    "vector-closed-dimensions",
+    "root-allocation-from-configuration",
+    "database-refusals",
+    "schema-bounds-are-the-ledgers",
+    "restart-refills-nothing",
+    "forged-count-fails-start",
+    "migration-allocates-nothing",
+    "property-conservation",
+    "concurrent-last-unit",
+    "spend-settle-race",
+    "root-allocated-at-admission",
+    "admission-replay-allocates-nothing",
+    "workload-charged-at-intent",
+    "workload-replay-charged-once",
+    "route-ceiling-independent",
+    "unknown-outcome-keeps-charge",
+    "net-hop-charged-at-intent",
+    "workload-hierarchy-ceiling",
+    "approval-budget-integrity",
+    "reservation-subtractive",
+    "reservation-replay",
+    "nested-settlement",
+    "settlement-terminal",
+    "topology-bounds",
+    "net-hierarchy-ceiling",
+)
+
+
 def test_the_report_counts_are_the_evidence_contract() -> None:
     text = _read(REPORT)
     flat = " ".join(text.split())
@@ -439,14 +518,17 @@ def test_the_report_counts_are_the_evidence_contract() -> None:
         "budget ledger: 26 cases in 21 tests, each once (component 4, end-to-end-fake-broker 7, "
         "isolated-positive 8, multi-handle-concurrency 2, property 1, structural 4)"
     ) in text
-    for case in dw.BUDGET_EVIDENCE_CASES:
+    assert set(M6_5_CASES) <= set(dw.BUDGET_EVIDENCE_CASES)
+    for case in M6_5_CASES:
         assert f"`{case}`" in text, case
     assert "budget DWKP: 1 test, 28 cases contained" in flat
-    for claim in dw.BUDGET_DWKP_CLAIMS:
+    for claim in dw.BUDGET_DWKP_CLAIMS[:12]:
         assert f"`{claim}`" in text, claim
-    for case, _scenario, point, durable in dw.BUDGET_CRASH_CASES:
+    for case, _scenario, point, durable in dw.BUDGET_CRASH_CASES[:16]:
         row = f"| `{case}` | {point} | {'yes' if durable else 'no'} |"
         assert row in text, case
+    # The report says where its account continues.
+    assert "M6_5_1_RESOURCE_BUDGET_INTEGRATION.md" in text
     assert "budget ledger separation: 7 release artifacts, no test-only seam" in flat
     # The coverage matrix classifies every current effect route.
     for route in (

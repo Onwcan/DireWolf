@@ -1119,12 +1119,16 @@ def test_only_the_approver_protocol_reaches_a_grant_operation(
 
 def test_only_the_ledger_writes_budgets(violation_rules: list[str]) -> None:
     """M6.5 (ADR-0085): a spend forgotten, and a spend's record removed,
-    outside the ledger are caught; the comment naming the write is not."""
+    outside the ledger are caught -- and (M6.5.1) capture capacity refunded,
+    and the broker giving an allowance back; the comments naming the writes
+    are not."""
     rule = "TX081-only-the-ledger-writes-budgets"
     assert rule in violation_rules
     assert {(path, line) for path, line, _ in _findings(rule)} == {
         ("crates/dwkd-authority/src/state/budget_refill.rs", 4),
         ("crates/dwkd-authority/src/state/budget_refill.rs", 5),
+        ("crates/dwkd-authority/src/state/output_refund.rs", 4),
+        ("crates/dwkd-broker/src/egress/allowance_refund.rs", 4),
     }
 
 
@@ -1146,6 +1150,19 @@ def test_only_admission_and_the_routes_reach_the_ledger(violation_rules: list[st
     assert {(path, line) for path, line, _ in _findings(rule)} == {
         ("crates/dwkd-authority/src/state/budget_topup.rs", 4),
         ("crates/dwkd-authority/src/state/budget_topup.rs", 5),
+        ("crates/dwkd-authority/src/state/environment_topup.rs", 5),
+    }
+
+
+def test_only_the_preparation_records_an_environments_allowance(
+    violation_rules: list[str],
+) -> None:
+    """M6.5.1 (ADR-0085): an environment's allowance widened outside its
+    preparation is caught; the comment naming the column is not."""
+    rule = "TX084-only-the-preparation-records-an-environments-allowance"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/environment_topup.rs", 6),
     }
 
 
@@ -1420,6 +1437,7 @@ def test_the_required_boundary_rules_are_all_declared() -> None:
         "TX081-only-the-ledger-writes-budgets",
         "TX082-the-budget-hierarchy-is-test-builds-alone",
         "TX083-only-admission-and-the-routes-reach-the-ledger",
+        "TX084-only-the-preparation-records-an-environments-allowance",
         "DEP001-no-agent-framework-dependency",
         "DEP002-runtime-has-no-transport-dependency",
         "RS001-authority-depends-on-nothing-in-tree",

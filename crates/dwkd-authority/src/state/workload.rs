@@ -1212,11 +1212,14 @@ fn decide(
     {
         return Ok(Err("BUDGET_EXHAUSTED"));
     }
-    // M6.5 (ADR-0085 §10): and the run's root budget, a second ceiling.
+    // M6.5 (ADR-0085 §10): and the run's root budget, a second ceiling --
+    // M6.5.1: at the capture capacity the plan's final, policy-narrowed
+    // per-stream bound authorises, before any approval or grant is settled,
+    // requested or spent.
     if !super::budget::fits(
         work,
         run.as_str(),
-        &super::budget::workload_charge(checked.wall_clock.get()),
+        &super::budget::workload_charge(checked.wall_clock.get(), plan.stream_limit),
     )? {
         return Ok(Err("BUDGET_EXHAUSTED"));
     }
@@ -1568,15 +1571,16 @@ fn record_intent(
         ],
     ))?;
     // M6.5 (ADR-0085 §6): the workload's spend, in its intent's transaction
-    // and after it -- one launch and its whole wall-clock bound, never
-    // refunded.
+    // and after it -- one launch, its whole wall-clock bound and (M6.5.1)
+    // the capture capacity of the per-stream bound recorded with it, for
+    // both streams: never refunded, whatever it prints.
     super::budget::charge(
         work,
         run.as_str(),
         super::budget::Effect::Workload {
             invocation: invocation.as_str(),
         },
-        &super::budget::workload_charge(checked.wall_clock.get()),
+        &super::budget::workload_charge(checked.wall_clock.get(), plan.stream_limit),
     )?;
     // The public route's key, in the namespace every tool shares: bound with
     // the intent, in the same transaction, so a crash leaves both or neither.

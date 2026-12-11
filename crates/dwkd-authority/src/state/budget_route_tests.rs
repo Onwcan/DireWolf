@@ -110,19 +110,27 @@ fn seeded_run(fx: &mut Fixture, key: &str) -> RunId {
     run
 }
 
-/// A `LAUNCHING` intent of `run`, raw: the shape a child's spend needs --
-/// no production path charges a child.
-fn raw_intent(fx: &Fixture, run: &RunId, n: u32) -> String {
+/// A `LAUNCHING` intent of `run`, raw, in its `READY` environment, with
+/// the bounds `wall_clock_s` and `stream_limit`: the shape a child's spend
+/// needs -- no production path charges a child. Schema 19 accepts a spend
+/// on it only at exactly those bounds.
+pub(super) fn raw_intent(
+    fx: &Fixture,
+    run: &RunId,
+    n: u32,
+    wall_clock_s: u64,
+    stream_limit: u64,
+) -> String {
     let id = format!("inv_{n:026}");
+    let hex = "a".repeat(64);
     fx.db()
         .execute_batch(&format!(
             "INSERT INTO workload (invocation_id, run_id, environment_id, idempotency_key, \
              request_digest, executable_path, executable_sha256, arg_count, argv_sha256, \
              stream_limit, wall_clock_s, incarnation, state, intent_ms) \
-             SELECT '{id}', run_id, environment_id, 'raw-{n}', request_digest, executable_path, \
-             executable_sha256, arg_count, argv_sha256, stream_limit, wall_clock_s, incarnation, \
-             'LAUNCHING', intent_ms FROM workload WHERE run_id = '{run}' AND state = 'COMPLETED' \
-             LIMIT 1",
+             SELECT '{id}', run_id, environment_id, 'raw-{n}', '{hex}', '{TRUE}', '{hex}', 0, \
+             '{hex}', {stream_limit}, {wall_clock_s}, 1, 'LAUNCHING', 0 FROM environment \
+             WHERE run_id = '{run}' AND state = 'READY'",
             run = run.as_str()
         ))
         .unwrap();
@@ -139,15 +147,20 @@ fn raw_settle(fx: &Fixture, id: &str) {
 }
 
 /// Charge `node` for a raw intent, settled after: the shipped journal and
-/// triggers, on a child no shipped path charges.
-fn spend_on(
+/// triggers, on a child no shipped path charges. The intent's bounds are
+/// the amount's own -- its seconds, half its capture capacity -- so each
+/// dimension charged is exactly its bound (a launch is one).
+pub(super) fn spend_on(
     fx: &mut Fixture,
     run: &RunId,
     node: &str,
     n: u32,
     amount: &Vector,
 ) -> Result<(), AuthorityError> {
-    let id = raw_intent(fx, run, n);
+    assert!(amount.get(Dimension::WorkloadLaunches).get() <= 1);
+    let seconds = amount.get(Dimension::WorkloadSeconds).get().max(1);
+    let stream = (amount.get(Dimension::ProcessOutputBytes).get() / 2).max(1);
+    let id = raw_intent(fx, run, n, seconds, stream);
     let charged = fx.authority().transact(|work| {
         budget::charge_budget_node(work, node, Effect::Workload { invocation: &id }, amount)
     });
@@ -166,7 +179,8 @@ fn m6_5_a_root_is_allocated_once_at_admission_from_configuration() {
     let mut fx = fixture();
     let run = fx.run("r1", &[GRANT]);
     let node = root(&fx, &run);
-    let configured = budget::root_allocation(NetBudget::default(), WorkloadBudget::default());
+    let configured =
+        budget::root_allocation(NetBudget::default(), Some(&sandbox(IMAGE, &manifest()))).amounts;
     for d in Dimension::ALL {
         assert_eq!(
             line(&fx, &node, d),
@@ -174,6 +188,7 @@ fn m6_5_a_root_is_allocated_once_at_admission_from_configuration() {
             "{d:?}: allocated from configuration, nothing spent"
         );
     }
+    assert_eq!(fx.count("SELECT contract FROM budget_node"), 19);
     assert_eq!(
         fx.one("SELECT origin || '/' || state || '/' || depth FROM budget_node"),
         "ADMISSION/OPEN/0"
@@ -221,13 +236,18 @@ fn m6_5_a_workload_is_charged_with_its_intent_and_never_refunded() {
     ] {
         assert_eq!(line(&fx, &node, d)[1], 0, "{d:?}: no unit becomes another");
     }
+    // M6.5.1: and its capture capacity, both streams at the default bound.
+    assert_eq!(
+        line(&fx, &node, Dimension::ProcessOutputBytes)[1],
+        2 * 131_072
+    );
     let invocation = fx.one("SELECT invocation_id FROM workload");
     assert_eq!(
         fx.count(&format!(
             "SELECT count(*) FROM budget_spend WHERE invocation_id = '{invocation}' \
              AND source = 'WORKLOAD' AND hop = 0"
         )),
-        2,
+        3,
         "one spend per dimension, on the workload's intent"
     );
     assert_eq!(fx.one("SELECT state FROM workload"), "COMPLETED");
@@ -242,7 +262,7 @@ fn m6_5_a_workload_is_charged_with_its_intent_and_never_refunded() {
     // again.
     let again = fx.answered(&run, "k1", &call(TRUE, &[]));
     assert_eq!(refused(&again), R::IdempotencyKeyReused, "{again:?}");
-    assert_eq!(fx.count("SELECT count(*) FROM budget_spend"), 2);
+    assert_eq!(fx.count("SELECT count(*) FROM budget_spend"), 3);
     assert_eq!(fx.fake.asked_for("workload.start").len(), 1);
     assert_eq!(line(&fx, &node, Dimension::WorkloadSeconds)[1], 600);
     budget_evidence(
@@ -345,7 +365,7 @@ fn m6_5_an_interrupted_workload_keeps_its_charge() {
         line(&fx, &node, Dimension::WorkloadSeconds),
         [3_600, 600, 0, 0]
     );
-    assert_eq!(fx.count("SELECT count(*) FROM budget_spend"), 2);
+    assert_eq!(fx.count("SELECT count(*) FROM budget_spend"), 3);
     assert_eq!(
         fx.count("SELECT count(*) FROM budget_node"),
         1,
@@ -657,8 +677,8 @@ fn m6_5_settlement_is_once_after_children_and_terminal() {
     assert!(
         db.execute_batch(&format!(
             "INSERT INTO budget_node (node_id, root_id, parent_id, run_id, depth, origin, \
-             reservation_key, state, created_ms, settled_ms) VALUES ('{}', '{node}', '{child}', \
-             '{}', 2, 'RESERVATION', 'raw', 'OPEN', 0, NULL)",
+             reservation_key, state, created_ms, settled_ms, contract) VALUES ('{}', '{node}', '{child}', \
+             '{}', 2, 'RESERVATION', 'raw', 'OPEN', 0, NULL, 19)",
             "d".repeat(64),
             run.as_str()
         ))
@@ -717,8 +737,8 @@ fn m6_5_the_tree_is_bounded() {
         let raw = |id: &str, parent: &str, depth: i64| {
             format!(
                 "INSERT INTO budget_node (node_id, root_id, parent_id, run_id, depth, origin, \
-                 reservation_key, state, created_ms, settled_ms) VALUES ('{id}', '{node}', \
-                 '{parent}', '{}', {depth}, 'RESERVATION', 'raw', 'OPEN', 0, NULL)",
+                 reservation_key, state, created_ms, settled_ms, contract) VALUES ('{id}', '{node}', \
+                 '{parent}', '{}', {depth}, 'RESERVATION', 'raw', 'OPEN', 0, NULL, 19)",
                 run.as_str()
             )
         };
@@ -758,8 +778,8 @@ fn m6_5_the_tree_is_bounded() {
     let raw_child = |id: &str, parent: &str, depth: i64| {
         format!(
             "INSERT INTO budget_node (node_id, root_id, parent_id, run_id, depth, origin, \
-             reservation_key, state, created_ms, settled_ms) VALUES ('{id}', '{node}', \
-             '{parent}', '{run}', {depth}, 'RESERVATION', 'raw', 'OPEN', 0, NULL)",
+             reservation_key, state, created_ms, settled_ms, contract) VALUES ('{id}', '{node}', \
+             '{parent}', '{run}', {depth}, 'RESERVATION', 'raw', 'OPEN', 0, NULL, 19)",
             run = run.as_str()
         )
     };
@@ -785,7 +805,18 @@ fn m6_5_the_database_refuses_what_no_guard_would_write() {
     let other = fx.run("r2", &[GRANT]);
     let node = root(&fx, &run);
     let other_root = root(&fx, &other);
-    let child = reserve(&mut fx, &node, "c", &launches(2)).unwrap();
+    // The child holds 2 launches and 2 500 s: the root has 98 launches and
+    // 3 600 - 600 (seed) - 2 500 = 500 s left.
+    let child = reserve(
+        &mut fx,
+        &node,
+        "c",
+        &v(&[
+            (Dimension::WorkloadLaunches, 2),
+            (Dimension::WorkloadSeconds, 2_500),
+        ]),
+    )
+    .unwrap();
     let db = fx.db();
     let refused = |sql: &str| assert!(db.execute_batch(sql).is_err(), "{sql}");
     let ok = |sql: &str| {
@@ -793,13 +824,13 @@ fn m6_5_the_database_refuses_what_no_guard_would_write() {
             .unwrap_or_else(|error| panic!("{sql}: {error}"));
     };
     let id = |n: u32| format!("inv_{n:026}");
-    let intent = |n: u32| {
+    let intent = |n: u32, seconds: u32| {
         format!(
             "INSERT INTO workload (invocation_id, run_id, environment_id, idempotency_key, \
              request_digest, executable_path, executable_sha256, arg_count, argv_sha256, \
              stream_limit, wall_clock_s, incarnation, state, intent_ms) \
              SELECT '{}', run_id, environment_id, 'raw-{n}', request_digest, executable_path, \
-             executable_sha256, arg_count, argv_sha256, stream_limit, wall_clock_s, incarnation, \
+             executable_sha256, arg_count, argv_sha256, stream_limit, {seconds}, incarnation, \
              'LAUNCHING', intent_ms FROM workload WHERE run_id = '{run}' LIMIT 1",
             id(n),
             run = run.as_str()
@@ -812,21 +843,41 @@ fn m6_5_the_database_refuses_what_no_guard_would_write() {
             id(n)
         )
     };
+    // One launching intent at a time: an environment runs one workload.
+    let end = |n: u32| {
+        format!(
+            "UPDATE workload SET state = 'FAILED', failure = 'RAW', ended_ms = intent_ms \
+             WHERE invocation_id = '{}'",
+            id(n)
+        )
+    };
     ok("BEGIN");
-    ok(&intent(1));
-    // Overdraw: the root has 100 - 1 (seed) - 2 (child) = 97 launches.
-    refused(&spend(&node, "workload_launches", 1, "98"));
-    ok(&spend(&node, "workload_launches", 1, "97"));
-    refused(&spend(&node, "workload_seconds", 1, "0"));
-    refused(&spend(&node, "workload_seconds", 1, "-1"));
-    refused(&spend(&node, "workload_seconds", 1, "4611686018427387904"));
+    // M6.5.1: a spend at anything but its intent's bound -- below, above, a
+    // launch counted twice -- is refused, though 500 s and 98 launches are
+    // available.
+    ok(&intent(7, 300));
+    refused(&spend(&node, "workload_seconds", 7, "299"));
+    refused(&spend(&node, "workload_seconds", 7, "301"));
+    refused(&spend(&node, "workload_launches", 7, "2"));
+    refused(&spend(&node, "workload_seconds", 7, "0"));
+    refused(&spend(&node, "workload_seconds", 7, "-1"));
+    refused(&spend(&node, "workload_seconds", 7, "4611686018427387904"));
     // A dimension of another kind of effect; a dimension that is none.
-    refused(&spend(&node, "net_requests", 1, "1"));
-    refused(&spend(&node, "tokens", 1, "1"));
+    refused(&spend(&node, "net_requests", 7, "1"));
+    refused(&spend(&node, "proxy_bytes_out", 7, "1"));
+    refused(&spend(&node, "tokens", 7, "1"));
+    ok(&end(7));
+    // Overdraw: an intent bound to 501 s, with 500 left, is refused at its
+    // bound; one bound to exactly 500 is charged.
+    ok(&intent(1, 501));
+    refused(&spend(&node, "workload_seconds", 1, "501"));
+    ok(&end(1));
+    ok(&intent(5, 500));
+    ok(&spend(&node, "workload_seconds", 5, "500"));
     // No intent; another run's intent; a spend twice.
     refused(&spend(&node, "workload_seconds", 2, "1"));
-    refused(&spend(&other_root, "workload_seconds", 1, "1"));
-    refused(&spend(&node, "workload_launches", 1, "1"));
+    refused(&spend(&other_root, "workload_seconds", 5, "500"));
+    refused(&spend(&node, "workload_seconds", 5, "500"));
     ok("ROLLBACK");
     // Counts the records do not give; an allocation changed; history gone.
     for (sql, values) in [
@@ -869,20 +920,24 @@ fn m6_5_the_database_refuses_what_no_guard_would_write() {
     }
     // A second root for a run; a root that is not its admission's; a child
     // of another tree; a line added later; a negative or oversized line.
-    let raw_node =
-        |id: &str, root_id: &str, parent: &str, run_id: &str, depth: i64, created: &str| {
-            format!(
-                "INSERT INTO budget_node (node_id, root_id, parent_id, run_id, depth, origin, \
-             reservation_key, state, created_ms, settled_ms) VALUES ('{id}', '{root_id}', \
-             {parent}, '{run_id}', {depth}, {origin}, {key}, 'OPEN', {created}, NULL)",
-                origin = if parent == "NULL" {
-                    "'ADMISSION'"
-                } else {
-                    "'RESERVATION'"
-                },
-                key = if parent == "NULL" { "NULL" } else { "'raw'" },
-            )
-        };
+    let raw_node = |id: &str,
+                    root_id: &str,
+                    parent: &str,
+                    run_id: &str,
+                    depth: i64,
+                    created: &str| {
+        format!(
+            "INSERT INTO budget_node (node_id, root_id, parent_id, run_id, depth, origin, \
+             reservation_key, state, created_ms, settled_ms, contract) VALUES ('{id}', '{root_id}', \
+             {parent}, '{run_id}', {depth}, {origin}, {key}, 'OPEN', {created}, NULL, 19)",
+            origin = if parent == "NULL" {
+                "'ADMISSION'"
+            } else {
+                "'RESERVATION'"
+            },
+            key = if parent == "NULL" { "NULL" } else { "'raw'" },
+        )
+    };
     let fresh = "a".repeat(64);
     let admitted = fx
         .count(&format!(
@@ -949,7 +1004,7 @@ fn m6_5_the_database_refuses_what_no_guard_would_write() {
     // own: with the node open and the intent open, the run's end alone
     // refuses a spend of the same intent that was allowed a moment before.
     ok("BEGIN");
-    ok(&intent(4));
+    ok(&intent(4, 1));
     ok(&spend(&node, "workload_seconds", 4, "1"));
     db.execute(
         "UPDATE run SET state = 'REAPED', ended_ms = admitted_ms WHERE run_id = ?1",
@@ -978,7 +1033,7 @@ fn m6_5_the_database_refuses_what_no_guard_would_write() {
         "a released run is charged nothing"
     );
     assert_eq!(
-        fx.count("SELECT count(*) FROM budget_spend WHERE amount = 97"),
+        fx.count("SELECT count(*) FROM budget_spend WHERE amount = 500"),
         0
     );
     budget_evidence(
@@ -993,29 +1048,46 @@ fn m6_5_the_database_refuses_what_no_guard_would_write() {
 /// One generated step.
 #[derive(Debug, Clone)]
 enum Step {
-    /// Reserve `amount` under `parent` (an index into the nodes so far).
-    Reserve { parent: usize, amount: [u64; 5] },
+    /// Reserve `amount` -- every dimension, in [`Dimension::ALL`]'s order --
+    /// under `parent` (an index into the nodes so far).
+    Reserve { parent: usize, amount: [u64; 8] },
     /// The same key and amount as an earlier reservation, again.
     Replay { child: usize },
     /// Settle a node.
     Settle { node: usize },
-    /// Spend on a node: launches and seconds.
-    Spend {
+    /// A workload's spend on a node, at its bounds: a launch or none, its
+    /// wall-clock bound (none at 0) and its per-stream bound (none at 0) --
+    /// the capture capacity charged is twice it.
+    Workload {
         node: usize,
-        launches: u64,
+        launch: bool,
         seconds: u64,
+        stream: u64,
     },
+    /// A `PROXY_ONLY` environment's allowance on a node: a new environment
+    /// delegated `upload` and `download`, each charged unless 0.
+    Proxy {
+        node: usize,
+        upload: u64,
+        download: u64,
+    },
+    /// The last environment's allowance charged again: never twice.
+    Recharge,
 }
 
 fn step() -> impl proptest::strategy::Strategy<Value = Step> {
     use proptest::prelude::*;
-    let amount = prop::array::uniform5(0_u64..40);
+    let amount = prop::array::uniform8(0_u64..40);
     prop_oneof![
         4 => (0_usize..64, amount).prop_map(|(parent, amount)| Step::Reserve { parent, amount }),
         1 => (0_usize..64).prop_map(|child| Step::Replay { child }),
         3 => (0_usize..64).prop_map(|node| Step::Settle { node }),
-        3 => (0_usize..64, 0_u64..4, 0_u64..60)
-            .prop_map(|(node, launches, seconds)| Step::Spend { node, launches, seconds }),
+        3 => (0_usize..64, any::<bool>(), 0_u64..60, 0_u64..20).prop_map(
+            |(node, launch, seconds, stream)| Step::Workload { node, launch, seconds, stream }
+        ),
+        2 => (0_usize..64, 0_u64..40, 0_u64..40)
+            .prop_map(|(node, upload, download)| Step::Proxy { node, upload, download }),
+        1 => Just(Step::Recharge),
     ]
 }
 
@@ -1023,8 +1095,8 @@ fn step() -> impl proptest::strategy::Strategy<Value = Step> {
 #[derive(Debug, Clone)]
 struct Model {
     parent: Option<usize>,
-    allocated: [u128; 5],
-    spent: [u128; 5],
+    allocated: [u128; 8],
+    spent: [u128; 8],
     settled: bool,
     depth: u8,
     key: String,
@@ -1054,12 +1126,59 @@ fn free(nodes: &[Model], of: usize, d: usize) -> u128 {
     nodes[of].allocated[d] - nodes[of].spent[d] - delegated(nodes, of, d) - consumed(nodes, of, d)
 }
 
+fn vector_of(amount: [u64; 8]) -> Vector {
+    let pairs: Vec<(Dimension, u64)> = Dimension::ALL.into_iter().zip(amount).collect();
+    v(&pairs)
+}
+
+/// A raw `PROXY_ONLY` environment of `run`, in place of its live one: the
+/// live one ended (`READY`, `DESTROYING`, `DESTROYED`), the new one
+/// inserted `PREPARING` with its allowance -- the moment its preparation's
+/// charge is taken -- and returned.
+pub(super) fn raw_proxy_environment(
+    fx: &Fixture,
+    run: &RunId,
+    n: u32,
+    (upload, download): (u64, u64),
+) -> String {
+    let id = format!("env_{n:026}");
+    fx.db()
+        .execute_batch(&format!(
+            "UPDATE environment SET state = 'DESTROYING' WHERE run_id = '{run}' \
+             AND state = 'READY'; \
+             UPDATE environment SET state = 'DESTROYED', ended_ms = intent_ms \
+             WHERE run_id = '{run}' AND state = 'DESTROYING'; \
+             INSERT INTO environment (environment_id, run_id, profile, network, image, \
+             probe_sha256, declared, measured, effective, container, state, failure, \
+             incarnation, intent_ms, ended_ms, egress_upload_bytes, egress_download_bytes) \
+             VALUES ('{id}', '{run}', 'OCI_STRICT', 'PROXY_ONLY', '{IMAGE}', '{PROBE}', \
+             'CONTAINER_ISOLATION', NULL, NULL, NULL, 'PREPARING', NULL, 1, 0, NULL, \
+             {upload}, {download});",
+            run = run.as_str()
+        ))
+        .unwrap();
+    id
+}
+
+/// A raw environment `PREPARING` made `READY`: the run's workloads run in it.
+pub(super) fn raw_ready(fx: &Fixture, environment: &str, n: u32) {
+    fx.db()
+        .execute_batch(&format!(
+            "UPDATE environment SET state = 'READY', container = '{n:064x}', \
+             measured = 'CONTAINER_ISOLATION', effective = 'CONTAINER_ISOLATION' \
+             WHERE environment_id = '{environment}'"
+        ))
+        .unwrap();
+}
+
 #[test]
 fn m6_5_conservation_holds_for_every_generated_sequence() {
-    // A deterministic generator (ChaCha's fixed seed): the same 48
+    // A deterministic generator (ChaCha's fixed seed): the same 64
     // sequences every run, so a failure is reproduced, never sampled away.
+    // M6.5.1: eight dimensions, on a PROXY_ONLY root, with a workload's
+    // capture capacity and an environment's allowance among the spends.
     let config = ProptestConfig {
-        cases: 48,
+        cases: 64,
         failure_persistence: None,
         ..ProptestConfig::default()
     };
@@ -1068,8 +1187,9 @@ fn m6_5_conservation_holds_for_every_generated_sequence() {
     let strategy = proptest::collection::vec(step(), 1..28);
     let checked = std::sync::atomic::AtomicUsize::new(0);
     let result = runner.run(&strategy, |steps| {
-        let mut fx = fixture();
-        let run = seeded_run(&mut fx, "r1");
+        let mut fx = proxy_fixture();
+        let run = fx.run("r1", &[GRANT]);
+        fx.ready(&run);
         let root_id = root(&fx, &run);
         let mut ids = vec![root_id.clone()];
         let first = Dimension::ALL.map(|d| line(&fx, &root_id, d));
@@ -1081,19 +1201,13 @@ fn m6_5_conservation_holds_for_every_generated_sequence() {
             depth: 0,
             key: String::new(),
         }];
-        let mut intent = 1_u32;
+        let mut serial = 1_u32;
+        let mut last_environment: Option<(String, usize, [u64; 2])> = None;
         for (n, step) in steps.iter().enumerate() {
             match step {
                 Step::Reserve { parent, amount } => {
                     let p = parent % nodes.len();
                     let key = format!("k{n}");
-                    let vector = v(&[
-                        (Dimension::NetRequests, amount[0]),
-                        (Dimension::NetBytesOut, amount[1]),
-                        (Dimension::NetBytesIn, amount[2]),
-                        (Dimension::WorkloadLaunches, amount[3]),
-                        (Dimension::WorkloadSeconds, amount[4]),
-                    ]);
                     let open_children = children(&nodes, p).filter(|&c| !nodes[c].settled).count();
                     let expected = if nodes[p].settled {
                         Err(BudgetRefused::NotOpen)
@@ -1103,19 +1217,19 @@ fn m6_5_conservation_holds_for_every_generated_sequence() {
                         Err(BudgetRefused::TooManyChildren)
                     } else if nodes.len() >= 64 {
                         Err(BudgetRefused::TooManyNodes)
-                    } else if (0..5).any(|d| u128::from(amount[d]) > free(&nodes, p, d)) {
+                    } else if (0..8).any(|d| u128::from(amount[d]) > free(&nodes, p, d)) {
                         Err(BudgetRefused::Insufficient)
                     } else {
                         Ok(())
                     };
-                    let got = reserve(&mut fx, &ids[p], &key, &vector);
+                    let got = reserve(&mut fx, &ids[p], &key, &vector_of(*amount));
                     match expected {
                         Ok(()) => {
                             ids.push(got.unwrap());
                             nodes.push(Model {
                                 parent: Some(p),
                                 allocated: amount.map(u128::from),
-                                spent: [0; 5],
+                                spent: [0; 8],
                                 settled: false,
                                 depth: nodes[p].depth + 1,
                                 key,
@@ -1127,23 +1241,10 @@ fn m6_5_conservation_holds_for_every_generated_sequence() {
                 Step::Replay { child } => {
                     let c = child % nodes.len();
                     let Some(p) = nodes[c].parent else { continue };
-                    let amount = nodes[c].allocated;
-                    let vector = v(&[
-                        (Dimension::NetRequests, u64::try_from(amount[0]).unwrap()),
-                        (Dimension::NetBytesOut, u64::try_from(amount[1]).unwrap()),
-                        (Dimension::NetBytesIn, u64::try_from(amount[2]).unwrap()),
-                        (
-                            Dimension::WorkloadLaunches,
-                            u64::try_from(amount[3]).unwrap(),
-                        ),
-                        (
-                            Dimension::WorkloadSeconds,
-                            u64::try_from(amount[4]).unwrap(),
-                        ),
-                    ]);
+                    let amount = nodes[c].allocated.map(|a| u64::try_from(a).unwrap());
                     let key = nodes[c].key.clone();
                     assert_eq!(
-                        reserve(&mut fx, &ids[p], &key, &vector),
+                        reserve(&mut fx, &ids[p], &key, &vector_of(amount)),
                         Ok(ids[c].clone()),
                         "step {n}: a replay names its child"
                     );
@@ -1175,34 +1276,110 @@ fn m6_5_conservation_holds_for_every_generated_sequence() {
                         Err(why) => assert_eq!(got, Err(why), "step {n}: {step:?}"),
                     }
                 }
-                Step::Spend {
+                Step::Workload {
                     node,
-                    launches,
+                    launch,
                     seconds,
+                    stream,
                 } => {
                     let c = node % nodes.len();
-                    if *launches == 0 && *seconds == 0 {
+                    let charge = [(3, u64::from(*launch)), (4, *seconds), (5, 2 * *stream)];
+                    if charge.iter().all(|(_, a)| *a == 0) {
                         continue;
                     }
                     let fits = !nodes[c].settled
-                        && u128::from(*launches) <= free(&nodes, c, 3)
-                        && u128::from(*seconds) <= free(&nodes, c, 4);
+                        && charge
+                            .iter()
+                            .all(|(d, a)| u128::from(*a) <= free(&nodes, c, *d));
                     let amount = v(&[
-                        (Dimension::WorkloadLaunches, *launches),
-                        (Dimension::WorkloadSeconds, *seconds),
+                        (Dimension::WorkloadLaunches, charge[0].1),
+                        (Dimension::WorkloadSeconds, charge[1].1),
+                        (Dimension::ProcessOutputBytes, charge[2].1),
                     ]);
-                    let got = spend_on(&mut fx, &run, &ids[c], intent, &amount);
-                    intent += 1;
+                    let got = spend_on(&mut fx, &run, &ids[c], serial, &amount);
+                    serial += 1;
                     if fits {
                         got.unwrap();
-                        nodes[c].spent[3] += u128::from(*launches);
-                        nodes[c].spent[4] += u128::from(*seconds);
+                        for (d, a) in charge {
+                            nodes[c].spent[d] += u128::from(a);
+                        }
                     } else {
                         assert!(
                             matches!(got, Err(AuthorityError::Rejected(_))),
                             "step {n}: the database refuses {step:?}: {got:?}"
                         );
                     }
+                }
+                Step::Proxy {
+                    node,
+                    upload,
+                    download,
+                } => {
+                    let c = node % nodes.len();
+                    if *upload == 0 && *download == 0 {
+                        continue;
+                    }
+                    let fits = !nodes[c].settled
+                        && u128::from(*upload) <= free(&nodes, c, 6)
+                        && u128::from(*download) <= free(&nodes, c, 7);
+                    // The environment's record holds at least a byte each way;
+                    // a direction charged nothing is not charged.
+                    let environment = raw_proxy_environment(
+                        &fx,
+                        &run,
+                        serial,
+                        ((*upload).max(1), (*download).max(1)),
+                    );
+                    let amount = v(&[
+                        (Dimension::ProxyBytesOut, *upload),
+                        (Dimension::ProxyBytesIn, *download),
+                    ]);
+                    let got = fx.authority().transact(|work| {
+                        budget::charge_budget_node(
+                            work,
+                            &ids[c],
+                            Effect::ProxyEnvironment {
+                                environment: &environment,
+                            },
+                            &amount,
+                        )
+                    });
+                    raw_ready(&fx, &environment, serial);
+                    serial += 1;
+                    if fits {
+                        got.unwrap();
+                        nodes[c].spent[6] += u128::from(*upload);
+                        nodes[c].spent[7] += u128::from(*download);
+                        last_environment = Some((environment, c, [*upload, *download]));
+                    } else {
+                        assert!(
+                            matches!(got, Err(AuthorityError::Rejected(_))),
+                            "step {n}: the database refuses {step:?}: {got:?}"
+                        );
+                    }
+                }
+                Step::Recharge => {
+                    // An environment's allowance is charged once: again, on its
+                    // own node or any other, it is refused.
+                    let Some((environment, c, [upload, download])) = &last_environment else {
+                        continue;
+                    };
+                    let amount = v(&[
+                        (Dimension::ProxyBytesOut, *upload),
+                        (Dimension::ProxyBytesIn, *download),
+                    ]);
+                    let got = fx.authority().transact(|work| {
+                        budget::charge_budget_node(
+                            work,
+                            &ids[*c],
+                            Effect::ProxyEnvironment { environment },
+                            &amount,
+                        )
+                    });
+                    assert!(
+                        matches!(got, Err(AuthorityError::Rejected(_))),
+                        "step {n}: an allowance charged twice: {got:?}"
+                    );
                 }
             }
             // Every line is the model's, and every root's dimension adds up:
@@ -1222,7 +1399,7 @@ fn m6_5_conservation_holds_for_every_generated_sequence() {
                     );
                 }
             }
-            for d in 0..5 {
+            for d in 0..8 {
                 let open: u128 = (0..nodes.len())
                     .filter(|&i| !nodes[i].settled)
                     .map(|i| free(&nodes, i, d))
@@ -1234,16 +1411,21 @@ fn m6_5_conservation_holds_for_every_generated_sequence() {
                     "step {n}: conservation"
                 );
             }
+            // No root re-minted, none added: one root, its allocation as it was.
+            assert_eq!(
+                fx.count("SELECT count(*) FROM budget_node WHERE parent_id IS NULL"),
+                1
+            );
         }
         checked.fetch_add(1, Ordering::SeqCst);
         Ok(())
     });
     assert!(result.is_ok(), "{result:?}");
-    assert_eq!(checked.load(Ordering::SeqCst), 48);
+    assert_eq!(checked.load(Ordering::SeqCst), 64);
     budget_evidence(
         "property-conservation",
         "property",
-        "48-sequences-chacha-deterministic",
+        "64-sequences-8-dimensions-chacha-deterministic",
     );
 }
 
@@ -1259,6 +1441,15 @@ fn m6_5_one_last_unit_goes_to_one_of_a_hundred_contenders() {
     let handles: Vec<_> = (0..100)
         .map(|i| {
             let mut handle = fx.authority().handle().unwrap();
+            // Each handle waits up to two minutes for the store's write lock,
+            // as the approval registry's contenders do, not the five seconds
+            // a production handle waits before answering `Busy` (failing
+            // closed, writing nothing): the property is which contender,
+            // every one decided, reserves the last unit.
+            handle
+                .conn
+                .busy_timeout(std::time::Duration::from_secs(120))
+                .unwrap();
             let (barrier, pool) = (Arc::clone(&barrier), pool.clone());
             std::thread::spawn(move || {
                 barrier.wait();
@@ -1303,7 +1494,7 @@ fn m6_5_a_spend_racing_a_settlement_is_counted_once() {
         let run = seeded_run(&mut fx, "r1");
         let node = root(&fx, &run);
         let child = reserve(&mut fx, &node, "c", &v(&[(Dimension::WorkloadSeconds, 50)])).unwrap();
-        let id = raw_intent(&fx, &run, 1);
+        let id = raw_intent(&fx, &run, 1, 20, 1);
         let barrier = Arc::new(Barrier::new(2));
         let mut spender = fx.authority().handle().unwrap();
         let mut settler = fx.authority().handle().unwrap();
@@ -1353,6 +1544,21 @@ fn m6_5_a_spend_racing_a_settlement_is_counted_once() {
 }
 
 // --- restart and migration --------------------------------------------------
+
+/// A schema-17 store from a schema-19 one: schema 18's and schema 19's
+/// objects dropped -- the ledger's three tables, the environment's
+/// allowance and its triggers -- nothing else.
+pub(super) fn to_schema_17(db: &rusqlite::Connection) {
+    db.execute_batch(
+        "DROP TABLE budget_spend; DROP TABLE budget_line; DROP TABLE budget_node; \
+         DROP TRIGGER environment_allowance_recorded; \
+         DROP TRIGGER environment_allowance_fixed; \
+         ALTER TABLE environment DROP COLUMN egress_download_bytes; \
+         ALTER TABLE environment DROP COLUMN egress_upload_bytes; \
+         PRAGMA user_version = 17;",
+    )
+    .unwrap();
+}
 
 /// The ledger's refusal of a line whose counts are not its records.
 const COUNTS: &str = "a budget line's counts are not its records";
@@ -1435,7 +1641,11 @@ fn m6_5_a_restart_refills_nothing_and_a_forged_count_fails_closed() {
             &mut fx,
             &node,
             "spender",
-            &v(&[(Dimension::WorkloadSeconds, 10)]),
+            &v(&[
+                (Dimension::WorkloadLaunches, 1),
+                (Dimension::WorkloadSeconds, 10),
+                (Dimension::ProcessOutputBytes, 2),
+            ]),
         )
         .unwrap();
         spend_on(
@@ -1443,7 +1653,11 @@ fn m6_5_a_restart_refills_nothing_and_a_forged_count_fails_closed() {
             &run,
             &spender,
             1,
-            &v(&[(Dimension::WorkloadSeconds, 5)]),
+            &v(&[
+                (Dimension::WorkloadLaunches, 1),
+                (Dimension::WorkloadSeconds, 5),
+                (Dimension::ProcessOutputBytes, 2),
+            ]),
         )
         .unwrap();
         settle(&mut fx, &spender).unwrap();
@@ -1490,16 +1704,11 @@ fn m6_5_a_run_from_before_schema_18_has_no_root_and_spends_nothing() {
     let mut fx = fixture();
     let run = seeded_run(&mut fx, "r1");
     drop(fx.authority.take());
-    fx.db()
-        .execute_batch(
-            "DROP TABLE budget_spend; DROP TABLE budget_line; DROP TABLE budget_node; \
-             PRAGMA user_version = 17;",
-        )
-        .unwrap();
+    to_schema_17(&fx.db());
     fx.start(None);
     fx.lease();
     fx.attach(IMAGE);
-    assert_eq!(fx.count("PRAGMA user_version"), 18);
+    assert_eq!(fx.count("PRAGMA user_version"), 19);
     assert_eq!(
         fx.count("SELECT count(*) FROM budget_node"),
         0,
@@ -1531,6 +1740,95 @@ fn m6_5_a_run_from_before_schema_18_has_no_root_and_spends_nothing() {
     );
 }
 
+/// The statements of `ddl`, each starting a line with `CREATE `, split into
+/// its tables and indexes, then its triggers.
+pub(super) fn statements(ddl: &str) -> (Vec<String>, Vec<String>) {
+    let mut all: Vec<String> = Vec::new();
+    for piece in ddl.split("\nCREATE ") {
+        let piece = piece.trim();
+        if piece.is_empty() {
+            continue;
+        }
+        let text = if piece.starts_with("CREATE ") {
+            piece.to_owned()
+        } else {
+            ["CREATE ", piece].concat()
+        };
+        all.push(text);
+    }
+    all.into_iter()
+        .partition(|statement| !statement.starts_with("CREATE TRIGGER"))
+}
+
+/// A schema-18 store from a schema-19 one, every row of the ledger schema 18
+/// could hold kept: what an M6.5 build would have left. The ledger's tables
+/// rebuilt to schema 18's definitions -- five dimensions, two sources, no
+/// contract -- their rows copied back before their triggers; the
+/// environment's allowance and its triggers dropped.
+pub(super) fn to_schema_18(db: &rusqlite::Connection) {
+    db.execute_batch(
+        "PRAGMA foreign_keys = OFF; \
+         CREATE TEMP TABLE n18 AS SELECT node_id, root_id, parent_id, run_id, depth, origin, \
+         reservation_key, state, created_ms, settled_ms FROM budget_node; \
+         CREATE TEMP TABLE l18 AS SELECT * FROM budget_line WHERE dimension IN \
+         ('net_requests', 'net_bytes_out', 'net_bytes_in', 'workload_launches', \
+         'workload_seconds'); \
+         CREATE TEMP TABLE s18 AS SELECT node_id, dimension, source, invocation_id, hop, amount, \
+         spent_ms FROM budget_spend WHERE source IN ('NET_HOP', 'WORKLOAD') AND dimension IN \
+         ('net_requests', 'net_bytes_out', 'net_bytes_in', 'workload_launches', \
+         'workload_seconds'); \
+         DROP TABLE budget_spend; DROP TABLE budget_line; DROP TABLE budget_node; \
+         DROP TRIGGER environment_allowance_recorded; \
+         DROP TRIGGER environment_allowance_fixed; \
+         ALTER TABLE environment DROP COLUMN egress_download_bytes; \
+         ALTER TABLE environment DROP COLUMN egress_upload_bytes;",
+    )
+    .unwrap();
+    let (tables, triggers) = statements(crate::state::schema::SCHEMA_V18);
+    for statement in tables {
+        db.execute_batch(&statement).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO budget_node SELECT * FROM temp.n18; \
+         INSERT INTO budget_line SELECT * FROM temp.l18; \
+         INSERT INTO budget_spend SELECT * FROM temp.s18; \
+         DROP TABLE temp.n18; DROP TABLE temp.l18; DROP TABLE temp.s18; \
+         PRAGMA user_version = 18;",
+    )
+    .unwrap();
+    for statement in triggers {
+        db.execute_batch(&statement).unwrap();
+    }
+}
+
+/// The ledger's rows of schema 18, each table's in one canonical text.
+pub(super) fn ledger_18(db: &rusqlite::Connection) -> [String; 3] {
+    let text = |sql: &str| -> String {
+        db.query_row(sql, [], |row| row.get::<_, Option<String>>(0))
+            .unwrap()
+            .unwrap_or_default()
+    };
+    [
+        text(
+            "SELECT group_concat(node_id || '/' || root_id || '/' || coalesce(parent_id, '-') \
+             || '/' || run_id || '/' || depth || '/' || origin || '/' || state || '/' \
+             || created_ms || '/' || coalesce(settled_ms, '-'), ';') FROM \
+             (SELECT * FROM budget_node ORDER BY node_id)",
+        ),
+        text(
+            "SELECT group_concat(node_id || '/' || dimension || '/' || allocated || '/' || spent \
+             || '/' || delegated || '/' || consumed, ';') FROM (SELECT * FROM budget_line \
+             WHERE dimension IN ('net_requests', 'net_bytes_out', 'net_bytes_in', \
+             'workload_launches', 'workload_seconds') ORDER BY node_id, dimension)",
+        ),
+        text(
+            "SELECT group_concat(node_id || '/' || dimension || '/' || source || '/' \
+             || invocation_id || '/' || hop || '/' || amount || '/' || spent_ms, ';') FROM \
+             (SELECT * FROM budget_spend ORDER BY source, invocation_id, hop, dimension)",
+        ),
+    ]
+}
+
 // --- real-process crash recovery (`make budget-ledger-crash-evidence`) -----
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1540,6 +1838,11 @@ enum BudgetScenario {
     Reserve,
     Settle,
     Migration,
+    /// M6.5.1: a `PROXY_ONLY` environment's preparation, its allowance
+    /// charged with its intent.
+    Proxy,
+    /// M6.5.1: schema 19's migration of a schema-18 ledger.
+    Migration19,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1551,7 +1854,7 @@ struct BudgetCrash {
     durable: bool,
 }
 
-const BUDGET_CRASHES: [BudgetCrash; 16] = {
+const BUDGET_CRASHES: [BudgetCrash; 25] = {
     use BudgetScenario as S;
     use CrashPoint as P;
     const fn case(
@@ -1682,8 +1985,75 @@ const BUDGET_CRASHES: [BudgetCrash; 16] = {
             None,
             true,
         ),
+        case(
+            "proxy-before-spend",
+            S::Proxy,
+            P::BudgetBeforeCharge,
+            None,
+            false,
+        ),
+        case(
+            "proxy-before-commit",
+            S::Proxy,
+            P::BeforeCommit,
+            Some(P::BudgetBeforeCharge),
+            false,
+        ),
+        case(
+            "proxy-after-commit",
+            S::Proxy,
+            P::AfterCommitBeforeAudit,
+            Some(P::BudgetBeforeCharge),
+            true,
+        ),
+        case(
+            "proxy-before-dispatch",
+            S::Proxy,
+            P::EnvironmentAfterIntent,
+            Some(P::BudgetBeforeCharge),
+            true,
+        ),
+        case(
+            "proxy-after-broker",
+            S::Proxy,
+            P::EnvironmentAfterBroker,
+            Some(P::BudgetBeforeCharge),
+            true,
+        ),
+        case(
+            "migration-19-before-transaction",
+            S::Migration19,
+            P::MigrationBeforeTransaction,
+            None,
+            false,
+        ),
+        case(
+            "migration-19-after-schema",
+            S::Migration19,
+            P::MigrationAfterSchema,
+            None,
+            false,
+        ),
+        case(
+            "migration-19-before-commit",
+            S::Migration19,
+            P::MigrationBeforeCommit,
+            None,
+            false,
+        ),
+        case(
+            "migration-19-after-commit",
+            S::Migration19,
+            P::MigrationAfterCommit,
+            None,
+            true,
+        ),
     ]
 };
+
+/// The allowance the crash cases' `PROXY_ONLY` environment is delegated,
+/// each way (`proxy_sandbox`'s).
+const PROXY_ALLOWANCE: u64 = 1 << 30;
 
 fn budget_crash_named(name: &str) -> BudgetCrash {
     BUDGET_CRASHES
@@ -1735,6 +2105,18 @@ fn m6_5_crash_child() {
     let reach = assignment.clone();
     let (hook, on) = armed(case.marker, case.point, move |at| reach.reached(at));
     let scratch = Scratch::kept(assignment.dir().to_owned());
+    if case.scenario == BudgetScenario::Migration19 {
+        // A schema-18 store with a ledger on it -- schema 19's objects taken
+        // back, every row of 18 kept -- then a start that migrates it.
+        let mut fx = Fixture::with_declared_in(scratch, custom(), None, DECLARED);
+        fx.attach(IMAGE);
+        seeded_run(&mut fx, "r1");
+        drop(fx.authority.take());
+        to_schema_18(&fx.db());
+        on.store(true, Ordering::SeqCst);
+        fx.start(Some(hook));
+        panic!("{}: the window was never reached", case.name);
+    }
     if case.scenario == BudgetScenario::Migration {
         // A schema-17 store with a run on it -- schema 18's objects dropped,
         // nothing else -- then a start that migrates it.
@@ -1742,18 +2124,17 @@ fn m6_5_crash_child() {
         fx.attach(IMAGE);
         seeded_run(&mut fx, "r1");
         drop(fx.authority.take());
-        fx.db()
-            .execute_batch(
-                "DROP TABLE budget_spend; DROP TABLE budget_line; DROP TABLE budget_node; \
-                 PRAGMA user_version = 17;",
-            )
-            .unwrap();
+        to_schema_17(&fx.db());
         on.store(true, Ordering::SeqCst);
         fx.start(Some(hook));
         panic!("{}: the window was never reached", case.name);
     }
     let mut fx = Fixture::with_declared_in(scratch, custom(), Some(Arc::clone(&hook)), DECLARED);
-    fx.attach(IMAGE);
+    if case.scenario == BudgetScenario::Proxy {
+        fx.authority().attach_sandbox(proxy_sandbox(IMAGE)).unwrap();
+    } else {
+        fx.attach(IMAGE);
+    }
     match case.scenario {
         BudgetScenario::Allocate => {
             on.store(true, Ordering::SeqCst);
@@ -1785,7 +2166,12 @@ fn m6_5_crash_child() {
                 .authority()
                 .transact(|work| budget::settle_child_budget(work, &child));
         }
-        BudgetScenario::Migration => unreachable!("handled above"),
+        BudgetScenario::Proxy => {
+            let run = fx.run("r1", &[GRANT]);
+            on.store(true, Ordering::SeqCst);
+            let _ = fx.authority().environment_prepare(&run);
+        }
+        BudgetScenario::Migration | BudgetScenario::Migration19 => unreachable!("handled above"),
     }
     panic!("{}: the window was never reached", case.name);
 }
@@ -1800,6 +2186,8 @@ struct BudgetLeft {
     intents: i64,
     child: String,
     delegated: i64,
+    /// M6.5.1: the environment's state, or `none`.
+    environment: String,
 }
 
 fn budget_left_in(state: &std::path::Path) -> BudgetLeft {
@@ -1838,6 +2226,11 @@ fn budget_left_in(state: &std::path::Path) -> BudgetLeft {
             "SELECT coalesce(sum(delegated), 0) FROM budget_line l JOIN budget_node n \
              ON n.node_id = l.node_id WHERE n.parent_id IS NULL",
         ),
+        environment: db
+            .query_row("SELECT state FROM environment", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap_or_else(|_| "none".to_owned()),
     }
 }
 
@@ -1858,8 +2251,25 @@ fn m6_5_recovery_child() {
     let reserved = i64::try_from(RESERVED).unwrap();
     // 1. What the dead process left.
     match case.scenario {
+        BudgetScenario::Migration19 => {
+            assert_eq!(left.version, if case.durable { 19 } else { 18 }, "{name}");
+            assert_eq!(
+                (left.runs, left.nodes, left.spends, left.intents),
+                (1, 1, 2, 1),
+                "{name}: the schema-18 ledger kept whole"
+            );
+        }
+        BudgetScenario::Proxy => {
+            assert_eq!(left.spends, 2 * d, "{name}: both directions, or neither");
+            let environment = if case.durable { "PREPARING" } else { "none" };
+            assert_eq!(
+                left.environment, environment,
+                "{name}: the intent with its charge"
+            );
+            assert_eq!(left.intents, 0, "{name}");
+        }
         BudgetScenario::Migration => {
-            assert_eq!(left.version, if case.durable { 18 } else { 17 }, "{name}");
+            assert_eq!(left.version, if case.durable { 19 } else { 17 }, "{name}");
             assert_eq!(left.runs, 1, "{name}: the run is kept");
             assert_eq!(
                 (left.nodes, left.spends),
@@ -1877,7 +2287,7 @@ fn m6_5_recovery_child() {
         BudgetScenario::Charge => {
             assert_eq!(
                 (left.intents, left.spends),
-                (d, 2 * d),
+                (d, 3 * d),
                 "{name}: both or neither"
             );
         }
@@ -1902,7 +2312,11 @@ fn m6_5_recovery_child() {
         custom(),
         START_MS + 2_000,
     );
-    fx.attach(IMAGE);
+    if case.scenario == BudgetScenario::Proxy {
+        fx.authority().attach_sandbox(proxy_sandbox(IMAGE)).unwrap();
+    } else {
+        fx.attach(IMAGE);
+    }
     fx.lease();
     crate::state::verify_audit_log(&state.join("audit.log")).unwrap();
     let compared = crate::state::verify_audit_against_store(&state).unwrap();
@@ -1913,6 +2327,55 @@ fn m6_5_recovery_child() {
     // refunded or performed again.
     let once = |event: &str| usize::try_from(d).unwrap() == budget_events(&fx, event);
     let after = match case.scenario {
+        BudgetScenario::Migration19 => {
+            assert_eq!(fx.count("PRAGMA user_version"), 19, "{name}");
+            let node = fx.one("SELECT node_id FROM budget_node");
+            assert_eq!(fx.count("SELECT contract FROM budget_node"), 18, "{name}");
+            for dimension in Dimension::ADDED_IN_19 {
+                assert_eq!(line(&fx, &node, dimension), [0, 0, 0, 0], "{name}");
+            }
+            assert_eq!(fx.count("SELECT count(*) FROM budget_spend"), 2, "{name}");
+            assert_eq!(
+                line(&fx, &node, Dimension::WorkloadSeconds),
+                [3_600, 600, 0, 0],
+                "{name}: nothing refunded, nothing re-minted"
+            );
+            "MIGRATED".to_owned()
+        }
+        BudgetScenario::Proxy => {
+            assert!(once("budget.spent"), "{name}: audited once");
+            assert_eq!(
+                fx.count("SELECT count(*) FROM budget_spend WHERE source = 'PROXY_ENVIRONMENT'"),
+                2 * d,
+                "{name}"
+            );
+            assert!(
+                fx.fake.grants.lock().unwrap().is_empty()
+                    && fx.fake.asked_for("environment.prepare").is_empty(),
+                "{name}: nothing prepared again"
+            );
+            let node = fx.one("SELECT node_id FROM budget_node");
+            assert_eq!(
+                line(&fx, &node, Dimension::ProxyBytesOut),
+                [
+                    8 * PROXY_ALLOWANCE,
+                    u64::try_from(d).unwrap() * PROXY_ALLOWANCE,
+                    0,
+                    0
+                ],
+                "{name}: the charge stands, never refunded"
+            );
+            assert_eq!(
+                fx.count("SELECT count(*) FROM environment WHERE state = 'READY'"),
+                0,
+                "{name}: nothing usable came of it"
+            );
+            if case.durable {
+                "CHARGED".to_owned()
+            } else {
+                "none".to_owned()
+            }
+        }
         BudgetScenario::Migration => {
             assert_eq!(fx.count("SELECT count(*) FROM budget_node"), 0, "{name}");
             assert_eq!(
@@ -1940,7 +2403,7 @@ fn m6_5_recovery_child() {
             assert!(once("budget.spent"), "{name}: audited once");
             assert_eq!(
                 fx.count("SELECT count(*) FROM budget_spend"),
-                2 * d,
+                3 * d,
                 "{name}"
             );
             assert!(
@@ -1990,6 +2453,10 @@ fn m6_5_recovery_child() {
         left.nodes,
         left.spends,
         left.intents,
-        left.child,
+        if case.scenario == BudgetScenario::Proxy {
+            &left.environment
+        } else {
+            &left.child
+        },
     );
 }

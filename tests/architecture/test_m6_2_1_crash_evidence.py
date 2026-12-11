@@ -273,14 +273,14 @@ def _recovery_output(
 def test_the_expectations_follow_the_case() -> None:
     spend = dw.approval_crash_expected(CASE)
     assert (spend["requests"], spend["approvals"], spend["uses"], spend["intents"]) == (1, 1, 1, 1)
-    # Schema 18 since M6.5 (ADR-0085, Proposed): every recovery reads it.
-    assert spend["version"] == 18 and spend["fenced"] == "refused" and spend["durable"] is True
+    # Schema 19 since M6.5.1 (ADR-0085, Proposed): every recovery reads it.
+    assert spend["version"] == 19 and spend["fenced"] == "refused" and spend["durable"] is True
     undone = dw.approval_crash_expected(dw.APPROVAL_CRASH_CASES[2])  # use before commit
     assert (undone["uses"], undone["intents"]) == (0, 0)
     by_name = {case[0]: case for case in dw.APPROVAL_CRASH_CASES}
     before = dw.approval_crash_expected(by_name["migration-before-commit"])
     after = dw.approval_crash_expected(by_name["migration-after-commit"])
-    assert (before["version"], after["version"]) == (14, 18)
+    assert (before["version"], after["version"]) == (14, 19)
     assert before["fenced"] == after["fenced"] == "migrated"
     expiry = dw.approval_crash_expected(by_name["expiry-after-commit"])
     assert (expiry["requests"], expiry["approvals"]) == (2, 1)

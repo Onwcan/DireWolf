@@ -688,6 +688,70 @@ mod linux {
         );
     }
 
+    /// M6.5.1 (ADR-0085, Proposed): nor a capture capacity, a proxy
+    /// allowance, what either was charged, or a top-up of an environment's
+    /// allowance -- the new dimensions' authority is the operator's alone.
+    /// Each claim is undecodable before the state layer; the honest
+    /// admission that follows is allocated from configuration alone.
+    #[test]
+    fn a_runtime_cannot_claim_capture_capacity_or_a_proxy_allowance_on_the_wire() {
+        let fx = Fixture::new("h-resources");
+        let _server = Server::start(&fx.args(&[]));
+        let mut audit = Audit::new(&fx);
+        let s = session(4);
+        let mut owner = connected(&fx);
+        let e = lease(&mut owner, &s).get();
+        let before = audit.state_records();
+        let claims = [
+            ("process_output_budget", "1048576"),
+            ("proxy_upload_allowance", "1073741824"),
+            ("proxy_download_allowance", "1073741824"),
+            ("output_charged", "0"),
+            ("proxy_bytes_charged", "0"),
+            ("environment_budget_top_up", "true"),
+        ];
+        for (field, value) in claims {
+            for placement in ["envelope", "payload"] {
+                let member = format!(r#","{field}":{value}"#);
+                let text = if placement == "envelope" {
+                    admit_json(&s, e, "resource-key", &member, "")
+                } else {
+                    admit_json(&s, e, "resource-key", "", &member)
+                };
+                let mut client = connected(&fx);
+                client.body(text.as_bytes()).unwrap();
+                let (code, violation, path) = protocol_error(&mut client);
+                assert_eq!(
+                    code,
+                    ErrorCode::SchemaViolation,
+                    "{field} in the {placement}"
+                );
+                assert_eq!(violation, Some(Violation::UnknownField), "{field}");
+                assert!(path.ends_with(field), "{path}");
+                audit.expect("malformed", Some("PROTOCOL_SCHEMA_VIOLATION"));
+                evidence(
+                    "budget-dwkp",
+                    &format!("budget-claim-{field}-in-{placement}"),
+                    "decoder",
+                    true,
+                    true,
+                );
+            }
+        }
+        assert_eq!(audit.state_records(), before);
+        let admitted = owner.call(&admit_simple(
+            &s,
+            Epoch::new(e).unwrap(),
+            "resource-key",
+            &["model.call:*"],
+        ));
+        assert!(
+            matches!(admitted.body, DwkpBody::RunGrant(_)),
+            "{:?}",
+            admitted.body
+        );
+    }
+
     #[test]
     fn the_connection_protocol_is_handshake_first_and_once() {
         let fx = Fixture::new("h-order");

@@ -999,9 +999,14 @@ impl Authority {
                 })
                 .map(|routed| (routed, effect));
         }
-        let usable = matches!(
-            self.environment_prepare(asked.run)?,
-            crate::state::EnvironmentReply::Ready { .. }
+        let prepared = self.environment_prepare(asked.run)?;
+        let usable = matches!(prepared, crate::state::EnvironmentReply::Ready { .. });
+        // M6.5.1: an environment whose proxy allowance the run's root could
+        // not cover was never recorded or prepared -- the launch is refused
+        // as the budget it ran out of.
+        let exhausted = matches!(
+            prepared,
+            crate::state::EnvironmentReply::Refused("BUDGET_EXHAUSTED")
         );
         let effect = self.shared.gate.effect()?;
         if usable {
@@ -1009,14 +1014,17 @@ impl Authority {
                 .transact(|work| route(work, asked, call, context, true))
                 .map(|routed| (routed, effect));
         }
-        self.transact(|work| {
-            workload::refuse(
-                work,
-                asked.run,
-                call.executable.as_str(),
+        let (reason, refusal) = if exhausted {
+            ("BUDGET_EXHAUSTED", ToolRefusalReasonV5::BudgetExhausted)
+        } else {
+            (
                 "ENVIRONMENT_UNAVAILABLE",
+                ToolRefusalReasonV5::EnvironmentUnavailable,
             )
-            .map(|_| Route::Refused(ToolRefusalReasonV5::EnvironmentUnavailable))
+        };
+        self.transact(|work| {
+            workload::refuse(work, asked.run, call.executable.as_str(), reason)
+                .map(|_| Route::Refused(refusal))
         })
         .map(|routed| (routed, effect))
     }

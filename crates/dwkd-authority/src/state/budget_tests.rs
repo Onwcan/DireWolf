@@ -10,15 +10,20 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    clippy::too_many_lines
 )]
 
 use super::{
-    Dimension, Line, MAX_BUDGET_DEPTH, MAX_BUDGET_UNITS, MAX_NODES_PER_ROOT, MAX_OPEN_CHILDREN,
-    Units, Vector, net_hop_charge, root_allocation, workload_charge,
+    Dimension, LEDGER_CONTRACT, Line, MAX_BUDGET_DEPTH, MAX_BUDGET_UNITS, MAX_NODES_PER_ROOT,
+    MAX_OPEN_CHILDREN, MAX_OUTPUT_PER_WORKLOAD, Units, Vector, default_output_bytes,
+    default_proxy_bytes, net_hop_charge, proxy_allowance_charge, root_allocation, workload_charge,
 };
-use crate::sandbox::WorkloadBudget;
+use crate::sandbox::{
+    EgressConfig, RunResources, SandboxConfig, SandboxConfigError, WorkloadBudget, WorkspaceSetting,
+};
 use crate::state::net_http::NetBudget;
+use dwk_proto::brokerp::sandbox::NetworkTopology;
 
 fn budget_evidence(case: &str, level: &str, outcome: &str) {
     println!(
@@ -129,20 +134,55 @@ fn vectors_are_per_dimension_and_cover_only_in_every_dimension() {
     budget_evidence("vector-closed-dimensions", "component", "all-or-nothing");
 }
 
+/// A sandbox configuration: `NO_NETWORK`, or `PROXY_ONLY` delegating each
+/// environment `upload` and `download`; `budget` and `resources` as stated.
+fn sandbox(
+    egress: Option<(u64, u64)>,
+    budget: WorkloadBudget,
+    resources: RunResources,
+) -> Result<SandboxConfig, SandboxConfigError> {
+    let (runtime, socket, probe) = ("/usr/bin/docker", "/run/docker.sock", "3".repeat(64));
+    let image = format!("sha256:{}", "1".repeat(64));
+    let config = match egress {
+        None => SandboxConfig::new(
+            runtime,
+            socket,
+            &image,
+            &probe,
+            NetworkTopology::NoNetwork,
+            WorkspaceSetting::UnverifiedEvidence,
+        )?,
+        Some((upload, download)) => SandboxConfig::proxy_only(
+            runtime,
+            socket,
+            &image,
+            &probe,
+            EgressConfig::new(&"c".repeat(64), 8, upload, download)?,
+            WorkspaceSetting::UnverifiedEvidence,
+        )?,
+    };
+    config
+        .with_workloads(&[], budget)?
+        .with_run_resources(resources)
+}
+
 /// The root's allocation is the operator's configuration: `net.http`'s
 /// budgets and the workload budget, an amount past the bound recorded at
 /// the bound -- a narrowing, never more than configured. A hop is charged
-/// one request and its bytes each way; a workload one launch and its whole
-/// wall-clock bound.
+/// one request and its bytes each way; a workload one launch, its whole
+/// wall-clock bound and (M6.5.1) twice its per-stream bound.
 #[test]
 fn a_root_is_allocated_from_configuration_and_charges_are_the_routes() {
-    let root = root_allocation(NetBudget::default(), WorkloadBudget::default());
+    let root = root_allocation(NetBudget::default(), None).amounts;
     let expected = [
         (Dimension::NetRequests, 100),
         (Dimension::NetBytesOut, 8 * 1024 * 1024),
         (Dimension::NetBytesIn, 64 * 1024 * 1024),
         (Dimension::WorkloadLaunches, 100),
         (Dimension::WorkloadSeconds, 3_600),
+        (Dimension::ProcessOutputBytes, 100 * 262_144),
+        (Dimension::ProxyBytesOut, 0),
+        (Dimension::ProxyBytesIn, 0),
     ];
     for (d, value) in expected {
         assert_eq!(root.get(d).get(), value, "{d:?}");
@@ -154,29 +194,42 @@ fn a_root_is_allocated_from_configuration_and_charges_are_the_routes() {
             bytes_in: 0,
             origins: 16,
         },
-        WorkloadBudget {
-            workloads: 1,
-            seconds: u64::MAX,
-        },
-    );
+        Some(
+            &sandbox(
+                None,
+                WorkloadBudget {
+                    workloads: u64::MAX,
+                    seconds: u64::MAX,
+                },
+                RunResources::default(),
+            )
+            .unwrap(),
+        ),
+    )
+    .amounts;
     assert_eq!(huge.get(Dimension::NetRequests).get(), MAX_BUDGET_UNITS);
     assert_eq!(huge.get(Dimension::NetBytesOut).get(), MAX_BUDGET_UNITS);
     assert_eq!(huge.get(Dimension::NetBytesIn), Units::ZERO);
     assert_eq!(huge.get(Dimension::WorkloadSeconds).get(), MAX_BUDGET_UNITS);
+    assert_eq!(
+        huge.get(Dimension::ProcessOutputBytes).get(),
+        MAX_BUDGET_UNITS,
+        "a derived default past the bound, recorded at it"
+    );
     let hop = net_hop_charge(700, 65_536).unwrap();
     assert_eq!(
         Dimension::ALL.map(|d| hop.get(d).get()),
-        [1, 700, 65_536, 0, 0]
+        [1, 700, 65_536, 0, 0, 0, 0, 0]
     );
     assert_eq!(
         net_hop_charge(MAX_BUDGET_UNITS + 1, 0),
         None,
         "unrepresentable"
     );
-    let launch = workload_charge(30);
+    let launch = workload_charge(30, 4_096);
     assert_eq!(
         Dimension::ALL.map(|d| launch.get(d).get()),
-        [0, 0, 0, 1, 30]
+        [0, 0, 0, 1, 30, 8_192, 0, 0]
     );
     budget_evidence(
         "root-allocation-from-configuration",
@@ -185,8 +238,229 @@ fn a_root_is_allocated_from_configuration_and_charges_are_the_routes() {
     );
 }
 
-/// The bounds the Rust side checks are schema 18's: the same largest amount,
-/// depth, open siblings and tree size, so neither can be loosened alone.
+/// M6.5.1: a workload's capture capacity is its final per-stream bound for
+/// both streams -- `StreamLimit`'s least (1 byte each) to its most
+/// (131 072 each) -- and nothing of any other dimension.
+#[test]
+fn m6_5_1_a_workloads_capture_capacity_is_both_streams_at_their_bound() {
+    assert_eq!(MAX_OUTPUT_PER_WORKLOAD, 2 * 131_072);
+    for (stream, capacity) in [
+        (1_u32, 2_u64),
+        (2, 4),
+        (2_048, 4_096),
+        (65_536, 131_072),
+        (131_072, 262_144),
+    ] {
+        let charge = workload_charge(600, stream);
+        assert_eq!(
+            charge.get(Dimension::ProcessOutputBytes).get(),
+            capacity,
+            "{stream}"
+        );
+        assert!(charge.get(Dimension::ProcessOutputBytes).get() <= MAX_OUTPUT_PER_WORKLOAD);
+        for d in [
+            Dimension::NetRequests,
+            Dimension::NetBytesOut,
+            Dimension::NetBytesIn,
+            Dimension::ProxyBytesOut,
+            Dimension::ProxyBytesIn,
+        ] {
+            assert_eq!(charge.get(d), Units::ZERO, "{d:?}");
+        }
+    }
+    // The checked arithmetic around it: a vector of the most a workload
+    // is ever charged fits within the bound, and the protocol's bound is the
+    // one charged.
+    const { assert!(MAX_OUTPUT_PER_WORKLOAD <= MAX_BUDGET_UNITS) };
+    assert_eq!(dwk_proto::brokerp::StreamLimit::MAX, 131_072);
+    assert_eq!(dwk_proto::brokerp::StreamLimit::new(0), None);
+    assert_eq!(dwk_proto::brokerp::StreamLimit::new(131_073), None);
+    budget_evidence(
+        "process-output-charge-bounds",
+        "component",
+        "2x-final-stream-bound",
+    );
+}
+
+/// M6.5.1: a `PROXY_ONLY` environment's preparation is charged its whole
+/// allowance each way -- the protocol's least (1 byte) to its most (16 GiB)
+/// -- and nothing else; past the ledger's bound is unrepresentable.
+#[test]
+fn m6_5_1_an_environments_allowance_is_charged_whole_each_way() {
+    for (upload, download) in [
+        (1, 1),
+        (1 << 20, 64 << 20),
+        (17_179_869_184, 17_179_869_184),
+    ] {
+        let charge = proxy_allowance_charge(upload, download).unwrap();
+        assert_eq!(
+            Dimension::ALL.map(|d| charge.get(d).get()),
+            [0, 0, 0, 0, 0, 0, upload, download]
+        );
+    }
+    assert_eq!(proxy_allowance_charge(MAX_BUDGET_UNITS + 1, 1), None);
+    assert_eq!(proxy_allowance_charge(1, MAX_BUDGET_UNITS + 1), None);
+    budget_evidence(
+        "proxy-allowance-charge-bounds",
+        "component",
+        "whole-allowance-each-way",
+    );
+}
+
+/// M6.5.1: each run's capture capacity and `PROXY_ONLY` allowances are the
+/// operator's -- stated in `[budget]`, or derived from the rest of the
+/// file so that no launch or environment the routes' own counts allow is
+/// refused -- never unlimited, never past the ledger's bound, never a proxy
+/// allowance where there is no egress, never anything at all without a
+/// sandbox attached.
+#[test]
+fn m6_5_1_run_resources_are_stated_or_derived_and_bounded() {
+    use crate::sandbox::operator::parse;
+    let mib = 1_u64 << 20;
+    // Derived: workloads x 262 144; 8 environments x each allowance.
+    let derived = sandbox(
+        Some((mib, 64 * mib)),
+        WorkloadBudget {
+            workloads: 7,
+            seconds: 60,
+        },
+        RunResources::default(),
+    )
+    .unwrap();
+    let root = root_allocation(NetBudget::default(), Some(&derived));
+    assert_eq!(
+        root.amounts.get(Dimension::ProcessOutputBytes).get(),
+        7 * 262_144
+    );
+    assert_eq!(root.amounts.get(Dimension::ProxyBytesOut).get(), 8 * mib);
+    assert_eq!(
+        root.amounts.get(Dimension::ProxyBytesIn).get(),
+        8 * 64 * mib
+    );
+    assert!(root.derived.get(Dimension::ProcessOutputBytes));
+    assert!(root.derived.get(Dimension::ProxyBytesOut));
+    assert!(!root.derived.get(Dimension::WorkloadLaunches));
+    assert_eq!(
+        default_output_bytes(WorkloadBudget::default()),
+        100 * 262_144
+    );
+    assert_eq!(default_proxy_bytes(mib), 8 * mib);
+    // Stated: exactly what the operator wrote, a zero included.
+    let stated = sandbox(
+        Some((mib, mib)),
+        WorkloadBudget::default(),
+        RunResources {
+            output_bytes: Some(5_000),
+            proxy_upload_bytes: Some(0),
+            proxy_download_bytes: Some(3 * mib),
+        },
+    )
+    .unwrap();
+    let root = root_allocation(NetBudget::default(), Some(&stated));
+    assert_eq!(
+        [
+            Dimension::ProcessOutputBytes,
+            Dimension::ProxyBytesOut,
+            Dimension::ProxyBytesIn
+        ]
+        .map(|d| root.amounts.get(d).get()),
+        [5_000, 0, 3 * mib]
+    );
+    assert!(!root.derived.get(Dimension::ProxyBytesIn));
+    // NO_NETWORK: no proxy allowance, derived or stated.
+    let closed = sandbox(None, WorkloadBudget::default(), RunResources::default()).unwrap();
+    let root = root_allocation(NetBudget::default(), Some(&closed));
+    assert_eq!(root.amounts.get(Dimension::ProxyBytesOut), Units::ZERO);
+    assert_eq!(root.amounts.get(Dimension::ProxyBytesIn), Units::ZERO);
+    assert_eq!(
+        sandbox(
+            None,
+            WorkloadBudget::default(),
+            RunResources {
+                proxy_upload_bytes: Some(1),
+                ..RunResources::default()
+            }
+        ),
+        Err(SandboxConfigError::ProxyBudgetWithoutEgress)
+    );
+    assert_eq!(
+        sandbox(
+            Some((1, 1)),
+            WorkloadBudget::default(),
+            RunResources {
+                output_bytes: Some(MAX_BUDGET_UNITS + 1),
+                ..RunResources::default()
+            }
+        ),
+        Err(SandboxConfigError::RunBudget)
+    );
+    // The operator's file: the keys, their grammar, and nothing approximate.
+    let file = |network: &str, budget: &str| {
+        let egress = if network == "PROXY_ONLY" {
+            format!(
+                "[egress]\nrelay_sha256 = \"{}\"\nmax_tunnels = 8\nmax_upload_bytes = 1048576\n\
+                 max_download_bytes = 67108864\n",
+                "c".repeat(64)
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "schema_version = 1\nruntime = \"/usr/bin/docker\"\nsocket = \"/run/docker.sock\"\n\
+             image = \"sha256:{}\"\nprobe_sha256 = \"{}\"\nnetwork = \"{network}\"\n{egress}\
+             [budget]\n{budget}\n[workspace]\nquota_bytes = 67108864\n",
+            "1".repeat(64),
+            "3".repeat(64)
+        )
+    };
+    let parsed = parse(&file(
+        "PROXY_ONLY",
+        "output_bytes = 4096\nproxy_upload_bytes = 2097152\nproxy_download_bytes = 0",
+    ))
+    .unwrap();
+    assert_eq!(
+        parsed.run_resources(),
+        RunResources {
+            output_bytes: Some(4_096),
+            proxy_upload_bytes: Some(2 * mib),
+            proxy_download_bytes: Some(0),
+        }
+    );
+    assert_eq!(
+        parse(&file("PROXY_ONLY", "workloads = 3"))
+            .unwrap()
+            .run_resources(),
+        RunResources::default(),
+        "unstated: derived at admission"
+    );
+    for (network, budget) in [
+        ("NO_NETWORK", "proxy_upload_bytes = 1"),
+        ("NO_NETWORK", "proxy_download_bytes = 1"),
+        ("PROXY_ONLY", "output_bytes = -1"),
+        ("PROXY_ONLY", "output_bytes = 1.5"),
+        ("PROXY_ONLY", "output_bytes = \"4096\""),
+        ("PROXY_ONLY", "output_bytes = 0x10"),
+        ("PROXY_ONLY", "output_bytes = 4611686018427387904"),
+        ("PROXY_ONLY", "proxy_upload_bytes = 18446744073709551616"),
+        ("PROXY_ONLY", "output_byte = 1"),
+        ("PROXY_ONLY", "tokens = 1"),
+    ] {
+        assert!(
+            parse(&file(network, budget)).is_err(),
+            "{network}: {budget}"
+        );
+    }
+    budget_evidence(
+        "run-resources-configured-or-derived",
+        "component",
+        "stated-or-derived-never-unlimited",
+    );
+}
+
+/// The bounds the Rust side checks are the schema's: the same largest
+/// amount, depth, open siblings and tree size, so neither can be loosened
+/// alone -- and every dimension, schema 19's three included, the one each
+/// line admits.
 #[test]
 fn the_ledgers_bounds_are_the_schemas() {
     let schema = crate::state::schema::SCHEMA_V18;
@@ -197,9 +471,21 @@ fn the_ledgers_bounds_are_the_schemas() {
     assert!(schema.contains(&format!(
         "t.root_id = NEW.root_id) >= {MAX_NODES_PER_ROOT})"
     )));
+    let v19 = crate::state::schema::SCHEMA_V19;
+    assert!(v19.contains(&format!("BETWEEN 0 AND {MAX_BUDGET_UNITS})")));
+    assert!(v19.contains(&format!("BETWEEN 1 AND {MAX_BUDGET_UNITS})")));
     for d in Dimension::ALL {
-        assert!(schema.contains(&format!("'{}'", d.as_str())), "{d:?}");
+        assert!(v19.contains(&format!("'{}'", d.as_str())), "{d:?}");
     }
+    for d in Dimension::ADDED_IN_19 {
+        assert!(!schema.contains(&format!("'{}'", d.as_str())), "{d:?}");
+    }
+    assert!(v19.contains(&format!("contract IN (18, {LEDGER_CONTRACT})")));
+    assert!(v19.contains(&format!("WHEN NEW.contract != {LEDGER_CONTRACT}")));
+    assert!(v19.contains(&format!(
+        "{}",
+        dwk_proto::brokerp::egress::EgressByteBudget::MAX
+    )));
     budget_evidence(
         "schema-bounds-are-the-ledgers",
         "structural",

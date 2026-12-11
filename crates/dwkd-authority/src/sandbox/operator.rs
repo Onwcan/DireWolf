@@ -28,6 +28,9 @@
 //! [budget]                          # optional: OD-8's defaults
 //! workloads = 100
 //! seconds = 3600
+//! output_bytes = 26214400           # M6.5.1: capture capacity, default workloads x 262144
+//! proxy_upload_bytes = 8388608      # PROXY_ONLY only: default 8 x egress.max_upload_bytes
+//! proxy_download_bytes = 536870912  # PROXY_ONLY only: default 8 x egress.max_download_bytes
 //!
 //! [executables]                     # the image's manifest: path -> SHA-256
 //! "/usr/bin/git" = "<64 hex>"
@@ -45,7 +48,7 @@
 
 use toml::de::{DeTable, DeValue};
 
-use super::{EgressConfig, SandboxConfig, WorkloadBudget, WorkspaceSetting};
+use super::{EgressConfig, RunResources, SandboxConfig, WorkloadBudget, WorkspaceSetting};
 use dwk_proto::brokerp::sandbox::{NetworkTopology, WorkspaceQuota};
 
 /// The largest file read.
@@ -69,7 +72,13 @@ const EGRESS: &[&str] = &[
     "max_upload_bytes",
     "max_download_bytes",
 ];
-const BUDGET: &[&str] = &["workloads", "seconds"];
+const BUDGET: &[&str] = &[
+    "workloads",
+    "seconds",
+    "output_bytes",
+    "proxy_upload_bytes",
+    "proxy_download_bytes",
+];
 const WORKSPACE: &[&str] = &["quota_bytes", "unverified_evidence"];
 
 type Value<'t> = toml::Spanned<DeValue<'t>>;
@@ -228,6 +237,7 @@ pub fn parse(text: &str) -> Result<SandboxConfig, String> {
         }
     };
     let mut budget = WorkloadBudget::default();
+    let mut resources = RunResources::default();
     if let Some(table) = table(document, "budget")? {
         reject_unknown(table, BUDGET, "budget.")?;
         if let Some(workloads) = integer(table, "workloads", "budget.")? {
@@ -236,6 +246,11 @@ pub fn parse(text: &str) -> Result<SandboxConfig, String> {
         if let Some(seconds) = integer(table, "seconds", "budget.")? {
             budget.seconds = seconds;
         }
+        // M6.5.1: each run's capture capacity and PROXY_ONLY allowances, in
+        // bytes; stated or derived, never unlimited.
+        resources.output_bytes = integer(table, "output_bytes", "budget.")?;
+        resources.proxy_upload_bytes = integer(table, "proxy_upload_bytes", "budget.")?;
+        resources.proxy_download_bytes = integer(table, "proxy_download_bytes", "budget.")?;
     }
     let mut manifest: Vec<(&str, &str)> = Vec::new();
     if let Some(table) = table(document, "executables")? {
@@ -247,7 +262,10 @@ pub fn parse(text: &str) -> Result<SandboxConfig, String> {
             manifest.push((path, sha256.as_ref()));
         }
     }
-    config.with_workloads(&manifest, budget).map_err(refused)
+    config
+        .with_workloads(&manifest, budget)
+        .and_then(|config| config.with_run_resources(resources))
+        .map_err(refused)
 }
 
 /// Read and parse the operator's file at `path`: owned by root or

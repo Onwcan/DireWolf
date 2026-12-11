@@ -2627,6 +2627,7 @@ exempt_paths = [
     # M6.5's route tests: one approves a launch to show that a refusal for
     # its budget spends no approval.
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
+    "crates/dwkd-authority/src/state/budget_resource_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -2675,6 +2676,7 @@ exempt_paths = [
     # M6.5's route tests: one approves a launch to show that a refusal for
     # its budget spends no approval.
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
+    "crates/dwkd-authority/src/state/budget_resource_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = ['^(?!\s*(//|#)).*\bserve_approver\b']
@@ -2704,6 +2706,7 @@ exempt_paths = [
     # M6.5's route tests: one approves a launch to show that a refusal for
     # its budget spends no approval.
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
+    "crates/dwkd-authority/src/state/budget_resource_tests.rs",
     # M6.3.2: the worker's stop tests, which show an approver's request
     # taken after the stop is refused unbegun.
     "crates/dwkd-authority/src/server/stop_tests.rs",
@@ -3006,8 +3009,10 @@ exempt_paths = [
     # Schema 18's tables and their triggers, which recompute a parent's
     # counts and add a spend to its line.
     "crates/dwkd-authority/src/state/schema.rs",
-    # The raw writes the tables must refuse, made by M6.5's route tests.
+    # The raw writes the tables must refuse, made by M6.5's route tests and
+    # M6.5.1's resource tests.
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
+    "crates/dwkd-authority/src/state/budget_resource_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -3028,9 +3033,11 @@ paths = ["crates", "runtime/src"]
 exempt_paths = [
     # The hierarchy's entry points and their refusals, each `#[cfg(test)]`.
     "crates/dwkd-authority/src/state/budget.rs",
-    # M6.5's route tests and crash children, and the net.http ceiling test.
+    # M6.5's route tests and crash children, the net.http ceiling test, and
+    # M6.5.1's resource tests.
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
     "crates/dwkd-authority/src/state/net_http/tests.rs",
+    "crates/dwkd-authority/src/state/budget_resource_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -3056,21 +3063,59 @@ exempt_paths = [
     # The two consumers: a hop's intent and a workload's intent.
     "crates/dwkd-authority/src/state/net_http/ledger.rs",
     "crates/dwkd-authority/src/state/workload.rs",
-    # M6.5's route tests, which ask whether a charge fits.
+    # M6.5.1: the third, a PROXY_ONLY environment's preparation intent.
+    "crates/dwkd-authority/src/state/environment.rs",
+    # M6.5's route tests and M6.5.1's resource tests, which ask whether a
+    # charge fits.
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
+    "crates/dwkd-authority/src/state/budget_resource_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
-    '^(?!\s*(//|#)).*\bbudget::(allocate_root|root_allocation|charge|fits|net_hop_charge|workload_charge)\b',
-    '^(?!\s*(//|#)).*\bbudget::\{[^}]*\b(allocate_root|root_allocation|charge|fits|net_hop_charge|workload_charge)\b',
+    '^(?!\s*(//|#)).*\bbudget::(allocate_root|root_allocation|charge|fits|net_hop_charge|workload_charge|proxy_allowance_charge)\b',
+    '^(?!\s*(//|#)).*\bbudget::\{[^}]*\b(allocate_root|root_allocation|charge|fits|net_hop_charge|workload_charge|proxy_allowance_charge)\b',
 ]
 reason = """
 M6.5 (ADR-0085, Proposed): a run's root is allocated once, by its admission,
-from the operator's configuration; a spend is charged by the two routes that
+from the operator's configuration; a spend is charged by the routes that
 have an intent to charge it with -- a `net.http` hop and a sandboxed
-workload -- in that intent's transaction. A third caller would be an
-allocation no admission made, or a charge (or a ceiling asked) with no
-intent behind it.
+workload, and (M6.5.1) a `PROXY_ONLY` environment's preparation -- in that
+intent's transaction. Another caller would be an allocation no admission
+made, or a charge (or a ceiling asked) with no intent behind it -- an
+allowance minted for an environment no preparation recorded.
+"""
+
+[[text_rules]]
+id = "TX084-only-the-preparation-records-an-environments-allowance"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The preparation, which records the allowance its proxy is delegated.
+    "crates/dwkd-authority/src/state/environment.rs",
+    # Schema 19's columns and the spend trigger that compares with them.
+    "crates/dwkd-authority/src/state/schema.rs",
+    # The ledger's start check, which reads them.
+    "crates/dwkd-authority/src/state/budget.rs",
+    # The tests that read them, and write the ones the store must refuse.
+    "crates/dwkd-authority/src/state/budget_route_tests.rs",
+    "crates/dwkd-authority/src/state/budget_resource_tests.rs",
+    "crates/dwkd-authority/tests/sandbox_lifecycle.rs",
+    # The older stores the ownership, approval-registry and standing-grant
+    # tests build, which drop the columns no such store had.
+    "crates/dwkd-authority/tests/state_ownership.rs",
+    "crates/dwkd-authority/src/state/approval_route_tests.rs",
+    "crates/dwkd-authority/src/state/grant_route_tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\begress_(upload|download)_bytes\b',
+]
+reason = """
+M6.5.1 (ADR-0085, Proposed): a `PROXY_ONLY` environment's upload and
+download allowance is recorded once, by its preparation, with the charge
+that pays for it -- and the database accepts that charge only at exactly
+the allowance the record holds. Written or read anywhere else, an
+allowance could be widened past what was charged, or a broker grant made
+from a record no charge backs.
 """
 
 # ===========================================================================

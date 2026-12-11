@@ -14,7 +14,7 @@ the mutation table:
   registry's and the route tests', the runtime's door, the identities, the
   crash table -- and each suite is its tests.
 * **The bounds are constants**, the approver protocol still version 1, the
-  store at schema 17 (18 since M6.5's budget ledger).
+  store at schema 17 (18 since M6.5's budget ledger, 19 since M6.5.1).
 * **The record is accepted and nothing else moved.** ADR-0084 accepted, each
   of OD-1 to OD-12 recorded, indexed and counted; its digest the one line
   added to the accepted manifest, the 72 before it unchanged.
@@ -262,12 +262,12 @@ def test_the_crash_matrix_is_the_rust_table() -> None:
         ("GrantBeforeFence", "P"),
     ):
         assert letters[point] == letter, point
-    assert dw.GRANT_CRASH_SCHEMA == 18
-    assert "const GRANT_SCHEMA: i64 = 18;" in route
+    assert dw.GRANT_CRASH_SCHEMA == 19
+    assert "const GRANT_SCHEMA: i64 = 19;" in route
     for case in dw.GRANT_CRASH_CASES:
         expected = dw.grant_crash_expected(case)
         assert expected["suite"] == "authority-standing-grant-crash"
-        assert expected["version"] in (16, 18)
+        assert expected["version"] in (16, 19)
 
 
 # --- the separation scan -------------------------------------------------------
@@ -360,7 +360,8 @@ def test_the_bounds_are_constants_and_the_protocol_is_still_version_one() -> Non
     ):
         assert grants.count(constant) == 1, constant
     schema = _read(STATE / "schema.rs")
-    assert "pub(super) const CURRENT_VERSION: i64 = 18;" in schema
+    # M6.5.1 moved the store to 19; this record's schema is unchanged.
+    assert "pub(super) const CURRENT_VERSION: i64 = 19;" in schema
     assert "not_after_ms - created_ms <= 7776000000" in schema
     assert "CHECK (assurance = 'A2')" in schema
     protocol = _read(REPO_ROOT / "crates" / "dwk-proto" / "src" / "approverp.rs")

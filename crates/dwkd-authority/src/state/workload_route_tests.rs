@@ -250,6 +250,14 @@ struct Fake {
     during_prepare: Mutex<Option<Meanwhile>>,
     /// Every start's egress authorisation, in order (F-17).
     egresses: Mutex<Vec<(InvocationId, Option<WorkloadEgress>)>>,
+    /// Every preparation's egress grant, in order (M6.5.1): what each
+    /// environment's proxy was delegated.
+    grants: Mutex<
+        Vec<(
+            EnvironmentId,
+            Option<dwk_proto::brokerp::egress::EgressGrant>,
+        )>,
+    >,
 }
 
 /// One destruction the fake was ordered to perform (M5d.6).
@@ -451,6 +459,10 @@ impl EffectBroker for Fake {
             }
             Operation::EnvironmentPrepare { spec, .. } => {
                 self.record("environment.prepare", invocation, (None, None));
+                self.grants
+                    .lock()
+                    .unwrap()
+                    .push((spec.environment_id.clone(), spec.egress.clone()));
                 if let Some(error) = self.prepare_errors.lock().unwrap().pop_front() {
                     return Err(error);
                 }
@@ -2050,6 +2062,13 @@ mod grant;
 /// children.
 #[path = "budget_route_tests.rs"]
 mod budget;
+
+/// M6.5.1 (ADR-0085, Proposed): the ledger's new dimensions through the
+/// real routes -- a workload's capture capacity at its policy-narrowed
+/// bound, a `PROXY_ONLY` environment's allowance at its preparation --
+/// schema 19's migration and its checks, the races and the crash children.
+#[path = "budget_resource_tests.rs"]
+mod budget_resources;
 
 /// M6.3.2 (ADR-0083, ADR-0052 §8): a launch still running when the server
 /// stops in order is dropped by the worker -- never waited for, never

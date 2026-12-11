@@ -51,7 +51,7 @@ use rusqlite::Connection;
 pub(super) const APPLICATION_ID: i64 = 0x4457_4B44;
 
 /// The schema version this build creates and understands.
-pub(super) const CURRENT_VERSION: i64 = 18;
+pub(super) const CURRENT_VERSION: i64 = 19;
 
 /// Schema version 1, the first. Static text: nothing in it is assembled from a
 /// value, and every value the authority stores is bound as a parameter.
@@ -2384,6 +2384,208 @@ BEGIN
 END;
 ";
 
+/// Schema version 19 (M6.5.1, ADR-0085, Proposed): the ledger's three new
+/// dimensions -- a workload's authorised capture capacity and a
+/// `PROXY_ONLY` environment's upload and download allowances -- and the
+/// environment's preparation as a spend's source.
+///
+/// * **The environment records its allowance.** A `PROXY_ONLY` environment
+///   inserted from now on holds the upload and download allowance its proxy
+///   is delegated, immutable; a `NO_NETWORK` one holds none. An environment
+///   of an older store keeps `NULL`: no allowance is invented for it.
+/// * **A node records its contract.** `contract` is the ledger's contract a
+///   node was allocated under: `18` for every node an older store held,
+///   `19` for every node allocated from now on (a trigger refuses any
+///   other), and never changed.
+/// * **Eight dimensions.** `budget_line` and `budget_spend` are rebuilt --
+///   their `CHECK`s name the dimensions and the sources -- by copying every
+///   row out, recreating both tables, copying every row back before any
+///   trigger exists, then recreating the triggers: no row, count or
+///   allocation changes. Every node an older store held gets a line of each
+///   new dimension allocated **zero**: no admitted run is given capacity it
+///   was never allocated, and no historical capture or proxy use is
+///   reconstructed.
+/// * **A spend's environment.** A `PROXY_ENVIRONMENT` spend names the
+///   environment it was charged for (`environment_id`, a foreign key) and
+///   no invocation; every other spend names its invocation and no
+///   environment. One spend per intent, hop and dimension, or per
+///   environment and dimension.
+/// * **A spend at its bound.** A spend is accepted only on its effect's
+///   open intent of its node's run, at exactly the bound that intent's
+///   record holds: a workload's launch `1`, its `wall_clock_s`, its
+///   `2 * stream_limit`; a hop's request `1`, its `charge_out`, its
+///   `charge_in`; a `PREPARING` `PROXY_ONLY` environment's two allowances.
+///   An intent's existence does not admit an arbitrary amount.
+pub(super) const SCHEMA_V19: &str = r"
+ALTER TABLE environment ADD COLUMN egress_upload_bytes INTEGER
+    CHECK (egress_upload_bytes IS NULL
+           OR (network = 'PROXY_ONLY' AND egress_upload_bytes BETWEEN 1 AND 17179869184));
+ALTER TABLE environment ADD COLUMN egress_download_bytes INTEGER
+    CHECK (egress_download_bytes IS NULL
+           OR (network = 'PROXY_ONLY' AND egress_download_bytes BETWEEN 1 AND 17179869184));
+CREATE TRIGGER environment_allowance_recorded BEFORE INSERT ON environment
+WHEN (NEW.network = 'PROXY_ONLY') != (NEW.egress_upload_bytes IS NOT NULL)
+  OR (NEW.network = 'PROXY_ONLY') != (NEW.egress_download_bytes IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'a PROXY_ONLY environment records the allowance its proxy is delegated, and no other does'); END;
+CREATE TRIGGER environment_allowance_fixed BEFORE UPDATE OF egress_upload_bytes,
+    egress_download_bytes ON environment
+BEGIN SELECT RAISE(ABORT, 'an environment''s delegated allowance is fixed'); END;
+
+ALTER TABLE budget_node ADD COLUMN contract INTEGER NOT NULL DEFAULT 18
+    CHECK (contract IN (18, 19));
+CREATE TRIGGER budget_node_contract BEFORE INSERT ON budget_node
+WHEN NEW.contract != 19
+BEGIN SELECT RAISE(ABORT, 'a budget is allocated under this build''s contract'); END;
+CREATE TRIGGER budget_node_contract_fixed BEFORE UPDATE OF contract ON budget_node
+BEGIN SELECT RAISE(ABORT, 'a budget''s contract is fixed'); END;
+
+CREATE TEMP TABLE budget_line_18 AS
+    SELECT node_id, dimension, allocated, spent, delegated, consumed FROM budget_line;
+CREATE TEMP TABLE budget_spend_18 AS
+    SELECT node_id, dimension, source, invocation_id, hop, amount, spent_ms FROM budget_spend;
+DROP TABLE budget_spend;
+DROP TABLE budget_line;
+
+CREATE TABLE budget_line (
+    node_id    TEXT    NOT NULL REFERENCES budget_node(node_id) ON DELETE RESTRICT,
+    dimension  TEXT    NOT NULL CHECK (dimension IN ('net_requests', 'net_bytes_out',
+                                                     'net_bytes_in', 'workload_launches',
+                                                     'workload_seconds', 'process_output_bytes',
+                                                     'proxy_bytes_out', 'proxy_bytes_in')),
+    allocated  INTEGER NOT NULL CHECK (allocated BETWEEN 0 AND 4611686018427387903),
+    spent      INTEGER NOT NULL CHECK (spent BETWEEN 0 AND allocated),
+    delegated  INTEGER NOT NULL CHECK (delegated BETWEEN 0 AND allocated - spent),
+    consumed   INTEGER NOT NULL CHECK (consumed BETWEEN 0 AND allocated - spent - delegated),
+    PRIMARY KEY (node_id, dimension)
+) STRICT;
+INSERT INTO budget_line (node_id, dimension, allocated, spent, delegated, consumed)
+    SELECT node_id, dimension, allocated, spent, delegated, consumed FROM temp.budget_line_18;
+INSERT INTO budget_line (node_id, dimension, allocated, spent, delegated, consumed)
+    SELECT n.node_id, d.dimension, 0, 0, 0, 0 FROM budget_node n
+    CROSS JOIN (SELECT 'process_output_bytes' AS dimension UNION ALL SELECT 'proxy_bytes_out'
+                UNION ALL SELECT 'proxy_bytes_in') d;
+
+CREATE TABLE budget_spend (
+    node_id         TEXT    NOT NULL,
+    dimension       TEXT    NOT NULL,
+    source          TEXT    NOT NULL CHECK (source IN ('NET_HOP', 'WORKLOAD',
+                                                       'PROXY_ENVIRONMENT')),
+    invocation_id   TEXT    CHECK (invocation_id IS NULL
+                                   OR length(invocation_id) BETWEEN 1 AND 64),
+    hop             INTEGER NOT NULL,
+    environment_id  TEXT    REFERENCES environment(environment_id) ON DELETE RESTRICT,
+    amount          INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 4611686018427387903),
+    spent_ms        INTEGER NOT NULL CHECK (spent_ms >= 0),
+    FOREIGN KEY (node_id, dimension) REFERENCES budget_line(node_id, dimension)
+        ON DELETE RESTRICT,
+    CHECK ((source = 'PROXY_ENVIRONMENT') = (environment_id IS NOT NULL)),
+    CHECK ((source = 'PROXY_ENVIRONMENT') = (invocation_id IS NULL)),
+    CHECK ((source = 'NET_HOP' AND hop BETWEEN 1 AND 6
+            AND dimension IN ('net_requests', 'net_bytes_out', 'net_bytes_in'))
+           OR (source = 'WORKLOAD' AND hop = 0
+               AND dimension IN ('workload_launches', 'workload_seconds',
+                                 'process_output_bytes'))
+           OR (source = 'PROXY_ENVIRONMENT' AND hop = 0
+               AND dimension IN ('proxy_bytes_out', 'proxy_bytes_in')))
+) STRICT;
+INSERT INTO budget_spend (node_id, dimension, source, invocation_id, hop, environment_id,
+                          amount, spent_ms)
+    SELECT node_id, dimension, source, invocation_id, hop, NULL, amount, spent_ms
+    FROM temp.budget_spend_18;
+DROP TABLE temp.budget_spend_18;
+DROP TABLE temp.budget_line_18;
+
+CREATE TRIGGER budget_line_no_delete BEFORE DELETE ON budget_line
+BEGIN SELECT RAISE(ABORT, 'a budget line is never deleted'); END;
+-- schema 19
+CREATE TRIGGER budget_line_fixed BEFORE UPDATE OF node_id, dimension, allocated ON budget_line
+BEGIN SELECT RAISE(ABORT, 'a budget''s allocation is immutable'); END;
+-- schema 19
+CREATE TRIGGER budget_line_opens_empty BEFORE INSERT ON budget_line
+WHEN NEW.spent != 0 OR NEW.delegated != 0 OR NEW.consumed != 0
+  OR NOT EXISTS (SELECT 1 FROM budget_node n WHERE n.node_id = NEW.node_id AND n.state = 'OPEN'
+                 AND NOT EXISTS (SELECT 1 FROM budget_spend s WHERE s.node_id = n.node_id)
+                 AND NOT EXISTS (SELECT 1 FROM budget_node c WHERE c.parent_id = n.node_id)
+                 AND (n.parent_id IS NULL
+                      OR EXISTS (SELECT 1 FROM budget_line pl WHERE pl.node_id = n.parent_id
+                                 AND pl.dimension = NEW.dimension)))
+BEGIN SELECT RAISE(ABORT, 'a budget line opens empty, with its node, of its parent''s dimensions'); END;
+-- schema 19
+CREATE TRIGGER budget_line_reserved AFTER INSERT ON budget_line
+WHEN (SELECT parent_id FROM budget_node WHERE node_id = NEW.node_id) IS NOT NULL
+BEGIN
+  UPDATE budget_line SET delegated = (
+      SELECT coalesce(sum(c.allocated), 0) FROM budget_line c
+      JOIN budget_node n ON n.node_id = c.node_id
+      WHERE n.parent_id = budget_line.node_id AND n.state = 'OPEN'
+      AND c.dimension = budget_line.dimension)
+  WHERE node_id = (SELECT parent_id FROM budget_node WHERE node_id = NEW.node_id)
+  AND dimension = NEW.dimension;
+END;
+-- schema 19
+CREATE TRIGGER budget_line_counts_are_its_records BEFORE UPDATE OF spent, delegated, consumed
+ON budget_line
+WHEN (SELECT state FROM budget_node WHERE node_id = NEW.node_id) != 'OPEN'
+  OR NEW.spent != (SELECT coalesce(sum(s.amount), 0) FROM budget_spend s
+                   WHERE s.node_id = NEW.node_id AND s.dimension = NEW.dimension)
+  OR NEW.delegated != (SELECT coalesce(sum(c.allocated), 0) FROM budget_line c
+                       JOIN budget_node n ON n.node_id = c.node_id
+                       WHERE n.parent_id = NEW.node_id AND n.state = 'OPEN'
+                       AND c.dimension = NEW.dimension)
+  OR NEW.consumed != (SELECT coalesce(sum(c.spent + c.consumed), 0) FROM budget_line c
+                      JOIN budget_node n ON n.node_id = c.node_id
+                      WHERE n.parent_id = NEW.node_id AND n.state = 'SETTLED'
+                      AND c.dimension = NEW.dimension)
+BEGIN SELECT RAISE(ABORT, 'a budget line''s counts are its records'); END;
+-- schema 19
+
+CREATE UNIQUE INDEX budget_spend_once_per_intent
+    ON budget_spend(source, invocation_id, hop, dimension) WHERE invocation_id IS NOT NULL;
+CREATE UNIQUE INDEX budget_spend_once_per_environment
+    ON budget_spend(environment_id, dimension) WHERE environment_id IS NOT NULL;
+CREATE INDEX budget_spend_by_line ON budget_spend(node_id, dimension);
+CREATE TRIGGER budget_spend_no_update BEFORE UPDATE ON budget_spend
+BEGIN SELECT RAISE(ABORT, 'a budget spend is immutable'); END;
+-- schema 19
+CREATE TRIGGER budget_spend_no_delete BEFORE DELETE ON budget_spend
+BEGIN SELECT RAISE(ABORT, 'a budget spend is never deleted'); END;
+-- schema 19
+CREATE TRIGGER budget_spend_on_its_intent BEFORE INSERT ON budget_spend
+WHEN NOT EXISTS (SELECT 1 FROM budget_node n JOIN run r ON r.run_id = n.run_id
+                 WHERE n.node_id = NEW.node_id AND n.state = 'OPEN' AND r.state = 'ACTIVE')
+  OR (NEW.source = 'WORKLOAD'
+      AND NOT EXISTS (SELECT 1 FROM workload w JOIN budget_node n ON n.node_id = NEW.node_id
+                      WHERE w.invocation_id = NEW.invocation_id AND w.run_id = n.run_id
+                      AND w.state = 'LAUNCHING'
+                      AND NEW.amount = CASE NEW.dimension
+                          WHEN 'workload_launches' THEN 1
+                          WHEN 'workload_seconds' THEN w.wall_clock_s
+                          WHEN 'process_output_bytes' THEN 2 * w.stream_limit END))
+  OR (NEW.source = 'NET_HOP'
+      AND NOT EXISTS (SELECT 1 FROM net_hop h JOIN budget_node n ON n.node_id = NEW.node_id
+                      WHERE h.invocation_id = NEW.invocation_id AND h.hop = NEW.hop
+                      AND h.run_id = n.run_id AND h.state = 'INTENT'
+                      AND NEW.amount = CASE NEW.dimension
+                          WHEN 'net_requests' THEN 1
+                          WHEN 'net_bytes_out' THEN h.charge_out
+                          WHEN 'net_bytes_in' THEN h.charge_in END))
+  OR (NEW.source = 'PROXY_ENVIRONMENT'
+      AND NOT EXISTS (SELECT 1 FROM environment e JOIN budget_node n ON n.node_id = NEW.node_id
+                      WHERE e.environment_id = NEW.environment_id AND e.run_id = n.run_id
+                      AND e.state = 'PREPARING' AND e.network = 'PROXY_ONLY'
+                      AND NEW.amount = CASE NEW.dimension
+                          WHEN 'proxy_bytes_out' THEN e.egress_upload_bytes
+                          WHEN 'proxy_bytes_in' THEN e.egress_download_bytes END))
+BEGIN SELECT RAISE(ABORT, 'a budget spend is charged to an open budget of an active run, on its open intent, at its bound'); END;
+-- schema 19
+CREATE TRIGGER budget_spend_counts AFTER INSERT ON budget_spend
+BEGIN
+  UPDATE budget_line SET spent = spent + NEW.amount
+  WHERE node_id = NEW.node_id AND dimension = NEW.dimension;
+END;
+-- schema 19
+";
+
 /// One step from a version to the next.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Migration {
@@ -2466,6 +2668,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         to: 18,
         sql: SCHEMA_V18,
+    },
+    Migration {
+        to: 19,
+        sql: SCHEMA_V19,
     },
 ];
 
@@ -2622,8 +2828,8 @@ mod tests {
     use super::{
         APPLICATION_ID, CURRENT_VERSION, MIGRATIONS, Migration, SCHEMA_V1, SCHEMA_V2, SCHEMA_V3,
         SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
-        SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, Shape,
-        ShapeError, decide, migrate, verify_exact,
+        SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18,
+        SCHEMA_V19, Shape, ShapeError, decide, migrate, verify_exact,
     };
     use rusqlite::Connection;
 
@@ -2700,6 +2906,7 @@ mod tests {
         assert!(conn.execute_batch(SCHEMA_V16).is_ok());
         assert!(conn.execute_batch(SCHEMA_V17).is_ok());
         assert!(conn.execute_batch(SCHEMA_V18).is_ok());
+        assert!(conn.execute_batch(SCHEMA_V19).is_ok());
         assert!(
             conn.execute_batch("DROP TRIGGER run_never_resurrects")
                 .is_ok()
@@ -2733,6 +2940,7 @@ mod tests {
         assert!(conn.execute_batch(SCHEMA_V16).is_ok());
         assert!(conn.execute_batch(SCHEMA_V17).is_ok());
         assert!(conn.execute_batch(SCHEMA_V18).is_ok());
+        assert!(conn.execute_batch(SCHEMA_V19).is_ok());
         assert!(
             conn.execute_batch("CREATE TABLE backdoor (x INTEGER)")
                 .is_ok()
@@ -4756,8 +4964,8 @@ mod tests {
         let sixteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 16).collect();
         assert_eq!(migrate(&tx, 0, &sixteen).ok(), Some(16));
         assert_eq!(migrate(&tx, 16, MIGRATIONS).ok(), Some(CURRENT_VERSION));
-        // Since M6.5 the ladder goes on to 18; what 17 added is as it was.
-        assert_eq!(CURRENT_VERSION, 18);
+        // Since M6.5.1 the ladder goes on to 19; what 17 added is as it was.
+        assert_eq!(CURRENT_VERSION, 19);
         let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
         assert_eq!(count("SELECT count(*) FROM standing_grant"), Some(0));
         assert_eq!(count("SELECT count(*) FROM standing_grant_use"), Some(0));
@@ -4785,7 +4993,9 @@ mod tests {
         };
         let seventeen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 17).collect();
         assert_eq!(migrate(&tx, 0, &seventeen).ok(), Some(17));
-        assert_eq!(migrate(&tx, 17, MIGRATIONS).ok(), Some(18));
+        assert_eq!(migrate(&tx, 17, MIGRATIONS).ok(), Some(CURRENT_VERSION));
+        // Since M6.5.1 the ladder goes on to 19, which allocates nothing either.
+        assert_eq!(CURRENT_VERSION, 19);
         let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
         for (table, sql) in [
             ("budget_node", "SELECT count(*) FROM budget_node"),
@@ -4803,5 +5013,97 @@ mod tests {
             "schema 17's objects are kept"
         );
         assert_eq!(verify_exact(&tx).ok(), Some(Ok(())));
+    }
+
+    /// M6.5.1 (ADR-0085, Proposed): a version-18 store migrates to 19 --
+    /// the environment gains its allowance, a node its contract, a line and
+    /// a spend their new dimensions and source -- with every object of 18
+    /// rebuilt to its definition and nothing allocated; and a store that
+    /// cannot be migrated is left exactly as it was.
+    #[test]
+    fn version_19_migrates_a_version_18_store_and_allocates_nothing() {
+        let Ok(conn) = Connection::open_in_memory() else {
+            unreachable!("in-memory SQLite")
+        };
+        let Ok(tx) = conn.unchecked_transaction() else {
+            unreachable!("a transaction")
+        };
+        let eighteen: Vec<Migration> = MIGRATIONS.iter().copied().filter(|m| m.to <= 18).collect();
+        assert_eq!(migrate(&tx, 0, &eighteen).ok(), Some(18));
+        assert_eq!(migrate(&tx, 18, MIGRATIONS).ok(), Some(19));
+        let count = |sql: &str| tx.query_row(sql, [], |row| row.get::<_, i64>(0)).ok();
+        for (table, sql) in [
+            ("budget_node", "SELECT count(*) FROM budget_node"),
+            ("budget_line", "SELECT count(*) FROM budget_line"),
+            ("budget_spend", "SELECT count(*) FROM budget_spend"),
+        ] {
+            assert_eq!(count(sql), Some(0), "{table} allocates nothing");
+        }
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM pragma_table_info('environment') WHERE name IN \
+                 ('egress_upload_bytes', 'egress_download_bytes')"
+            ),
+            Some(2)
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM pragma_table_info('budget_node') WHERE name = 'contract'"),
+            Some(1)
+        );
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN ('budget_line_counts_are_its_records', \
+                 'budget_spend_on_its_intent', 'budget_spend_once_per_environment', \
+                 'environment_allowance_recorded', 'budget_node_contract')"
+            ),
+            Some(5),
+            "every object of schema 19, schema 18's rebuilt ones with them"
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM sqlite_temp_schema"),
+            Some(0),
+            "the migration's copies are gone"
+        );
+        assert_eq!(verify_exact(&tx).ok(), Some(Ok(())));
+        drop(tx);
+        // A step past 19 that fails half way leaves 19 as it was.
+        let Ok(conn) = Connection::open_in_memory() else {
+            unreachable!("in-memory SQLite")
+        };
+        {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                unreachable!("a transaction")
+            };
+            assert_eq!(migrate(&tx, 0, &eighteen).ok(), Some(18));
+            assert!(tx.commit().is_ok());
+        }
+        {
+            let Ok(tx) = conn.unchecked_transaction() else {
+                unreachable!("a transaction")
+            };
+            let Some(nineteen) = MIGRATIONS.iter().copied().find(|m| m.to == 19) else {
+                unreachable!("schema 19 is a step")
+            };
+            let failing = [
+                nineteen,
+                Migration {
+                    to: 20,
+                    sql: "CREATE TABLE half (x INTEGER); SELECT no_such_function();",
+                },
+            ];
+            assert!(migrate(&tx, 18, &failing).is_err(), "the step must fail");
+        }
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap_or(-1);
+        assert_eq!(version, 18, "the version did not move");
+        let added = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('budget_node') WHERE name = 'contract'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok();
+        assert_eq!(added, Some(0), "nothing of version 19 remains");
     }
 }

@@ -1,8 +1,12 @@
 # M6 implementation plan: Approvals and budgets
 
-**Current state (2026-12-07).** M6.0 to M6.4 are complete; M6.5 is built
-locally on `3bf50ab` and not committed, its hosted evidence pending and
-ADR-0085 Proposed (§10). As of 2026-12-06: M6.0 to M6.4 are complete. M6.3 and M6.4
+**Current state (2026-12-10).** M6.0 to M6.4 are complete. M6.5 is
+committed as `82de598`, and its hosted evidence passed on CI #257 at
+`33b1be1` (33 of 33). M6.5.1 -- process-output capture capacity and
+`PROXY_ONLY` environment allowances in the same ledger -- is built locally on
+`33b1be1` and not committed; its hosted evidence is pending and ADR-0085,
+revised, is still Proposed (§10). *As of 2026-12-07:* M6.5 was built locally
+on `3bf50ab` and not committed. As of 2026-12-06: M6.0 to M6.4 are complete. M6.3 and M6.4
 are each closed by the sole maintainer's decision, with no independent
 review performed. M6.4 is committed as `ef82273` and hosted-verified by
 CI #245 at `07d3005`, 33 of 33; ADR-0084 is accepted. No standing grant can
@@ -380,6 +384,7 @@ fixture compiled into them alone.
 | Exit | the above; fan-out mints nothing |
 | Forbidden | a budget that grows on release |
 | As built (2026-12-07) | [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md) (Proposed), schema 18: one root per admitted run from configuration, charged by `net.http` and sandboxed workloads in their intents' transactions, a second ceiling beside each route's own; reservations and settlement in test builds only ([M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)) |
+| As built (M6.5.1, 2026-12-10) | ADR-0085 revised, still Proposed; schema 19: a workload's capture capacity (both streams at the final policy-narrowed bound) charged with its intent, and a `PROXY_ONLY` environment's whole delegated allowance charged with its preparation's intent before the broker is asked -- eight dimensions, never refunded; the start checks every required charge ([M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)) |
 
 ### M6.6 -- host execution under approval
 
@@ -438,7 +443,7 @@ and M6.4 and M6.6 gain their A2 exits.
 | M6.2 | the registry's concurrency and crash tests in `make test`; the burn's mutation review recorded; M6.2.1: `make approval-registry-crash-evidence` (real process termination) and `make approval-registry-separation` |
 | M6.3 | the three-identity approver suite in `authority boundary`, extended to every operation and refusal |
 | M6.4 | grant creation (test builds), use, expiry and revocation in `make test`; `make standing-grant-evidence` (with the DWKP refusal) and `make standing-grant-crash-evidence` in `authority boundary`; the grant identities in `approver-operations-evidence`; `make standing-grant-separation` in `release build` |
-| M6.5 | the ledger's property and concurrency tests in `make test` |
+| M6.5 | the ledger's property and concurrency tests in `make test`; `make budget-ledger-evidence` and `make budget-ledger-crash-evidence` in `authority boundary`; `make budget-ledger-separation` in `release build`; M6.5.1: the same tasks with their new cases, and the `ledger-*` cases in `sandbox-egress-evidence` |
 | M6.6 | `process-broker` evidence: every deny case; with M6.3b, one approved launch |
 | M6.7 | every M6 acceptance item named in a hosted log line; NOT EXERCISED cases listed, never counted |
 
@@ -461,8 +466,23 @@ and M6.4 and M6.6 gain their A2 exits.
 
 ## 10. Next engineering task
 
-**M6.5 -- hierarchical budgets -- is built locally (2026-12-07) and not
-committed.** It started once M6.4's closeout records were committed
+**M6.5.1 -- the ledger's process-output and `PROXY_ONLY` integrations -- is
+built locally (2026-12-10) on `33b1be1` and not committed.** Its record is
+ADR-0085, revised and still Proposed, and its report
+[M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md):
+a workload is charged the capture capacity both its streams were authorised
+at their final, policy-narrowed bound, with its intent; a `PROXY_ONLY`
+environment is charged the whole upload and download allowance its proxy is
+delegated, with its preparation's intent, before the broker is asked; store
+schema 19 adds the three dimensions without allocating any to an older run;
+the start checks that every effect carries its required charge. Its hosted
+evidence, the owner's decision on the revised ADR-0085 and M6.5's formal
+closeout are pending; M6.6 has not started.
+
+*Earlier (2026-12-07):* **M6.5 -- hierarchical budgets -- was built
+locally (2026-12-07) and not committed.** It is since committed as
+`82de598`; CI #252 failed only on new `serde_json` advisories, remediated by
+`c99c22e`; CI #257 at `33b1be1` passed 33 of 33. It started once M6.4's closeout records were committed
 (`9bf1710`, `3bf50ab`) and their CI passed (CI #246 and CI #247, 33 of 33
 each). Its record is
 [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md)
@@ -504,7 +524,8 @@ independent review performed ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)
 | M6.3.1 | complete |
 | M6.3.2 | complete |
 | M6.4 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0084 accepted |
-| M6.5 | built locally; not committed; hosted evidence pending; ADR-0085 Proposed |
+| M6.5 | committed (`82de598`); hosted evidence passed on CI #257 at `33b1be1`; ADR-0085 Proposed; formal closeout pending |
+| M6.5.1 | built locally; not committed; hosted evidence pending; ADR-0085 revised, Proposed |
 | M6.6 | not started |
 | M6.7 | not started |
 

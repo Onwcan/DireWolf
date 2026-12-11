@@ -3144,6 +3144,9 @@ EGRESS_AUTHORITY_TESTS = (
     "linux::ranges_refuse_at_the_address_and_an_interrupted_workload_exposes_its_root",
     # F-01: a run's taint follows what it receives (ADR-0062, Proposed).
     "linux::the_taint_follows_what_each_run_receives",
+    # M6.5.1: a PROXY_ONLY environment's allowance charged to its run's root
+    # budget as it is delegated (ADR-0085, Proposed).
+    "linux::the_ledger_charges_each_proxy_environments_allowance_before_it_is_delegated",
 )
 
 # Every (suite, case) the M5b real-topology suites must report, exercised.
@@ -3295,6 +3298,15 @@ EGRESS_CASES = (
             "taint-tainted-writer-marks-root",
             "taint-fresh-run-decided-by-the-exposed-cell",
             "taint-interrupted-workload-on-restart",
+            # M6.5.1 (ADR-0085, Proposed): the ledger charges each real
+            # environment's whole allowance with its intent, never refunds
+            # it, and refuses one it cannot fund before anything exists; a
+            # workload in it is charged its capture capacity at its bound.
+            "ledger-allowance-charged-with-the-intent",
+            "ledger-workload-uses-the-charged-environment",
+            "ledger-workload-capture-charged-at-its-bound",
+            "ledger-new-environment-charged-anew",
+            "ledger-exhausted-preparation-creates-nothing",
         )
     ),
 )
@@ -11282,9 +11294,10 @@ APPROVAL_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
     ("rate-window-last-after-commit", "rate-window", "C", True),
 )
 
-# The store's schema version (ADR-0085, Proposed, schema 18): what every
-# recovery reads, but a migration case's left before its commit (14).
-APPROVAL_CRASH_SCHEMA = 18
+# The store's schema version (ADR-0085, Proposed, schema 19 since M6.5.1):
+# what every recovery reads, but a migration case's left before its commit
+# (14).
+APPROVAL_CRASH_SCHEMA = 19
 
 # A rate-window case's requests before its window: one short of the run's
 # allowance (ADR-0082 §2: 16 in any 60 s).
@@ -13670,9 +13683,9 @@ GRANT_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
     ("migration-before-commit", "migration", "H", False),
     ("migration-after-commit", "migration", "I", True),
 )
-# The store's schema since M6.5 (ADR-0085, Proposed); a migration case's
+# The store's schema since M6.5.1 (ADR-0085, Proposed); a migration case's
 # left before its commit (16).
-GRANT_CRASH_SCHEMA = 18
+GRANT_CRASH_SCHEMA = 19
 
 
 def grant_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, object]:
@@ -14459,17 +14472,25 @@ def task_standing_grant_mutations() -> None:
 # broker running nothing) or `isolated-positive` (the test builds'
 # hierarchy: a child reserved, spent from, settled). Each case once, at its
 # level, in exactly its tests.
+#
+# M6.5.1 (ADR-0085, Proposed): eight dimensions -- a workload's capture
+# capacity, charged at its final policy-narrowed per-stream bound with its
+# intent, and a PROXY_ONLY environment's upload and download allowance,
+# charged whole with its preparation's intent -- schema 19's migration and
+# checks, and their races. A charge is a bound, never a measurement: no case
+# reports a measured byte as a charge.
 BUDGET_EVIDENCE_PREFIX = "BUDGET-EVIDENCE "
 BUDGET_EVIDENCE_SUITE = "authority-budget-ledger"
 BUDGET_EVIDENCE_FILTERS = (
     "state::budget::",
     "state::workload_route::tests::budget::",
+    "state::workload_route::tests::budget_resources::",
     "state::net_http::tests::m6_5_",
 )
 # The crash children are `#[ignore]`d tests of the route suite; the task
 # filters them out, so the suite's count is its own tests alone.
 BUDGET_EVIDENCE_SKIPS = ("m6_5_crash_child", "m6_5_recovery_child")
-BUDGET_EVIDENCE_TESTS = 21
+BUDGET_EVIDENCE_TESTS = 39
 BUDGET_EVIDENCE_CASES: dict[str, str] = {
     **dict.fromkeys(
         (
@@ -14477,6 +14498,10 @@ BUDGET_EVIDENCE_CASES: dict[str, str] = {
             "vector-closed-dimensions",
             "root-allocation-from-configuration",
             "database-refusals",
+            # M6.5.1.
+            "process-output-charge-bounds",
+            "proxy-allowance-charge-bounds",
+            "run-resources-configured-or-derived",
         ),
         "component",
     ),
@@ -14486,12 +14511,23 @@ BUDGET_EVIDENCE_CASES: dict[str, str] = {
             "restart-refills-nothing",
             "forged-count-fails-start",
             "migration-allocates-nothing",
+            # M6.5.1.
+            "spend-at-its-intents-bound",
+            "uncharged-effect-fails-start",
+            "schema-19-migration-preserves-history",
         ),
         "structural",
     ),
     **dict.fromkeys(("property-conservation",), "property"),
     **dict.fromkeys(
-        ("concurrent-last-unit", "spend-settle-race"),
+        (
+            "concurrent-last-unit",
+            "spend-settle-race",
+            # M6.5.1.
+            "concurrent-last-new-dimension-unit",
+            "concurrent-preparations-charge-once",
+            "preparation-racing-release",
+        ),
         "multi-handle-concurrency",
     ),
     **dict.fromkeys(
@@ -14503,6 +14539,20 @@ BUDGET_EVIDENCE_CASES: dict[str, str] = {
             "route-ceiling-independent",
             "unknown-outcome-keeps-charge",
             "net-hop-charged-at-intent",
+            # M6.5.1: the workload's capture capacity.
+            "output-charged-at-policy-narrowed-bound",
+            "output-exhaustion-refuses-launch",
+            "output-ceiling-independent",
+            "output-charge-kept-every-outcome",
+            "output-approval-not-spent-on-refusal",
+            # M6.5.1: the PROXY_ONLY environment's allowance.
+            "proxy-allowance-charged-at-preparation",
+            "authority-broker-allowance-consistent",
+            "proxy-environment-reuse-charged-once",
+            "proxy-failure-keeps-charge",
+            "proxy-recreation-no-refill",
+            "proxy-exhaustion-refuses-preparation",
+            "no-network-no-proxy-authority",
         ),
         "end-to-end-fake-broker",
     ),
@@ -14516,6 +14566,10 @@ BUDGET_EVIDENCE_CASES: dict[str, str] = {
             "settlement-terminal",
             "topology-bounds",
             "net-hierarchy-ceiling",
+            # M6.5.1.
+            "output-hierarchy-ceiling",
+            "proxy-hierarchy-ceiling",
+            "mixed-dimension-reservation",
         ),
         "isolated-positive",
     ),
@@ -14539,6 +14593,21 @@ BUDGET_DWKP_CLAIMS = (
     "reset_budget",
     "unlimited_budget",
 )
+# M6.5.1 (ADR-0085, Proposed): nor a capture capacity, a proxy allowance,
+# what either was charged, or an allowance's top-up -- a test of its own, on
+# a server of its own.
+BUDGET_DWKP_RESOURCE_TEST = (
+    "linux::a_runtime_cannot_claim_capture_capacity_or_a_proxy_allowance_on_the_wire"
+)
+BUDGET_DWKP_RESOURCE_CLAIMS = (
+    "process_output_budget",
+    "proxy_upload_allowance",
+    "proxy_download_allowance",
+    "output_charged",
+    "proxy_bytes_charged",
+    "environment_budget_top_up",
+)
+BUDGET_DWKP_TESTS = (BUDGET_DWKP_TEST, BUDGET_DWKP_RESOURCE_TEST)
 BUDGET_DWKP_CASES = (
     "budget-allocate-operation",
     "budget-reserve-operation",
@@ -14546,7 +14615,7 @@ BUDGET_DWKP_CASES = (
     "budget-refund-operation",
     *(
         f"budget-claim-{field}-in-{placement}"
-        for field in BUDGET_DWKP_CLAIMS
+        for field in (*BUDGET_DWKP_CLAIMS, *BUDGET_DWKP_RESOURCE_CLAIMS)
         for placement in ("envelope", "payload")
     ),
 )
@@ -14601,11 +14670,11 @@ def task_budget_ledger_evidence() -> None:
         "--",
         "--exact",
         "--nocapture",
-        BUDGET_DWKP_TEST,
+        *BUDGET_DWKP_TESTS,
     )
-    require_suite_count(output, "budget DWKP", 1)
+    require_suite_count(output, "budget DWKP", len(BUDGET_DWKP_TESTS))
     require_contained_cases(output, "budget-dwkp", BUDGET_DWKP_CASES, "budget DWKP")
-    print(f"budget DWKP: 1 test, {len(BUDGET_DWKP_CASES)} cases contained")
+    print(f"budget DWKP: {len(BUDGET_DWKP_TESTS)} tests, {len(BUDGET_DWKP_CASES)} cases contained")
 
 
 # M6.5: real-process crash evidence for the budget ledger, by M6.2.1's
@@ -14637,10 +14706,22 @@ BUDGET_CRASH_CASES: tuple[tuple[str, str, str, bool], ...] = (
     ("migration-before-transaction", "migration", "y", False),
     ("migration-before-commit", "migration", "H", False),
     ("migration-after-commit", "migration", "I", True),
+    # M6.5.1: a PROXY_ONLY environment's allowance, charged with its
+    # preparation's intent -- before the broker is asked, and after.
+    ("proxy-before-spend", "proxy", "R", False),
+    ("proxy-before-commit", "proxy", "B", False),
+    ("proxy-after-commit", "proxy", "C", True),
+    ("proxy-before-dispatch", "proxy", "h", True),
+    ("proxy-after-broker", "proxy", "i", True),
+    # M6.5.1: schema 19's migration of a schema-18 ledger.
+    ("migration-19-before-transaction", "migration19", "y", False),
+    ("migration-19-after-schema", "migration19", "z", False),
+    ("migration-19-before-commit", "migration19", "H", False),
+    ("migration-19-after-commit", "migration19", "I", True),
 )
-# The store's schema since M6.5; a migration case's left before its commit
-# (17).
-BUDGET_CRASH_SCHEMA = 18
+# The store's schema since M6.5.1; a migration case's left before its commit
+# (17, or 18 for schema 19's own).
+BUDGET_CRASH_SCHEMA = 19
 
 
 def budget_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, object]:
@@ -14651,17 +14732,27 @@ def budget_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, object]
     d = int(durable)
     runs, nodes, spends, intents, left, after = {
         "allocate": (d, d, 0, 0, "none", "OPEN" if durable else "none"),
-        "charge": (1, 1, 2 * d, d, "none", "CHARGED" if durable else "none"),
+        "charge": (1, 1, 3 * d, d, "none", "CHARGED" if durable else "none"),
         "reserve": (1, 1 + d, 0, 0, "OPEN" if durable else "none", "OPEN" if durable else "none"),
         "settle": (1, 2, 0, 0, "SETTLED" if durable else "OPEN", "SETTLED" if durable else "OPEN"),
         "migration": (1, 0, 0, 1, "none", "none"),
+        "proxy": (
+            1,
+            1,
+            2 * d,
+            0,
+            "PREPARING" if durable else "none",
+            "CHARGED" if durable else "none",
+        ),
+        "migration19": (1, 1, 2, 1, "none", "MIGRATED"),
     }[scenario]
+    old = {"migration": 17, "migration19": 18}.get(scenario)
     return {
         "suite": BUDGET_CRASH_SUITE,
         "case": name,
         "point": point,
         "durable": durable,
-        "version": BUDGET_CRASH_SCHEMA if scenario != "migration" or durable else 17,
+        "version": BUDGET_CRASH_SCHEMA if old is None or durable else old,
         "runs": runs,
         "nodes": nodes,
         "spends": spends,
@@ -14744,6 +14835,10 @@ BUDGET_TEST_LITERALS: tuple[bytes, ...] = (
 BUDGET_RELEASE_LITERAL_CONTROLS: tuple[bytes, ...] = (
     b"direwolf.budget.node.v1",
     b"a run with no budget was charged",
+    # M6.5.1: the shipped proxy allowance's charge and the start's check of
+    # every required charge.
+    b"delegated-allowance",
+    b"a workload of a run with a budget was not charged in full",
 )
 
 
@@ -14806,6 +14901,14 @@ _M65_STATE = "crates/dwkd-authority/src/state/mod.rs"
 _M65_ADMISSION = "crates/dwkd-authority/src/state/admission.rs"
 _M65_NET = "crates/dwkd-authority/src/state/net_http/ledger.rs"
 _M65_WORKLOAD = "crates/dwkd-authority/src/state/workload.rs"
+# M6.5.1 (ADR-0085, Proposed): schema 19 rebuilt the ledger's line and spend
+# tables, so the guards of theirs below target schema 19's text -- each
+# rebuilt trigger is followed by a `-- schema 19` line, between statements,
+# which keeps its anchor apart from schema 18's identical, dropped copy.
+_M651_ENVIRONMENT = "crates/dwkd-authority/src/state/environment.rs"
+_M651_ENVIRONMENT_OPS = "crates/dwkd-authority/src/state/environment_ops.rs"
+_M651_ROUTE = "crates/dwkd-authority/src/state/workload_route.rs"
+_M651_SANDBOX = "crates/dwkd-authority/src/sandbox.rs"
 BUDGET_LEDGER_MUTATIONS = (
     # The root's allocation and the charges (§3, §6).
     (
@@ -15029,7 +15132,7 @@ BUDGET_LEDGER_MUTATIONS = (
         "        super::budget::Effect::Workload {\n"
         "            invocation: invocation.as_str(),\n"
         "        },\n"
-        "        &super::budget::workload_charge(checked.wall_clock.get()),\n"
+        "        &super::budget::workload_charge(checked.wall_clock.get(), plan.stream_limit),\n"
         "    )?;\n",
         "",
     ),
@@ -15047,21 +15150,31 @@ BUDGET_LEDGER_MUTATIONS = (
     ),
     (
         "R07: a root allocated unbounded where no sandbox is attached",
-        _M65_ADMISSION,
-        "            .unwrap_or_default(),\n",
-        "            .unwrap_or(crate::sandbox::WorkloadBudget {\n"
-        "                workloads: u64::MAX,\n"
-        "                seconds: u64::MAX,\n"
-        "            }),\n",
+        _M65_BUDGET,
+        "    let workloads = sandbox\n"
+        "        .map(SandboxConfig::workload_budget)\n"
+        "        .unwrap_or_default();\n",
+        "    let workloads = sandbox\n"
+        "        .map(SandboxConfig::workload_budget)\n"
+        "        .unwrap_or(WorkloadBudget {\n"
+        "            workloads: u64::MAX,\n"
+        "            seconds: u64::MAX,\n"
+        "        });\n",
     ),
     # Schema 18's refusals (§12).
     (
         "S01: the conservation CHECKs removed",
         _M65_SCHEMA,
+        "                                                     'proxy_bytes_out', "
+        "'proxy_bytes_in')),\n"
+        "    allocated  INTEGER NOT NULL CHECK (allocated BETWEEN 0 AND 4611686018427387903),\n"
         "    spent      INTEGER NOT NULL CHECK (spent BETWEEN 0 AND allocated),\n"
         "    delegated  INTEGER NOT NULL CHECK (delegated BETWEEN 0 AND allocated - spent),\n"
         "    consumed   INTEGER NOT NULL CHECK (consumed BETWEEN 0 AND allocated - spent - "
         "delegated),\n",
+        "                                                     'proxy_bytes_out', "
+        "'proxy_bytes_in')),\n"
+        "    allocated  INTEGER NOT NULL CHECK (allocated BETWEEN 0 AND 4611686018427387903),\n"
         "    spent      INTEGER NOT NULL CHECK (spent >= 0),\n"
         "    delegated  INTEGER NOT NULL CHECK (delegated >= 0),\n"
         "    consumed   INTEGER NOT NULL CHECK (consumed >= 0),\n",
@@ -15132,27 +15245,30 @@ BUDGET_LEDGER_MUTATIONS = (
     (
         "S12: an allocation changed",
         _M65_SCHEMA,
-        "BEGIN SELECT RAISE(ABORT, 'a budget''s allocation is immutable'); END;\n",
-        "BEGIN SELECT 1; END;\n",
+        "BEGIN SELECT RAISE(ABORT, 'a budget''s allocation is immutable'); END;\n-- schema 19\n",
+        "BEGIN SELECT 1; END;\n-- schema 19\n",
     ),
     (
         "S13: a line opened with a count",
         _M65_SCHEMA,
+        "-- schema 19\nCREATE TRIGGER budget_line_opens_empty BEFORE INSERT ON budget_line\n"
         "WHEN NEW.spent != 0 OR NEW.delegated != 0 OR NEW.consumed != 0\n  OR NOT EXISTS",
+        "-- schema 19\nCREATE TRIGGER budget_line_opens_empty BEFORE INSERT ON budget_line\n"
         "WHEN NOT EXISTS",
     ),
     (
         "S14: a child's reservation leaves its parent whole",
         _M65_SCHEMA,
-        "CREATE TRIGGER budget_line_reserved AFTER INSERT ON budget_line\n"
+        "-- schema 19\nCREATE TRIGGER budget_line_reserved AFTER INSERT ON budget_line\n"
         "WHEN (SELECT parent_id FROM budget_node WHERE node_id = NEW.node_id) IS NOT NULL\n",
-        "CREATE TRIGGER budget_line_reserved AFTER INSERT ON budget_line\nWHEN 0\n",
+        "-- schema 19\nCREATE TRIGGER budget_line_reserved AFTER INSERT ON budget_line\nWHEN 0\n",
     ),
     (
         "S15: a count written apart from its records",
         _M65_SCHEMA,
-        "BEGIN SELECT RAISE(ABORT, 'a budget line''s counts are its records'); END;\n",
-        "BEGIN SELECT 1; END;\n",
+        "BEGIN SELECT RAISE(ABORT, 'a budget line''s counts are its records'); END;\n"
+        "-- schema 19\n",
+        "BEGIN SELECT 1; END;\n-- schema 19\n",
     ),
     (
         "S16: a settlement returns nothing to the parent",
@@ -15164,44 +15280,290 @@ BUDGET_LEDGER_MUTATIONS = (
     (
         "S17: a spend on a settled budget or an ended run",
         _M65_SCHEMA,
+        "-- schema 19\nCREATE TRIGGER budget_spend_on_its_intent BEFORE INSERT ON budget_spend\n"
         "WHEN NOT EXISTS (SELECT 1 FROM budget_node n JOIN run r ON r.run_id = n.run_id\n"
         "                 WHERE n.node_id = NEW.node_id AND n.state = 'OPEN' AND r.state = "
         "'ACTIVE')\n",
+        "-- schema 19\nCREATE TRIGGER budget_spend_on_its_intent BEFORE INSERT ON budget_spend\n"
         "WHEN 0\n",
     ),
     (
         "S18: a workload spend on no open intent",
         _M65_SCHEMA,
-        "  OR (NEW.source = 'WORKLOAD'\n      AND NOT EXISTS",
-        "  OR (0\n      AND NOT EXISTS",
+        "  OR (NEW.source = 'WORKLOAD'\n"
+        "      AND NOT EXISTS (SELECT 1 FROM workload w JOIN budget_node n ON n.node_id = "
+        "NEW.node_id\n"
+        "                      WHERE w.invocation_id = NEW.invocation_id AND w.run_id = n.run_id\n"
+        "                      AND w.state = 'LAUNCHING'\n",
+        "  OR (0\n"
+        "      AND NOT EXISTS (SELECT 1 FROM workload w JOIN budget_node n ON n.node_id = "
+        "NEW.node_id\n"
+        "                      WHERE w.invocation_id = NEW.invocation_id AND w.run_id = n.run_id\n"
+        "                      AND w.state = 'LAUNCHING'\n",
     ),
     (
         "S19: a spend rewritten",
         _M65_SCHEMA,
-        "BEGIN SELECT RAISE(ABORT, 'a budget spend is immutable'); END;\n",
-        "BEGIN SELECT 1; END;\n",
+        "BEGIN SELECT RAISE(ABORT, 'a budget spend is immutable'); END;\n-- schema 19\n",
+        "BEGIN SELECT 1; END;\n-- schema 19\n",
     ),
     (
         "S20: a spend deleted",
         _M65_SCHEMA,
-        "BEGIN SELECT RAISE(ABORT, 'a budget spend is never deleted'); END;\n",
-        "BEGIN SELECT 1; END;\n",
+        "BEGIN SELECT RAISE(ABORT, 'a budget spend is never deleted'); END;\n-- schema 19\n",
+        "BEGIN SELECT 1; END;\n-- schema 19\n",
     ),
     (
         "S21: a zero spend recorded",
         _M65_SCHEMA,
-        "    amount         INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 4611686018427387903),\n",
-        "    amount         INTEGER NOT NULL CHECK (amount BETWEEN 0 AND 4611686018427387903),\n",
+        "    amount          INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 4611686018427387903),\n",
+        "    amount          INTEGER NOT NULL CHECK (amount BETWEEN 0 AND 4611686018427387903),\n",
+    ),
+    # M6.5.1 (ADR-0085, Proposed): the workload's capture capacity.
+    (
+        "P01: a workload charged no capture capacity",
+        _M65_BUDGET,
+        "        process_output_bytes: Units(u64::from(stream_limit).saturating_mul(2)),\n",
+        "        process_output_bytes: Units(0),\n",
     ),
     (
-        "S22: a dimension spent by another kind of effect",
+        "P02: a workload charged one stream of two",
+        _M65_BUDGET,
+        "        process_output_bytes: Units(u64::from(stream_limit).saturating_mul(2)),\n",
+        "        process_output_bytes: Units(u64::from(stream_limit)),\n",
+    ),
+    (
+        "P03: the charge at the requested bound, not the policy's",
+        _M65_WORKLOAD,
+        "        },\n"
+        "        &super::budget::workload_charge(checked.wall_clock.get(), plan.stream_limit),\n"
+        "    )?;\n",
+        "        },\n"
+        "        &super::budget::workload_charge(checked.wall_clock.get(), "
+        "checked.stream_limit.get()),\n"
+        "    )?;\n",
+    ),
+    (
+        "P04: the fit at the requested bound, not the policy's",
+        _M65_WORKLOAD,
+        "        &super::budget::workload_charge(checked.wall_clock.get(), plan.stream_limit),\n"
+        "    )? {\n",
+        "        &super::budget::workload_charge(checked.wall_clock.get(), "
+        "checked.stream_limit.get()),\n"
+        "    )? {\n",
+    ),
+    (
+        "P05: the fit ignores capture capacity",
+        _M65_WORKLOAD,
+        "        &super::budget::workload_charge(checked.wall_clock.get(), plan.stream_limit),\n"
+        "    )? {\n",
+        "        &super::budget::workload_charge(checked.wall_clock.get(), 0),\n    )? {\n",
+    ),
+    (
+        "P06: the default capture capacity one launch's worth",
+        _M65_BUDGET,
+        "    match workloads.workloads.checked_mul(MAX_OUTPUT_PER_WORKLOAD) {\n",
+        "    match workloads.workloads.checked_mul(1) {\n",
+    ),
+    # M6.5.1: the PROXY_ONLY environment's allowance.
+    (
+        "X01: an environment prepared without its charge",
+        _M651_ENVIRONMENT,
+        "    charge_allowance(work, run, &environment, allowance.as_ref())?;\n",
+        "    let _ = &allowance;\n",
+    ),
+    (
+        "X02: an environment charged no upload",
+        _M65_BUDGET,
+        "        (Dimension::ProxyBytesOut, upload),\n",
+        "        (Dimension::ProxyBytesOut, 0),\n",
+    ),
+    (
+        "X03: an environment charged no download",
+        _M65_BUDGET,
+        "        (Dimension::ProxyBytesIn, download),\n",
+        "        (Dimension::ProxyBytesIn, 0),\n",
+    ),
+    (
+        "X04: an environment's directions charged each the other way",
+        _M65_BUDGET,
+        "        (Dimension::ProxyBytesOut, upload),\n"
+        "        (Dimension::ProxyBytesIn, download),\n",
+        "        (Dimension::ProxyBytesOut, download),\n"
+        "        (Dimension::ProxyBytesIn, upload),\n",
+    ),
+    (
+        "X05: an environment prepared past what the root holds",
+        _M651_ENVIRONMENT,
+        "    Ok(if super::budget::fits(work, run.as_str(), &charge)? {\n",
+        "    Ok(if true {\n",
+    ),
+    (
+        "X06: an environment's record holds more than it was charged",
+        _M651_ENVIRONMENT,
+        "            Some(stored(grant.max_upload_bytes.get())?),\n",
+        "            Some(stored(grant.max_upload_bytes.get().saturating_add(1))?),\n",
+    ),
+    (
+        "X07: the broker delegated more than the ledger charged",
+        _M651_ENVIRONMENT_OPS,
+        "                intent.egress.clone(),\n",
+        "                intent.egress.clone().map(|mut grant| {\n"
+        "                    grant.max_upload_bytes = grant.max_download_bytes;\n"
+        "                    grant\n"
+        "                }),\n",
+    ),
+    (
+        "X08: the default proxy allowance one environment's",
+        _M65_BUDGET,
+        "    per_environment.saturating_mul(environments)\n",
+        "    let _ = environments;\n    per_environment\n",
+    ),
+    (
+        "X09: a launch whose environment the budget cannot fund refused as unavailable",
+        _M651_ROUTE,
+        "        let exhausted = matches!(\n",
+        "        let exhausted = false && matches!(\n",
+    ),
+    (
+        "X10: a proxy allowance stated without egress",
+        _M651_SANDBOX,
+        "        if self.egress.is_none()\n",
+        "        if false && self.egress.is_none()\n",
+    ),
+    (
+        "X11: a run budget past the ledger's bound",
+        _M651_SANDBOX,
+        "            .any(|amount| amount > MAX_RUN_RESOURCE_UNITS)\n",
+        "            .any(|amount| amount > MAX_RUN_RESOURCE_UNITS && false)\n",
+    ),
+    (
+        "X12: a root allocated without the sandbox in force",
+        _M65_ADMISSION,
+        "        super::budget::root_allocation(work.shared.net_budget, "
+        "work.shared.sandbox.get());\n",
+        "        super::budget::root_allocation(work.shared.net_budget, None);\n",
+    ),
+    # M6.5.1: the start's check of every required charge.
+    (
+        "V01: the start counts five dimensions",
+        _M65_BUDGET,
+        '         (SELECT count(*) FROM budget_line l WHERE l.node_id = n.node_id) != 8",\n',
+        '         (SELECT count(*) FROM budget_line l WHERE l.node_id = n.node_id) != 5",\n',
+    ),
+    (
+        "V02: the start checks no required charge",
+        _M65_BUDGET,
+        "        if broken != 0 {\n",
+        "        if false && broken != 0 {\n",
+    ),
+    (
+        "V03: the start accepts a spend at any amount or on any record",
+        _M65_BUDGET,
+        "         WHERE NOT ((s.source = 'WORKLOAD' AND EXISTS (SELECT 1 FROM workload w \\\n",
+        "         WHERE 0 AND NOT ((s.source = 'WORKLOAD' AND EXISTS "
+        "(SELECT 1 FROM workload w \\\n",
+    ),
+    (
+        "V04: the start accepts a workload short of its spends",
+        _M65_BUDGET,
+        '               != CASE r.contract WHEN 18 THEN 2 ELSE 3 END",\n',
+        '               > CASE r.contract WHEN 18 THEN 2 ELSE 3 END",\n',
+    ),
+    (
+        "V05: the start accepts an environment never charged",
+        _M65_BUDGET,
+        "         WHERE r.contract != 18 AND e.network = 'PROXY_ONLY' \\\n",
+        "         WHERE 0 AND r.contract != 18 AND e.network = 'PROXY_ONLY' \\\n",
+    ),
+    (
+        "V06: the start accepts an old node holding a new dimension",
+        _M65_BUDGET,
+        "         WHERE n.contract = 18 AND l.dimension IN ('process_output_bytes', "
+        "'proxy_bytes_out', \\\n",
+        "         WHERE 0 AND n.contract = 18 AND l.dimension IN ('process_output_bytes', "
+        "'proxy_bytes_out', \\\n",
+    ),
+    # M6.5.1: schema 19's own refusals and its migration.
+    (
+        "M01: the migration allocates the new dimensions",
         _M65_SCHEMA,
-        "            AND dimension IN ('net_requests', 'net_bytes_out', 'net_bytes_in'))\n"
-        "           OR (source = 'WORKLOAD' AND hop = 0\n"
-        "               AND dimension IN ('workload_launches', 'workload_seconds')))\n",
-        "            AND dimension IS NOT NULL)\n"
-        "           OR (source = 'WORKLOAD' AND hop = 0\n"
-        "               AND dimension IS NOT NULL))\n",
+        "    SELECT n.node_id, d.dimension, 0, 0, 0, 0 FROM budget_node n\n",
+        "    SELECT n.node_id, d.dimension, 1, 0, 0, 0 FROM budget_node n\n",
+    ),
+    (
+        "M02: the migration loses the old spends",
+        _M65_SCHEMA,
+        "    FROM temp.budget_spend_18;\n",
+        "    FROM temp.budget_spend_18 WHERE 0;\n",
+    ),
+    (
+        "M03: a node allocated under the old contract",
+        _M65_SCHEMA,
+        "WHEN NEW.contract != 19\n",
+        "WHEN 0\n",
+    ),
+    (
+        "M04: a node's contract rewritten",
+        _M65_SCHEMA,
+        "BEGIN SELECT RAISE(ABORT, 'a budget''s contract is fixed'); END;\n",
+        "BEGIN SELECT 1; END;\n",
+    ),
+    (
+        "M05: a PROXY_ONLY environment recorded with no allowance",
+        _M65_SCHEMA,
+        "WHEN (NEW.network = 'PROXY_ONLY') != (NEW.egress_upload_bytes IS NOT NULL)\n"
+        "  OR (NEW.network = 'PROXY_ONLY') != (NEW.egress_download_bytes IS NOT NULL)\n",
+        "WHEN 0\n",
+    ),
+    (
+        "M06: an environment's allowance rewritten",
+        _M65_SCHEMA,
+        "BEGIN SELECT RAISE(ABORT, 'an environment''s delegated allowance is fixed'); END;\n",
+        "BEGIN SELECT 1; END;\n",
+    ),
+    (
+        "M07: an environment's allowance charged twice",
+        _M65_SCHEMA,
+        "CREATE UNIQUE INDEX budget_spend_once_per_environment\n",
+        "CREATE INDEX budget_spend_once_per_environment\n",
+    ),
+    (
+        "M08: a capture spend at any amount",
+        _M65_SCHEMA,
+        "                          WHEN 'process_output_bytes' THEN 2 * w.stream_limit END))\n",
+        "                          WHEN 'process_output_bytes' THEN NEW.amount END))\n",
+    ),
+    (
+        "M09: a wall-clock spend at any amount",
+        _M65_SCHEMA,
+        "                          WHEN 'workload_seconds' THEN w.wall_clock_s\n",
+        "                          WHEN 'workload_seconds' THEN NEW.amount\n",
+    ),
+    (
+        "M10: a proxy spend at any amount",
+        _M65_SCHEMA,
+        "                          WHEN 'proxy_bytes_out' THEN e.egress_upload_bytes\n",
+        "                          WHEN 'proxy_bytes_out' THEN NEW.amount\n",
+    ),
+    (
+        "M11: a proxy spend after its preparation",
+        _M65_SCHEMA,
+        "                      AND e.state = 'PREPARING' AND e.network = 'PROXY_ONLY'\n",
+        "                      AND e.network = 'PROXY_ONLY'\n",
+    ),
+    (
+        "M12: a hop spend at any byte count",
+        _M65_SCHEMA,
+        "                          WHEN 'net_bytes_out' THEN h.charge_out\n",
+        "                          WHEN 'net_bytes_out' THEN NEW.amount\n",
+    ),
+    (
+        "M13: a proxy spend on another run's environment",
+        _M65_SCHEMA,
+        "                      WHERE e.environment_id = NEW.environment_id AND e.run_id = "
+        "n.run_id\n",
+        "                      WHERE e.environment_id = NEW.environment_id\n",
     ),
 )
 BUDGET_LEDGER_EQUIVALENT = (
@@ -15217,6 +15579,13 @@ BUDGET_LEDGER_EQUIVALENT = (
         "the schema's CHECK refuses a spend row of a dimension its source may not spend, so the "
         "same charge fails in the same transaction; the Rust check only names the failure "
         "earlier",
+    ),
+    (
+        "E3: the spend CHECK's dimension list per source removed (M6.5.1; M6.5's S22)",
+        "schema 19's spend trigger compares the amount with the bound of the source's own "
+        "dimensions only: for any other dimension its CASE is NULL, the comparison is never "
+        "true, and the same spend is refused in the same statement; the CHECK is a second "
+        "refusal of it",
     ),
 )
 BUDGET_LEDGER_EVIDENCE_DIR = ROOT / "target" / "m6-5-evidence" / "mutations"
@@ -15278,6 +15647,7 @@ def _budget_ledger_stages() -> tuple[MutationStage, ...]:
                 "state::budget::",
                 "state::schema::",
                 "state::workload_route::tests::budget::",
+                "state::workload_route::tests::budget_resources::",
                 "state::net_http::tests::m6_5_",
             ),
         ),
@@ -15293,7 +15663,7 @@ def _budget_ledger_stages() -> tuple[MutationStage, ...]:
                 "transport_hostile",
                 "--",
                 "--exact",
-                BUDGET_DWKP_TEST,
+                *BUDGET_DWKP_TESTS,
             ),
         ),
         MutationStage("budget-record", evidence=_budget_ledger_record),
@@ -16840,6 +17210,8 @@ ATTRIBUTION: dict[str, tuple[tuple[str, str, str | tuple[str, ...]], ...]] = {
         # F-17's exposed cell deciding a fresh run is the egress decision's.
         ("taint-fresh-run-decided-by-the-exposed-cell", _OCI, "authority-egress-decision"),
         ("taint-*", _OCI, "authority-taint"),
+        # M6.5.1: the allowance's charge, the ledger's own.
+        ("ledger-*", _OCI, "authority-ledger"),
         ("*", _OCI, "authority-egress-decision"),
     ),
     # M5d.1-M5d.2: workloads the broker runs in its real environments.

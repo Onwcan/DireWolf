@@ -141,7 +141,7 @@ def test_the_crash_matrix_holds_the_revocation_and_the_fault() -> None:
     assert by["repetition"] == set("AJBCDFLlG")
     assert by["rate-window"] == set("BC")
     # Schema 17 since M6.4 (ADR-0084, accepted); 16 is still M6.3.1's.
-    assert dw.APPROVAL_CRASH_SCHEMA == 18
+    assert dw.APPROVAL_CRASH_SCHEMA == 19
 
 
 # --- the mutation table -----------------------------------------------------
@@ -190,7 +190,8 @@ def test_the_bounds_are_constants_and_the_protocol_is_still_version_one() -> Non
         assert registry.count(constant) == 1, constant
     schema = _read(STATE / "schema.rs")
     assert "pub(super) const SCHEMA_V16: &str" in schema
-    assert "pub(super) const CURRENT_VERSION: i64 = 18;" in schema
+    # M6.5.1 moved the store to 19; this record's schema is unchanged.
+    assert "pub(super) const CURRENT_VERSION: i64 = 19;" in schema
     assert "denials         INTEGER NOT NULL CHECK (denials = 3)," in schema
     protocol = _read(REPO_ROOT / "crates" / "dwk-proto" / "src" / "approverp.rs")
     assert "pub const PROTOCOL: u16 = 1;" in protocol

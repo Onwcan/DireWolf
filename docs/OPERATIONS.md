@@ -397,8 +397,9 @@ rule `operator-egress-ceiling`.
   A1 sandboxed `process.exec` -- a standing grant's creation (an A2 act;
   M6.4 built the record, its listing and its revocation), a presence factor
   (none in M6), revocation by any approver but the grantor (ADR-0082 OD-4)
-  -- and child budgets (M6.5 charges each run's root budget; a child's
-  exists only in test builds); model providers and model egress (M7); host
+  -- and child budgets (M6.5 charges each run's root budget, M6.5.1 its
+  workloads' capture capacity and its environments' proxy allowances; a
+  child's exists only in test builds); model providers and model egress (M7); host
   execution (M6.6).
 - Model search and download (ADR-0072 OM-2, after M7).
 - Per-environment uid remapping (F-05, blocked on the runtime); the broker's
@@ -450,3 +451,16 @@ M18, V1 hardening and releases.
 
 
 **Budgets (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), Proposed).** Nothing to configure: each admitted run's root budget is the authority's `net.http` budget (its built-in defaults: 100 requests, 8 MiB out, 64 MiB in) and the attached sandbox configuration's workload budget (100 launches, 3 600 s by default). A request either budget cannot cover is refused `BUDGET_EXHAUSTED`. A start refuses to serve a store whose budget counts are not its records; the remedy is restoring the store, never editing it.
+
+**Run budgets for capture and proxy bytes (M6.5.1, ADR-0085 revised, Proposed).** Three optional keys in the sandbox file's `[budget]`, each a plain decimal integer of bytes, at most 4 611 686 018 427 387 903:
+
+```toml
+[budget]
+workloads = 100
+seconds = 3600
+output_bytes = 26214400           # capture capacity per run; default workloads x 262144
+proxy_upload_bytes = 8388608      # PROXY_ONLY only; default 8 x [egress] max_upload_bytes
+proxy_download_bytes = 536870912  # PROXY_ONLY only; default 8 x [egress] max_download_bytes
+```
+
+Unstated, each is derived so that no launch or environment the routes' own counts allow is refused; stated, it is the run's ceiling, `0` included. A proxy key in a `NO_NETWORK` file, a value past the bound, or a value of another type refuses the whole file. A launch past its run's capture capacity, or one whose environment its run cannot fund, is refused `BUDGET_EXHAUSTED`; the environment is never prepared. A run admitted before a sandbox is attached has no proxy allowance. An upgrade migrates the store to schema 19 at its first start, forward only; a start also refuses a store in which an effect lacks its required charge.

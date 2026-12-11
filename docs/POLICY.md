@@ -419,6 +419,8 @@ final_allow  =  policy_allows  ∧  capability_covers  ∧  budget_permits  ∧ 
 
 *As built (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), Proposed; [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)):* for `net.http` and sandboxed `process.exec`, `budget_permits` is the route's own budget **and** the run's root budget; either refuses (`BUDGET_EXHAUSTED`) before anything is resolved or launched, and before any approval or standing grant is settled, asked for or spent.
 
+*As built (M6.5.1, ADR-0085 revised, Proposed; [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)):* a sandboxed launch's root check includes the capture capacity of the stream bound the obligations leave (`max_output_bytes=N`: at most `N / 2` per stream, both charged), so a narrowing obligation is also a smaller charge; and a `PROXY_ONLY` environment is prepared only if its run's root covers its whole allowance. A budget's room never changes a decision's effect: a funded environment is not an allowed destination.
+
 ## 5. Explainability
 
 ```console

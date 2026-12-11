@@ -81,7 +81,9 @@ mod linux {
     use dwk_proto::wire::scalar::{Epoch, IdempotencyKey};
     use dwkd_authority::broker::{EffectBroker, UnixBroker};
     use dwkd_authority::capability::PrivacyClass;
-    use dwkd_authority::sandbox::{EgressConfig, SandboxConfig, WorkloadBudget, WorkspaceSetting};
+    use dwkd_authority::sandbox::{
+        EgressConfig, RunResources, SandboxConfig, WorkloadBudget, WorkspaceSetting,
+    };
     use dwkd_authority::state::{
         Authority, AuthorityError, CallerContext, CrashHook, CrashPoint, EnvironmentReply,
         EnvironmentState, HookAction, ManualClock, Mode, ReconcileReport, Reply, StartOptions,
@@ -1182,6 +1184,195 @@ mod linux {
             "reconcile-helper-orphan-reaped",
             "removed-exactly",
             "authority-reconciliation",
+        );
+    }
+
+    /// What `run`'s root budget has spent of `dimension`, read raw.
+    fn root_spent(lab: &Lab, run: &RunId, dimension: &str) -> i64 {
+        raw(&lab.dir.state())
+            .query_row(
+                "SELECT l.spent FROM budget_line l JOIN budget_node n ON n.node_id = l.node_id \
+                 WHERE n.run_id = ?1 AND n.parent_id IS NULL AND l.dimension = ?2",
+                [run.as_str(), dimension],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    /// Every container the runtime holds labelled for `run`.
+    fn run_containers(rt: &Runtime, run: &RunId) -> Vec<String> {
+        rt.ok(&[
+            "container",
+            "ls",
+            "--all",
+            "--no-trunc",
+            "--quiet",
+            "--filter",
+            &format!("label=io.direwolf.run={}", run.as_str()),
+        ])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+    }
+
+    /// M6.5.1 (ADR-0085, Proposed): through the released broker and a real
+    /// runtime, a `PROXY_ONLY` environment's whole allowance is charged to its
+    /// run's root with its preparation's intent, at exactly the budgets its
+    /// proxy is delegated; a workload reaches its destination through it,
+    /// charged no allowance of its own but both its streams' capture capacity
+    /// at the bound its intent recorded; a new environment is charged anew,
+    /// the destroyed one's charge never returned; and an environment the
+    /// root can no longer fund is refused before any container exists.
+    #[test]
+    #[ignore = "needs a real OCI runtime: make sandbox-egress-evidence"]
+    fn the_ledger_charges_each_proxy_environments_allowance_before_it_is_delegated() {
+        const MIB: i64 = 1 << 20;
+        let image = var("DW_EGRESS_IMAGE_FIXTURE");
+        let probe = var("DW_SANDBOX_PROBE_SHA256");
+        let relay = var("DW_EGRESS_RELAY_SHA256");
+        let (port, accepted) = origin();
+        let fixture_dir = TempDir::new("m651-fixture");
+        let fixture = fixture_dir.path().join("egress-fixture.txt");
+        std::fs::write(
+            &fixture,
+            "resolve origin.example.com 127.0.0.1\nallow 127.0.0.1\n",
+        )
+        .unwrap();
+        let destination = format!("network.https:origin.example.com:{port}");
+        let mut lab = Lab::proxy_only(
+            "m651-ledger",
+            (&image, &probe, &relay),
+            fixture.to_str().unwrap(),
+            &egress_policy(),
+            std::slice::from_ref(&destination),
+        );
+        // Two environments' worth each way: the lab delegates each 1 MiB.
+        lab.sandbox = lab
+            .sandbox
+            .clone()
+            .with_run_resources(RunResources {
+                output_bytes: None,
+                proxy_upload_bytes: Some(2 << 20),
+                proxy_download_bytes: Some(2 << 20),
+            })
+            .unwrap();
+        lab.start(None);
+        let rt = lab.runtime.clone();
+        let run = lab.admit_with(&[&destination, "process.exec:*"]);
+        assert_eq!(root_spent(&lab, &run, "proxy_bytes_out"), 0);
+        let (first, _container) = lab.ready(&run);
+        let state = lab.dir.state();
+        let intent = audit_records(&state, "environment.intent_recorded")
+            .pop()
+            .unwrap();
+        assert_eq!(int(&intent, "egress_max_upload_bytes"), Some(MIB));
+        assert_eq!(int(&intent, "egress_max_download_bytes"), Some(MIB));
+        assert_eq!(root_spent(&lab, &run, "proxy_bytes_out"), MIB);
+        assert_eq!(root_spent(&lab, &run, "proxy_bytes_in"), MIB);
+        let charged: Vec<_> = audit_records(&state, "budget.spent")
+            .into_iter()
+            .filter(|r| text(r, "source") == Some("PROXY_ENVIRONMENT"))
+            .collect();
+        assert_eq!(charged.len(), 1, "{charged:?}");
+        assert_eq!(
+            charged.first().and_then(|r| text(r, "environment_id")),
+            Some(first.as_str())
+        );
+        assert_eq!(
+            charged.first().and_then(|r| text(r, "basis")),
+            Some("delegated-allowance")
+        );
+        let recorded: (i64, i64) = raw(&state)
+            .query_row(
+                "SELECT egress_upload_bytes, egress_download_bytes FROM environment \
+                 WHERE environment_id = ?1",
+                [first.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(recorded, (MIB, MIB));
+        egress_evidence(
+            "ledger-allowance-charged-with-the-intent",
+            "1048576-each-way-as-delegated",
+            "authority-ledger",
+        );
+        // A workload of the run reaches its destination through it, and is
+        // charged no allowance: the environment's was delegated once.
+        let p = port.to_string();
+        let line = lab.fixture(
+            &run,
+            &[
+                "egress-connect",
+                "origin.example.com",
+                &p,
+                "origin.example.com",
+                "100",
+            ],
+        );
+        assert!(line.contains("HTTP/1.1 200"), "{line}");
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+        assert_eq!(root_spent(&lab, &run, "proxy_bytes_out"), MIB);
+        assert_eq!(root_spent(&lab, &run, "workload_launches"), 1);
+        egress_evidence(
+            "ledger-workload-uses-the-charged-environment",
+            "200-allowance-charged-once",
+            "authority-ledger",
+        );
+        // Its capture capacity is charged: both streams at the bound its
+        // intent recorded, whatever it printed -- far more than its one line.
+        let (launches, capacity): (i64, i64) = raw(&state)
+            .query_row(
+                "SELECT count(*), sum(2 * stream_limit) FROM workload WHERE run_id = ?1",
+                [run.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(launches, 1);
+        assert!(capacity > i64::try_from(line.len()).unwrap(), "{capacity}");
+        assert_eq!(root_spent(&lab, &run, "process_output_bytes"), capacity);
+        egress_evidence(
+            "ledger-workload-capture-charged-at-its-bound",
+            "both-streams-at-the-recorded-bound",
+            "authority-ledger",
+        );
+        // Destroyed: its charge stays; a new environment is charged anew.
+        let destroyed = lab.authority().environment_destroy(&first).unwrap();
+        assert!(
+            matches!(destroyed, EnvironmentReply::Destroyed { .. }),
+            "{destroyed:?}"
+        );
+        assert_eq!(root_spent(&lab, &run, "proxy_bytes_out"), MIB);
+        let (second, _container) = lab.ready(&run);
+        assert_eq!(root_spent(&lab, &run, "proxy_bytes_out"), 2 * MIB);
+        assert_eq!(root_spent(&lab, &run, "proxy_bytes_in"), 2 * MIB);
+        egress_evidence(
+            "ledger-new-environment-charged-anew",
+            "2097152-none-refunded",
+            "authority-ledger",
+        );
+        let destroyed = lab.authority().environment_destroy(&second).unwrap();
+        assert!(
+            matches!(destroyed, EnvironmentReply::Destroyed { .. }),
+            "{destroyed:?}"
+        );
+        // Nothing left: refused before a record or a container exists.
+        let containers = run_containers(&rt, &run);
+        let environments = count_rows(&lab, "SELECT count(*) FROM environment");
+        let refused = lab.authority().environment_prepare(&run).unwrap();
+        assert!(
+            matches!(refused, EnvironmentReply::Refused("BUDGET_EXHAUSTED")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            count_rows(&lab, "SELECT count(*) FROM environment"),
+            environments
+        );
+        assert_eq!(run_containers(&rt, &run), containers);
+        assert_eq!(root_spent(&lab, &run, "proxy_bytes_out"), 2 * MIB);
+        egress_evidence(
+            "ledger-exhausted-preparation-creates-nothing",
+            "BUDGET_EXHAUSTED-no-record-no-container",
+            "authority-ledger",
         );
     }
 
