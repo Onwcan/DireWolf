@@ -110,7 +110,10 @@ platforms.
   hierarchical budget ledger, extended by M6.5.1), accepted on 2026-12-11, in
   the plan, [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md),
   [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)
-  and [M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md). ADR-0064 (F-02), this
+  and [M6_5_FORMAL_CLOSEOUT.md](M6_5_FORMAL_CLOSEOUT.md);
+  [ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md) (M6.6's
+  host execution under approval, which no build can verify), Proposed, in the
+  plan and [M6_6_IMPLEMENTATION.md](M6_6_IMPLEMENTATION.md). ADR-0064 (F-02), this
   ledger's, was accepted on 2026-11-27, as written, on hosted evidence from
   CI #201 to CI #228: M6.2's revocation and run- and lease-end races (CI
   #227) and M6.2.1's lease takeover against an open approval and the

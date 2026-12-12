@@ -1531,17 +1531,18 @@ impl Fixture {
             ..no_call()
         };
         let (caller, session, epoch) = (self.caller, self.session.clone(), self.epoch);
-        let reply = crate::state::process::with_test_approval(|| {
-            self.authority()
-                .process_invoke(
-                    &caller,
-                    &session,
-                    &run,
-                    epoch,
-                    &process_request(launch, "p-launch"),
-                )
-                .unwrap()
-        });
+        let reply =
+            crate::state::process::authorized::with_authorized_launch("/usr/bin/env", &[], || {
+                self.authority()
+                    .process_invoke(
+                        &caller,
+                        &session,
+                        &run,
+                        epoch,
+                        &process_request(launch, "p-launch"),
+                    )
+                    .unwrap()
+            });
         let ProcessReply::Done { output, .. } = reply else {
             panic!("launched: {reply:?}")
         };

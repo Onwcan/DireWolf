@@ -122,7 +122,8 @@ to a run, and ask the authority to read, list, search, stat, write, patch, move 
 files beneath an operator-bound workspace, each decided by both gates and audited. The
 shipped policy packs deny every read until a home anchor exists, so a deployment reads
 files with an operator policy. **No production build launches a process on the host** — a
-host launch needs a per-invocation approval, and approvals are M6's — but when the
+host launch needs a per-invocation approval at A2, which no build can verify (M6.6,
+[ADR-0086](docs/adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md), Proposed) — but when the
 operator attaches an execution environment (`serve --sandbox-config`, Linux), the public
 `process.exec` runs there: the authority decides each workload, the broker runs exactly
 its plan as the environment's own uid in a measured `oci-strict` container, and nothing
@@ -329,7 +330,7 @@ three are design properties whose mechanisms arrive with model egress (M7), appr
 [M5E5_IMPLEMENTATION_HANDOFF](docs/M5E5_IMPLEMENTATION_HANDOFF.md) ·
 [M5E6_PREPARATION_HANDOFF](docs/M5E6_PREPARATION_HANDOFF.md)
 
-**Decisions**: [docs/adr/](docs/adr/) — 86 architecture decision records (0000–0085): 70 accepted, 4 superseded and kept as history (0001, 0002, 0007, 0057), and 12 Proposed (0051, 0060–0061, 0065–0066, 0068–0074). Start with [ADR-0000](docs/adr/0000-authority-plane-separation.md), then [ADR-0018](docs/adr/0018-authority-broker-split.md); everything else is downstream. The [index](docs/adr/README.md) says which are current.
+**Decisions**: [docs/adr/](docs/adr/) — 87 architecture decision records (0000–0086): 70 accepted, 4 superseded and kept as history (0001, 0002, 0007, 0057), and 13 Proposed (0051, 0060–0061, 0065–0066, 0068–0074, 0086). Start with [ADR-0000](docs/adr/0000-authority-plane-separation.md), then [ADR-0018](docs/adr/0018-authority-broker-split.md); everything else is downstream. The [index](docs/adr/README.md) says which are current.
 
 ---
 

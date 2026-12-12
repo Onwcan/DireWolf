@@ -2458,6 +2458,9 @@ exempt_paths = [
     # M6.4 (ADR-0084, Proposed): an approval's use on a standing grant's
     # invocation, made raw for schema 17 to refuse.
     "crates/dwkd-authority/src/state/grant_route_tests.rs",
+    # M6.6 (ADR-0086, Proposed): OPEN approvals at A1 and labelled A2, made
+    # raw for the host floor to ignore and leave unspent.
+    "crates/dwkd-authority/src/state/process/tests.rs",
 ]
 suffixes = [".rs"]
 patterns = [
@@ -2628,6 +2631,10 @@ exempt_paths = [
     # its budget spends no approval.
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
     "crates/dwkd-authority/src/state/budget_resource_tests.rs",
+    # M6.6 (ADR-0086, Proposed): OPEN approvals at A1 and labelled A2, rows
+    # the store accepts, made raw for the host floor to ignore and leave
+    # unspent -- no registry path asks for a host approval to write one.
+    "crates/dwkd-authority/src/state/process/tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -3116,6 +3123,98 @@ that pays for it -- and the database accepts that charge only at exactly
 the allowance the record holds. Written or read anywhere else, an
 allowance could be widened past what was charged, or a broker grant made
 from a record no charge backs.
+"""
+
+[[text_rules]]
+id = "TX085-the-host-floor-passes-in-test-builds-alone"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The floor, and its exact-launch fixture compiled into Linux unit-test
+    # builds alone.
+    "crates/dwkd-authority/src/state/process.rs",
+    # The tests that launch through it: the process state machine's and the
+    # credential-bearing host launch's.
+    "crates/dwkd-authority/src/state/process/tests.rs",
+    "crates/dwkd-authority/src/state/secret_use/tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\b(with_authorized_launch|AUTHORIZED_LAUNCH|ExactLaunch)\b',
+    '^(?!\s*(//|#)).*\bFloor::Passed\b',
+]
+reason = """
+M6.6 (ADR-0086, Proposed): a host `process.exec` passes the floor only with a
+verified approval at A2, and no build can verify A2: the floor answers
+`ASSURANCE_UNAVAILABLE`. The one producer of a passed floor is the test
+builds' exact-launch fixture -- one executable by path and bytes, one argv,
+one scope -- which the process module defines and its tests alone name.
+Named anywhere else, a passed floor could be produced by a path that
+verified nothing, in a build whose release scan says it holds no fixture.
+"""
+
+[[text_rules]]
+id = "TX086-only-the-host-floor-asks-whether-an-assurance-is-available"
+paths = ["crates", "runtime/src"]
+exempt_paths = [
+    # The decision itself, beside the classifier.
+    "crates/dwkd-authority/src/state/approvals.rs",
+    # Its one caller, the host floor, and the floor's tests.
+    "crates/dwkd-authority/src/state/process.rs",
+    "crates/dwkd-authority/src/state/process/tests.rs",
+]
+suffixes = [".rs", ".py"]
+patterns = [
+    '^(?!\s*(//|#)).*\bapprovals::available\b',
+    '^(?!\s*(//|#)).*\bapprovals::\{[^}]*\bavailable\b',
+]
+reason = """
+M6.6 (ADR-0086, Proposed): whether an assurance level can be verified is
+decided once, beside ADR-0078's classifier: A1 by the approver endpoint, A2
+never, for want of a presence factor. The host floor is its one caller. A
+second caller would be a second place to decide that A2 is available -- a
+route verifying presence on a flag, a label or a configuration value that
+no factor stands behind.
+"""
+
+[[text_rules]]
+id = "TX087-the-host-route-spends-no-approval-grant-or-budget"
+paths = ["crates/dwkd-authority/src/state/process.rs"]
+exempt_paths = []
+suffixes = [".rs"]
+patterns = [
+    '^(?!\s*(//|#)).*\b(approval_request|approval_use|standing_grant\w*|budget_spend|grant_match|budget::)\b',
+    '^(?!\s*(//|#)).*\bapprovals::(consider|decide|consume|spend|record)\w*\b',
+]
+reason = """
+M6.6 (ADR-0086, Proposed): a host launch needs A2, which nothing verifies, so
+the host route asks for, reads and spends no approval, no standing grant and
+no budget: a denial leaves no request, no use, no grant use and no charge.
+Its module naming any of them would be the start of a host approval path --
+one that would have to be decided at A2 and has no factor to decide it with.
+"""
+
+[[text_rules]]
+id = "TX088-the-sandboxed-route-never-reaches-the-host-route"
+paths = [
+    "crates/dwkd-authority/src/state/workload.rs",
+    "crates/dwkd-authority/src/state/workload_route.rs",
+    "crates/dwkd-authority/src/state/workload_ops.rs",
+    "crates/dwkd-authority/src/state/workload_egress.rs",
+    "crates/dwkd-authority/src/state/environment.rs",
+]
+exempt_paths = []
+suffixes = [".rs"]
+patterns = [
+    '^(?!\s*(//|#)).*\b(process_invoke|process_preview|ProcessRequest|ProcessReply|host_floor)\b',
+    '^(?!\s*(//|#)).*\b(state|super)::process\b',
+]
+reason = """
+M6.6 (ADR-0086, Proposed): a sandboxed launch never falls back to the host.
+The sandboxed route -- its plan, its operations, its egress and the
+environment it prepares -- names nothing of the host process route: a failed
+preparation, an unknown environment or a broker failure refuses the sandboxed
+launch and cannot become a host launch, whose floor needs A2 that nothing
+verifies. A call from here into the host route would be that fallback.
 """
 
 # ===========================================================================

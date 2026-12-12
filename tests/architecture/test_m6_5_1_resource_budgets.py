@@ -561,4 +561,5 @@ def test_the_report_claims_no_acceptance_no_review_no_hosted_result_and_no_m6_6(
         assert words in follow, words
     plan = _read(REPO_ROOT / "docs" / "M6_IMPLEMENTATION_PLAN.md")
     assert "| M6.5.1 | complete (`b5a571a`); part of M6.5's closure |" in plan
-    assert "| M6.6 | not started |" in plan
+    # M6.6 (2026-12-12) was implemented locally after this report.
+    assert "| M6.6 | implemented locally (2026-12-12), not committed;" in plan

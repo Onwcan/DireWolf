@@ -450,11 +450,13 @@ def test_adr_0084_is_indexed_counted_and_its_digest_added_alone() -> None:
     later = (REPO_ROOT / "docs" / "adr").glob("0085-*.md")
     assert entries[73].endswith("  " + next(later).name)
     # M6.5 added ADR-0085, accepted 2026-12-11.
-    assert _statuses() == {"accepted": 70, "proposed": 12, "superseded": 4}
+    # M6.6 added ADR-0086, Proposed.
+    assert _statuses() == {"accepted": 70, "proposed": 13, "superseded": 4}
     readme = _read(REPO_ROOT / "README.md")
     dash = chr(0x2013)
-    assert f"86 architecture decision records (0000{dash}0085): 70 accepted" in readme
-    assert f"12 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074)." in readme
+    assert f"87 architecture decision records (0000{dash}0086): 70 accepted" in readme
+    proposed = f"13 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074, 0086)."
+    assert proposed in readme
     report = _read(REPO_ROOT / "docs" / "M6_4_IMPLEMENTATION.md")
     for phrase in (
         "ADR-0084",

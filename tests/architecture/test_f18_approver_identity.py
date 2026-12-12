@@ -88,6 +88,9 @@ def test_the_runtime_endpoint_rules_still_cover_the_whole_server() -> None:
         # M6.4 (ADR-0084, accepted): an approval's use on a standing grant's
         # invocation, made raw by its route tests for schema 17 to refuse.
         "crates/dwkd-authority/src/state/grant_route_tests.rs",
+        # M6.6 (ADR-0086, Proposed): OPEN approvals at A1 and labelled A2,
+        # written raw for the host floor to ignore and leave unspent.
+        "crates/dwkd-authority/src/state/process/tests.rs",
     ]
     tx065 = _rule("TX065-the-approver-endpoint-reaches-only-the-approver-protocol")
     assert tx065["paths"] == ["crates/dwkd-authority/src/server/approver.rs"]

@@ -1166,6 +1166,48 @@ def test_only_the_preparation_records_an_environments_allowance(
     }
 
 
+def test_the_host_floor_passes_in_test_builds_alone(violation_rules: list[str]) -> None:
+    """M6.6 (ADR-0086): a passed floor produced outside the fixture is
+    caught; the comment naming it is not."""
+    rule = "TX085-the-host-floor-passes-in-test-builds-alone"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/host_pass.rs", 4),
+    }
+
+
+def test_only_the_host_floor_asks_whether_an_assurance_is_available(
+    violation_rules: list[str],
+) -> None:
+    """M6.6 (ADR-0086): a route asking the availability decision itself is
+    caught; the comment is not."""
+    rule = "TX086-only-the-host-floor-asks-whether-an-assurance-is-available"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/assurance_shortcut.rs", 4),
+    }
+
+
+def test_the_host_route_spends_no_approval_grant_or_budget(violation_rules: list[str]) -> None:
+    """M6.6 (ADR-0086): the host route considering an approval is caught;
+    the comment is not."""
+    rule = "TX087-the-host-route-spends-no-approval-grant-or-budget"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/process.rs", 4),
+    }
+
+
+def test_the_sandboxed_route_never_reaches_the_host_route(violation_rules: list[str]) -> None:
+    """M6.6 (ADR-0086): a sandboxed launch falling back to the host route is
+    caught; the comment is not."""
+    rule = "TX088-the-sandboxed-route-never-reaches-the-host-route"
+    assert rule in violation_rules
+    assert {(path, line) for path, line, _ in _findings(rule)} == {
+        ("crates/dwkd-authority/src/state/workload_route.rs", 4),
+    }
+
+
 def test_the_server_seam_is_named_only_by_the_server(violation_rules: list[str]) -> None:
     """M5d.2 (ADR-0052 §17): `serve_authority` and `Served::operate` -- the
     evidence's door -- are named by the server module alone; the CLI fixture
@@ -1438,6 +1480,10 @@ def test_the_required_boundary_rules_are_all_declared() -> None:
         "TX082-the-budget-hierarchy-is-test-builds-alone",
         "TX083-only-admission-and-the-routes-reach-the-ledger",
         "TX084-only-the-preparation-records-an-environments-allowance",
+        "TX085-the-host-floor-passes-in-test-builds-alone",
+        "TX086-only-the-host-floor-asks-whether-an-assurance-is-available",
+        "TX087-the-host-route-spends-no-approval-grant-or-budget",
+        "TX088-the-sandboxed-route-never-reaches-the-host-route",
         "DEP001-no-agent-framework-dependency",
         "DEP002-runtime-has-no-transport-dependency",
         "RS001-authority-depends-on-nothing-in-tree",

@@ -78,13 +78,13 @@ def test_the_crash_children_are_compiled_into_linux_unit_test_builds_only() -> N
         assert head[-1].startswith('#[ignore = "a real-process '), name
     # The authority declares no Cargo feature: none can switch a seam on.
     assert "[features]" not in _read(CRATE / "Cargo.toml")
-    # The pre-M6 host-launch test approval answers no in every other build.
+    # The host floor's test approval -- since M6.6 (ADR-0086) an exact-launch
+    # fixture in place of M4d's `with_test_approval` -- is a Linux unit-test
+    # build's alone; `test_m6_6_host_execution.py` holds the floor itself.
     process = _read(STATE / "process.rs")
-    approved = process[process.index("\nfn approved() -> bool {") :]
-    approved = approved[: approved.index("\n}\n")]
-    assert "#[cfg(not(test))]\n    {\n        false\n    }" in approved
-    assert '#[cfg(all(test, target_os = "linux"))]\npub(crate) fn with_test_approval<' in process
-    assert "#[cfg(test)]\nthread_local! {\n    static TEST_APPROVAL:" in process
+    assert '#[cfg(all(test, target_os = "linux"))]\npub(crate) mod authorized {' in process
+    assert "with_test_approval" not in process
+    assert "TEST_APPROVAL" not in process
 
 
 def test_the_crash_tables_agree_between_the_children_and_the_supervisor() -> None:
@@ -476,7 +476,7 @@ def test_the_separation_scan_needs_its_controls_and_finds_a_seam() -> None:
     assert len(dw.judge_seam_separation(control, _release())) == 3
     # A bare name -- what the release metadata keeps of an item a `cfg`
     # removed -- is not a trace of its code.
-    named = b"\x12with_test_approval\x0bcrash_child"
+    named = b"\x16with_authorized_launch\x0bcrash_child"
     assert len(dw.judge_seam_separation(control, _release(rlib=_release()[2][1] + named))) == 3
     for absent in (b"16attach_approvers", b"DW_M621_CRASH_CASE"):
         with pytest.raises(dw.TaskError, match="the scan is blind"):
@@ -501,8 +501,10 @@ def test_the_separation_scan_needs_its_controls_and_finds_a_seam() -> None:
             dw.judge_seam_separation(control, [*_release(), ("dwkd-broker", b"." + seam + b".")])
     assert b"16attach_approvers" in seams
     assert b"17approver_endpoint" in seams, "M6.3's in-process endpoint for the route tests"
-    assert b"18with_test_approval" in seams
-    assert b"13TEST_APPROVAL" in seams
+    # M6.6: the host floor's exact-launch fixture, in place of M4d's stand-in.
+    assert b"22with_authorized_launch" in seams
+    assert b"17AUTHORIZED_LAUNCH" in seams
+    assert b"18with_test_approval" not in seams
     assert b"DW_M621_CRASH_CASE" in seams
 
 

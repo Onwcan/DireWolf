@@ -31,7 +31,7 @@ DW := $(PY) scripts/dw.py
         standing-grant-evidence standing-grant-crash-evidence \
         standing-grant-separation standing-grant-mutations \
         budget-ledger-evidence budget-ledger-crash-evidence \
-        budget-ledger-separation budget-ledger-mutations \
+        budget-ledger-separation budget-ledger-mutations host-execution-mutations \
         sandbox-workload-evidence \
         net-http-evidence net-http-mutations sandbox-workload-mutations sandbox-secret-evidence \
         sandbox-secret-mutations sandbox-workspace-evidence sandbox-workspace-mutations \
@@ -222,6 +222,9 @@ budget-ledger-separation: ## M6.5: no release artifact holds the budget hierarch
 
 budget-ledger-mutations: ## M6.5 mutation review (ADR-0085, Proposed): each guard of the budget ledger -- the units and vectors, the root's allocation, the charges and their routes, the reservation and settlement checks, the start's verification, the schema's checks and triggers, the runtime's door -- weakened in turn must fail a named test (Linux)
 	@$(DW) budget-ledger-mutations
+
+host-execution-mutations: ## M6.6 mutation review (ADR-0086, Proposed): each guard of the host process.exec floor -- the opt-in, the shared A2 classifier, the availability decision, the floor's answer and audit, the test builds' exact-launch fixture -- weakened in turn must fail a named test (Linux)
+	@$(DW) host-execution-mutations
 
 sandbox-workload-evidence: ## M5d.1-M5d.2 workloads in real OCI environments: identity, bounds, wall clock, process trees ended, digests, drift, escapes, an agent-shaped workload, the authority's gates, ledger and crash windows; the public process.exec over real DWKP, serve --sandbox-config, the hygiene launcher with real git/Python/pytest; M5e.2 cross-run isolation
 	@$(DW) sandbox-workload-evidence

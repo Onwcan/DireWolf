@@ -2881,3 +2881,113 @@ fn m6_2_1_an_obligation_the_launch_cannot_keep_asks_for_nothing_and_a_kept_one_i
     assert_eq!(fx.approval(&approval), (1, "EXHAUSTED".to_owned()));
     approval_evidence("obligations-unkept-refused-kept-bound", "no-request+bound");
 }
+
+// ---------------------------------------------------------------------------
+// M6.6 (ADR-0086): a genuine A1 approval is never a host approval.
+// ---------------------------------------------------------------------------
+
+/// The host route's `process.exec` of `executable` with `args`, in the run's
+/// workspace.
+fn host_launch(executable: &str, args: &[&str], key: &str) -> crate::state::ProcessRequest {
+    use dwk_proto::dwkp::procops::{ProcessArgs, ProcessExecCall, ToolCallV3};
+    use dwk_proto::wire::scalar::{HostPath, IdempotencyKey, ProcessArg, WorkspacePath};
+    let args = args
+        .iter()
+        .map(|a| ProcessArg::new((*a).to_owned()).unwrap())
+        .collect();
+    let call = ToolCallV3 {
+        fs_read: None,
+        fs_list: None,
+        fs_search: None,
+        fs_stat: None,
+        fs_write: None,
+        fs_patch: None,
+        fs_move: None,
+        fs_delete: None,
+        process_exec: Some(ProcessExecCall {
+            executable: HostPath::new(executable.to_owned()).unwrap(),
+            args: ProcessArgs::new(args).unwrap(),
+            cwd: Some(WorkspacePath::new("/workspace".to_owned()).unwrap()),
+        }),
+        process_status: None,
+        process_kill: None,
+    };
+    crate::state::ProcessRequest::new(call, Some(IdempotencyKey::new(key.to_owned()).unwrap()))
+        .unwrap()
+}
+
+#[test]
+fn m6_6_a_genuine_a1_approval_never_authorises_the_host_launch() {
+    // The registry's own policy, with every host launch allowed, and the
+    // operator's opt-in: everything a host launch needs but A2.
+    let mut policy = approval_policy(2, "10m");
+    let text = &mut policy.sources[0].text;
+    let default = "[[rule]]\nid = \"default\"";
+    assert_eq!(text.matches(default).count(), 1);
+    *text = text.replace(
+        default,
+        "[[rule]]\nid = \"allow-host-exec\"\neffect = \"ALLOW\"\nwhen.verb = \"process.exec\"\n\
+         when.environment = \"host\"\n\n[[rule]]\nid = \"default\"",
+    );
+    let mut fx = Fixture::with(policy, None);
+    fx.config.flags = crate::state::ConfigFlags {
+        security_allow_host_execution: true,
+    };
+    fx.restart(Some(IMAGE));
+    assert!(fx.authority().attach_approvers(&[APPROVER]));
+    let run = ready_run(&mut fx, "r1");
+    // A genuine approval: requested by a denied sandboxed launch, decided by
+    // an approver of the set at A1, on the registry's one decision path.
+    let _approval = fx.requested_and_granted(&run, "k0");
+    let open =
+        "SELECT count(*) FROM approval WHERE assurance = 'A1' AND state = 'OPEN' AND uses = 0";
+    assert_eq!(fx.count(open), 1);
+    // The same executable name and argv, on the host: the floor asks for A2,
+    // and nothing verifies A2. No promotion, no use, no intent, no start.
+    let request = host_launch("/usr/bin/true", &["--approved"], "h1");
+    let (caller, session, epoch) = (fx.caller.unwrap(), fx.session.clone(), fx.epoch);
+    let reply = fx
+        .authority()
+        .process_invoke(&caller, &session, &run, epoch, &request)
+        .unwrap();
+    let crate::state::ProcessReply::Denied(plan) = &reply else {
+        panic!("denied: {reply:?}")
+    };
+    assert_eq!(
+        plan.action().floor(),
+        crate::state::process::Floor::AssuranceUnavailable
+    );
+    assert_eq!(
+        plan.action().reason(),
+        ProcessDecisionReason::ApprovalRequired
+    );
+    assert!(plan.action().policy_satisfied());
+    assert_eq!(fx.count(open), 1, "the A1 approval is not spent");
+    for sql in [
+        "SELECT count(*) FROM approval_use",
+        "SELECT count(*) FROM process_invocation",
+        "SELECT count(*) FROM tool_process",
+        "SELECT count(*) FROM standing_grant_use",
+        "SELECT count(*) FROM approval WHERE assurance = 'A2'",
+    ] {
+        assert_eq!(fx.count(sql), 0, "{sql}");
+    }
+    assert_eq!(
+        fx.count("SELECT count(*) FROM approval_request"),
+        1,
+        "the host launch asked for nothing"
+    );
+    assert!(fx.fake.asked_for("process.start").is_empty());
+    // The approval was genuine: its own sandboxed launch spends it.
+    assert!(ran_or_denied(&fx.ran(&run, "k1", &launch())));
+    assert_eq!(
+        fx.count("SELECT count(*) FROM approval WHERE assurance = 'A1' AND uses = 1"),
+        1
+    );
+    let case = "m6-6-genuine-a1-approval-not-host";
+    let outcome = "host-ASSURANCE_UNAVAILABLE-a1-unspent-then-spent-in-sandbox";
+    println!(
+        "PROC-EVIDENCE {{\"suite\":\"authority-process\",\"case\":\"{case}\",\
+         \"outcome\":\"{outcome}\",\"count\":1}}"
+    );
+}

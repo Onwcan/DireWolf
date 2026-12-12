@@ -228,7 +228,8 @@ def test_adr_0082_is_indexed_counted_and_accepted_with_adr_0081() -> None:
     assert "0082-" in accepted
     assert "0081-" in accepted
     readme = _read(REPO_ROOT / "README.md")
-    count = "86 architecture decision records (0000" + chr(0x2013) + "0085)"
+    # M6.6 added ADR-0086 (Proposed).
+    count = "87 architecture decision records (0000" + chr(0x2013) + "0086)"
     assert count in readme
     report = REPO_ROOT / "docs" / "M6_3_1_APPROVAL_HARDENING.md"
     assert report.is_file()

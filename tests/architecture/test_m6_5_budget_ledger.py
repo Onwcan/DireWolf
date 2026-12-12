@@ -452,11 +452,13 @@ def test_adr_0085_is_accepted_indexed_counted_and_its_digest_added_alone() -> No
     digest = hashlib.sha256(ADR.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     assert entries[73] == f"{digest}  {ADR_NAME}"
     assert sum(entry.endswith("  " + ADR_NAME) for entry in entries) == 1
-    assert _statuses() == {"accepted": 70, "proposed": 12, "superseded": 4}
+    # M6.6 added ADR-0086, Proposed.
+    assert _statuses() == {"accepted": 70, "proposed": 13, "superseded": 4}
     readme = _read(REPO_ROOT / "README.md")
     dash = chr(0x2013)
-    assert f"86 architecture decision records (0000{dash}0085): 70 accepted" in readme
-    assert f"12 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074)." in readme
+    assert f"87 architecture decision records (0000{dash}0086): 70 accepted" in readme
+    proposed = f"13 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074, 0086)."
+    assert proposed in readme
 
 
 # --- the report ------------------------------------------------------------------

@@ -329,5 +329,5 @@ def test_adr_0081_is_accepted_indexed_counted_and_its_answered_decisions_kept() 
     assert "0081-" in manifest, "an accepted record has its digest"
     readme = _read(REPO_ROOT / "README.md")
     # M6.3.2 added ADR-0083 after this record's acceptance, and M6.4 ADR-0084
-    # (accepted 2026-12-06).
-    assert "86 architecture decision records (0000\u20130085)" in readme
+    # (accepted 2026-12-06), M6.5 ADR-0085 and M6.6 ADR-0086 (Proposed).
+    assert "87 architecture decision records (0000\u20130086)" in readme

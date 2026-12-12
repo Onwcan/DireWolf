@@ -1050,6 +1050,60 @@ fn a_sandbox_binding_is_never_a_host_binding() {
     );
 }
 
+/// M6.6 (ADR-0086): a host launch's candidate binding is its executable by
+/// path and digest and its argv in order -- so an approval bound to it would
+/// not cover other bytes at the same path, another path with the same bytes,
+/// or the same arguments in another order. No route builds it: a host launch
+/// needs A2, which nothing verifies, and is never asked for.
+#[test]
+fn m6_6_a_host_candidate_binds_its_executable_its_bytes_and_its_argv_in_order() {
+    let base = exec_host();
+    let launch = |path: &[&str], fill: u8, args: &[&str]| {
+        let action = on_host(executable_capability("process.exec", path, fill));
+        base.with(|c| {
+            c.decision = decided(&action, "exact_action", &["network_deny"]);
+            c.action = action.clone();
+            c.resource = BoundResource::executable(&synthetic::executable(path, fill).unwrap());
+            c.arguments = BoundArguments::argv(args).unwrap();
+        })
+    };
+    let git = ["usr", "bin", "git"];
+    let same = launch(&git, 7, &["push", "--force", "origin"]);
+    assert_eq!(
+        same.bound(),
+        base.bound(),
+        "the candidate is its inputs alone"
+    );
+    let candidates = [
+        same.bound(),
+        launch(&git, 8, &["push", "--force", "origin"]).bound(),
+        launch(
+            &["usr", "local", "bin", "git"],
+            7,
+            &["push", "--force", "origin"],
+        )
+        .bound(),
+        launch(&git, 7, &["push", "origin", "--force"]).bound(),
+        launch(&git, 7, &["push", "--force"]).bound(),
+    ];
+    let distinct: BTreeSet<Vec<u8>> = candidates
+        .iter()
+        .map(|b| b.canonical_bytes().to_vec())
+        .collect();
+    assert_eq!(distinct.len(), candidates.len(), "each is another binding");
+    // The environment member says host, and a host candidate never claims a
+    // sandbox.
+    let text = String::from_utf8(base.bound().canonical_bytes().to_vec()).unwrap();
+    assert!(
+        text.contains(r#""environment_profile":{"kind":"host"}"#),
+        "{text}"
+    );
+    assert_eq!(
+        base.with(|c| c.environment = sandbox_env()).build(),
+        Err(BindingError::EnvironmentMismatch)
+    );
+}
+
 #[test]
 fn every_sandbox_attribute_is_bound() {
     let base = sandbox_exec();

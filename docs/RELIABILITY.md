@@ -120,6 +120,8 @@ Budgets are enforced kernel-side, so exhaustion is a hard stop rather than a req
 
 *As built (M6.5, [ADR-0085](adr/0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md), accepted 2026-12-11; [M6_5_IMPLEMENTATION.md](M6_5_IMPLEMENTATION.md)):* a run's root budget and each route's own budget refuse the next `net.http` hop or workload (`BUDGET_EXHAUSTED`) before anything is resolved or launched. Nothing below -- the soft limit, the reserve, `DRAINING`, `SUSPENDED` -- is built; they need the agent loop. A charge is taken at intent and survives every crash; a restart refills nothing; a start refuses a ledger whose counts are not its records. M6.5.1 adds a workload's capture capacity and a `PROXY_ONLY` environment's allowance, each charged with its intent and kept whatever the outcome; the start also refuses a store in which an effect lacks its required charge (ADR-0085 as revised, accepted 2026-12-11; [M6_5_1_RESOURCE_BUDGET_INTEGRATION.md](M6_5_1_RESOURCE_BUDGET_INTEGRATION.md)).
 
+*As built (M6.6, [ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md), Proposed; [M6_6_IMPLEMENTATION.md](M6_6_IMPLEMENTATION.md)):* a host launch's denial writes its audit record and nothing else -- no intent, key, process row, approval or grant use, or charge -- so a crash or a restart after it leaves nothing to recover or replay; the same request after both daemons restart is decided afresh and denied.
+
 ```
 soft limit (80%)  → warn; router prefers cheaper models
 admission         → kernel withholds a SUMMARISATION RESERVE (3% or 2k tokens, whichever

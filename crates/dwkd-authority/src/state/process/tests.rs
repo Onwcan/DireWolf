@@ -10,11 +10,12 @@
 //!
 //! Two kinds of test live here:
 //!
-//! * **production floor** — no approval: every host `process.exec` is denied
-//!   before any broker contact, whatever policy says;
-//! * **after the floor** — inside [`with_test_approval`], the `#[cfg(test)]`
-//!   stand-in for M6's per-invocation approval, which no build a user runs
-//!   contains.
+//! * **production floor** — every host `process.exec` is denied before any
+//!   broker contact, whatever policy says: it needs A2, which nothing can
+//!   verify (ADR-0078, ADR-0086);
+//! * **after the floor** — inside [`with_authorized_launch`], the
+//!   `#[cfg(test)]` stand-in for a verified A2 approval of one exact launch
+//!   (its executable and argv), which no build a user runs contains.
 
 #![allow(
     clippy::unwrap_used,
@@ -41,7 +42,8 @@ use dwk_proto::wire::scalar::{
     ProcessDecisionReason, ProcessState, ToolFailureReasonV3, ToolRefusalReasonV3, WorkspacePath,
 };
 
-use super::with_test_approval;
+use super::Floor;
+use super::authorized::with_authorized_launch;
 use crate::broker::{
     BrokerDelivery, BrokerError, BrokerFailure, BrokerOrder, EffectBroker, Operation,
     ProcessStartDelivery, ProcessStatusDelivery, StreamDelivery,
@@ -49,6 +51,7 @@ use crate::broker::{
 use crate::capability::PrivacyClass;
 use crate::resource::exec::lookups_on_this_thread;
 use crate::scratch::Scratch;
+use crate::state::approvals::{self, Assurance};
 use crate::state::{
     AgentProfileSpec, AuthenticatedSubject, Authority, CallerContext, ConfigFlags, CrashHook,
     CrashPoint, HookAction, ManualClock, Mode, PolicySet, PolicySource, ProcessOutput,
@@ -526,8 +529,8 @@ fn the_host_floor_refuses_every_launch_without_an_approval_whatever_policy_allow
     let tool = f.tool("tool");
     let reply = f.invoke(&run, exec(&tool, &["status"]), "x1");
     assert_eq!(denied(&reply), ProcessDecisionReason::HostExecutionDisabled);
-    // Opted in: policy allows, the capability covers — and no approval
-    // exists before M6.
+    // Opted in: policy allows, the capability covers — and the launch needs
+    // A2, which nothing can verify (M6.6, ADR-0086).
     let mut f = fixture(true);
     let run = f.run("k1", &universal());
     let tool = f.tool("tool");
@@ -565,7 +568,9 @@ fn an_approved_launch_is_durable_before_the_broker_and_status_and_kill_follow_it
     let mut f = fixture(true);
     let run = f.run("k1", &universal());
     let tool = f.tool("tool");
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &["status", "--short"]), "x1"));
+    let reply = with_authorized_launch(&tool, &["status", "--short"], || {
+        f.invoke(&run, exec(&tool, &["status", "--short"]), "x1")
+    });
     let process = launched(&reply);
     let asked = f.fake.asked();
     assert_eq!(asked.len(), 1);
@@ -652,18 +657,20 @@ fn nothing_reaches_the_broker_without_the_capability_the_policy_or_a_satisfiable
     let mut f = fixture_with(true, &["fs.read:*".to_owned()], None);
     let run = f.run("k1", &["fs.read:*".to_owned()]);
     let tool = f.tool("tool");
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &[]), "x1"));
+    let reply = with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), "x1"));
     assert_eq!(denied(&reply), ProcessDecisionReason::NoCapability);
     // Policy denies the executable.
     let mut f = fixture(true);
     let run = f.run("k1", &universal());
     let named = f.tool("denied-tool");
-    let reply = with_test_approval(|| f.invoke(&run, exec(&named, &[]), "x1"));
+    let reply = with_authorized_launch(&named, &[], || f.invoke(&run, exec(&named, &[]), "x1"));
     assert_eq!(denied(&reply), ProcessDecisionReason::DeniedByRule);
     // Policy requires an approval (reinterpreting argv): none exists, and the
     // floor's stand-in is not one.
     let tool = f.tool("tool");
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &["-c", "x", "sh"]), "x2"));
+    let reply = with_authorized_launch(&tool, &["-c", "x", "sh"], || {
+        f.invoke(&run, exec(&tool, &["-c", "x", "sh"]), "x2")
+    });
     let ProcessReply::Denied(plan) = &reply else {
         panic!("denied: {reply:?}")
     };
@@ -684,13 +691,13 @@ fn nothing_reaches_the_broker_without_the_capability_the_policy_or_a_satisfiable
         ),
     ] {
         let tool = f.tool(name);
-        let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &[]), name));
+        let reply = with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), name));
         assert_eq!(denied(&reply), expected, "{name}");
     }
     assert!(f.fake.asked().is_empty(), "no broker contact");
     // max_output_bytes and audit_level are kept: half each stream.
     let capped = f.tool("capped-tool");
-    let reply = with_test_approval(|| f.invoke(&run, exec(&capped, &[]), "x9"));
+    let reply = with_authorized_launch(&capped, &[], || f.invoke(&run, exec(&capped, &[]), "x9"));
     let _ = launched(&reply);
     assert_eq!(f.fake.asked()[0].stream_limit, Some(512));
     evidence("no-capability", "NO_CAPABILITY-zero-broker");
@@ -712,7 +719,7 @@ fn status_and_kill_need_their_own_verbs_on_the_identity_the_process_was_launched
     let mut f = fixture_with(true, &exec_only, None);
     let run = f.run("k1", &exec_only);
     let tool = f.tool("tool");
-    let process = launched(&with_test_approval(|| {
+    let process = launched(&with_authorized_launch(&tool, &[], || {
         f.invoke(&run, exec(&tool, &[]), "x1")
     }));
     let reply = f.invoke(&run, status(&process), "x2");
@@ -730,9 +737,9 @@ fn a_key_names_one_invocation_and_an_ambiguous_effect_is_never_repeated() {
     let mut f = fixture(true);
     let run = f.run("k1", &universal());
     let tool = f.tool("tool");
-    let first = with_test_approval(|| f.invoke(&run, exec(&tool, &[]), "same"));
+    let first = with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), "same"));
     let process = launched(&first);
-    let again = with_test_approval(|| f.invoke(&run, exec(&tool, &[]), "same"));
+    let again = with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), "same"));
     assert!(matches!(
         again,
         ProcessReply::Refused(_, ToolRefusalReasonV3::IdempotencyKeyReused)
@@ -753,7 +760,8 @@ fn a_key_names_one_invocation_and_an_ambiguous_effect_is_never_repeated() {
     f.fake.then(Err(BrokerError::after_sending(
         BrokerFailure::Indeterminate(Indeterminate::LaunchUnconfirmed),
     )));
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &[]), "x-unknown"));
+    let reply =
+        with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), "x-unknown"));
     let ProcessReply::Failed { reason, .. } = reply else {
         panic!("failed: {reply:?}")
     };
@@ -781,7 +789,8 @@ fn a_key_names_one_invocation_and_an_ambiguous_effect_is_never_repeated() {
         .then(Err(BrokerError::after_sending(BrokerFailure::Refused(
             BrokerRefusal::DigestMismatch,
         ))));
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &[]), "x-refused"));
+    let reply =
+        with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), "x-refused"));
     let ProcessReply::Failed { reason, .. } = reply else {
         panic!("failed: {reply:?}")
     };
@@ -808,7 +817,7 @@ fn a_process_is_its_runs_alone_and_a_stale_generation_is_unobservable() {
     let mut f = fixture(true);
     let run = f.run("k1", &universal());
     let tool = f.tool("tool");
-    let process = launched(&with_test_approval(|| {
+    let process = launched(&with_authorized_launch(&tool, &[], || {
         f.invoke(&run, exec(&tool, &[]), "x1")
     }));
     // Another run in the same session names it: refused before the broker.
@@ -919,7 +928,7 @@ fn a_new_process_declaration_is_resolved_a_stored_one_is_not_and_new_bytes_are_a
     assert_eq!(granted, [format!("process.exec:{tool}@{digest}")]);
     // The grant covers the executable it names — resolved afresh.
     let before = lookups_on_this_thread();
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &[]), "x1"));
+    let reply = with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), "x1"));
     assert!(
         lookups_on_this_thread() > before,
         "a launch resolves its executable"
@@ -927,7 +936,7 @@ fn a_new_process_declaration_is_resolved_a_stored_one_is_not_and_new_bytes_are_a
     let _ = launched(&reply);
     // New bytes at the same path: the stored grant does not cover them.
     std::fs::write(&tool, b"\x7fELF\x02\x01\x01\x00an updated package").unwrap();
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &[]), "x2"));
+    let reply = with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), "x2"));
     assert_eq!(denied(&reply), ProcessDecisionReason::NoCapability);
     // Deleted: the grant still reads back, and covers nothing that exists.
     std::fs::remove_file(&tool).unwrap();
@@ -942,7 +951,7 @@ fn a_new_process_declaration_is_resolved_a_stored_one_is_not_and_new_bytes_are_a
         dwk_proto::dwkp::DwkpBody::EffectiveAuthority(a) if a.granted.len() == 1
     ));
     assert!(matches!(
-        with_test_approval(|| f.invoke(&run, exec(&tool, &[]), "x3")),
+        with_authorized_launch(&tool, &[], || f.invoke(&run, exec(&tool, &[]), "x3")),
         ProcessReply::Refused(_, ToolRefusalReasonV3::ExecutableNotFound)
     ));
     evidence("new-process-declaration", "resolved");
@@ -978,7 +987,8 @@ fn argv_allowlist_binds_the_first_argument_and_nothing_else() {
         format!("a{n}")
     };
     for args in [&["status"][..], &["diff", "--stat"], &["log", "-1"]] {
-        let reply = with_test_approval(|| f.invoke(&run, exec(&tool, args), &key()));
+        let reply =
+            with_authorized_launch(&tool, args, || f.invoke(&run, exec(&tool, args), &key()));
         assert!(
             matches!(reply, ProcessReply::Done { .. }),
             "{args:?}: {reply:?}"
@@ -993,7 +1003,8 @@ fn argv_allowlist_binds_the_first_argument_and_nothing_else() {
         &["stat"],
         &[],
     ] {
-        let reply = with_test_approval(|| f.invoke(&run, exec(&tool, args), &key()));
+        let reply =
+            with_authorized_launch(&tool, args, || f.invoke(&run, exec(&tool, args), &key()));
         assert_eq!(
             denied(&reply),
             ProcessDecisionReason::NoCapability,
@@ -1031,7 +1042,9 @@ fn a_preview_decides_the_same_plan_and_changes_nothing() {
     // The file changes between preview and invocation: the invocation
     // decides on what is there now, not on what the preview saw.
     std::fs::write(&tool, b"\x7fELF\x02\x01\x01\x00changed after the preview").unwrap();
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &["status"]), "x1"));
+    let reply = with_authorized_launch(&tool, &["status"], || {
+        f.invoke(&run, exec(&tool, &["status"]), "x1")
+    });
     let ProcessReply::Done { plan, .. } = &reply else {
         panic!("done: {reply:?}")
     };
@@ -1056,7 +1069,7 @@ fn a_restart_ends_open_process_invocations_and_repeats_nothing() {
     let mut f = fixture_with(true, &universal(), Some(hook));
     let run = f.run("k1", &universal());
     let tool = f.tool("tool");
-    let process = launched(&with_test_approval(|| {
+    let process = launched(&with_authorized_launch(&tool, &[], || {
         f.invoke(&run, exec(&tool, &[]), "x1")
     }));
     ARMED.store(true, Ordering::SeqCst);
@@ -1067,7 +1080,7 @@ fn a_restart_ends_open_process_invocations_and_repeats_nothing() {
         Some(IdempotencyKey::new("x2".to_owned()).unwrap()),
     )
     .unwrap();
-    assert!(with_test_approval(|| {
+    assert!(with_authorized_launch(&tool, &[], || {
         f.authority()
             .process_invoke(&caller, &session, &run, epoch, &request)
             .is_err()
@@ -1313,9 +1326,11 @@ fn every_crash_point_of_a_launch_a_kill_and_a_status_is_recorded_and_nothing_is_
         let tool = f.tool("tool");
         let process = match case.tool {
             Crashed::Exec => None,
-            Crashed::Kill | Crashed::Status => Some(launched(&with_test_approval(|| {
-                f.invoke(&run, exec(&tool, &[]), "setup")
-            }))),
+            Crashed::Kill | Crashed::Status => {
+                Some(launched(&with_authorized_launch(&tool, &[], || {
+                    f.invoke(&run, exec(&tool, &[]), "setup")
+                })))
+            }
         };
         let setup_rows = f.rows("SELECT invocation_id FROM process_invocation").len();
         let before = f.fake.asked().len();
@@ -1335,7 +1350,7 @@ fn every_crash_point_of_a_launch_a_kill_and_a_status_is_recorded_and_nothing_is_
             Some(IdempotencyKey::new("crashing".to_owned()).unwrap()),
         )
         .unwrap();
-        let answered = with_test_approval(|| {
+        let answered = with_authorized_launch(&tool, &[], || {
             f.authority()
                 .process_invoke(&caller, &session, &run, epoch, &request)
         });
@@ -1392,11 +1407,15 @@ fn f01_a_host_launch_by_an_external_run_marks_its_root_and_what_returns_from_it_
         )
         .unwrap();
     let tool = f.tool("tool");
-    let reply = with_test_approval(|| f.invoke(&tainted, exec(&tool, &["status"]), "x1"));
+    let reply = with_authorized_launch(&tool, &["status"], || {
+        f.invoke(&tainted, exec(&tool, &["status"]), "x1")
+    });
     launched(&reply);
     assert_eq!(f.rows("SELECT tool FROM workspace_taint"), ["process.exec"]);
     // Another run's process on the same root.
-    let reply = with_test_approval(|| f.invoke(&other, exec(&tool, &["status"]), "x2"));
+    let reply = with_authorized_launch(&tool, &["status"], || {
+        f.invoke(&other, exec(&tool, &["status"]), "x2")
+    });
     let process = launched(&reply);
     assert!(matches!(
         f.invoke(&other, status(&process), "x3"),
@@ -1450,7 +1469,9 @@ fn f02_a_run_release_waits_for_a_decided_host_launch() {
         )
         .unwrap();
     });
-    let reply = with_test_approval(|| f.invoke(&run, exec(&tool, &["status"]), "x1"));
+    let reply = with_authorized_launch(&tool, &["status"], || {
+        f.invoke(&run, exec(&tool, &["status"]), "x1")
+    });
     meantime.join();
     assert!(matches!(rx.recv().unwrap(), Reply::Done(())));
     assert!(
@@ -1465,7 +1486,240 @@ fn f02_a_run_release_waits_for_a_decided_host_launch() {
         asked[0].active_runs, 1,
         "the launch reached the broker after its run was released"
     );
-    let next = with_test_approval(|| f.invoke(&run, exec(&tool, &["status"]), "x2"));
+    let next = with_authorized_launch(&tool, &["status"], || {
+        f.invoke(&run, exec(&tool, &["status"]), "x2")
+    });
     assert!(matches!(next, ProcessReply::Refused(..)), "{next:?}");
     assert_eq!(f.fake.asked().len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// M6.6 (ADR-0086): the host floor is ADR-0078's assurance decision.
+// ---------------------------------------------------------------------------
+
+fn count(f: &Fixture, sql: &str) -> i64 {
+    f.db().query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+/// `(host_floor, assurance_required)` of every `tool.denied` record, in
+/// order.
+fn denials(f: &Fixture) -> Vec<(String, Option<String>)> {
+    crate::state::read_audit_log(&f.scratch.path().join("state").join("audit.log"))
+        .unwrap()
+        .iter()
+        .filter(|r| r.event() == "tool.denied")
+        .map(|r| {
+            (
+                r.text("host_floor").unwrap_or_default().to_owned(),
+                r.text("assurance_required").map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+/// Every table a launch, its key, an approval, a standing grant or a budget
+/// writes: a denial leaves a row in none of them.
+const AFTER_THE_FLOOR: [&str; 7] = [
+    "SELECT count(*) FROM process_invocation",
+    "SELECT count(*) FROM tool_process",
+    "SELECT count(*) FROM process_idempotency",
+    "SELECT count(*) FROM approval_request",
+    "SELECT count(*) FROM approval_use",
+    "SELECT count(*) FROM standing_grant_use",
+    "SELECT count(*) FROM budget_spend",
+];
+
+fn floor_of(reply: &ProcessReply) -> Floor {
+    match reply {
+        ProcessReply::Denied(plan)
+        | ProcessReply::Previewed(plan)
+        | ProcessReply::Done { plan, .. } => plan.action().floor(),
+        other => panic!("a decided plan: {other:?}"),
+    }
+}
+
+#[test]
+fn m6_6_a_host_launch_needs_a2_and_no_build_can_verify_it() {
+    let mut f = fixture(true);
+    let run = f.run("k1", &universal());
+    let tool = f.tool("tool");
+    let reply = f.invoke(&run, exec(&tool, &["status"]), "x1");
+    let ProcessReply::Denied(plan) = &reply else {
+        panic!("denied: {reply:?}")
+    };
+    let action = plan.action();
+    // Opted in, the capability covering it, policy allowing it: the shared
+    // classifier says A2, and A2 cannot be verified (ADR-0078 §1, OD-3).
+    assert!(action.record().capability_satisfied());
+    assert!(action.policy_satisfied());
+    assert_eq!(approvals::required(action.action(), false), Assurance::A2);
+    assert!(!approvals::available(Assurance::A2));
+    assert!(approvals::available(Assurance::A1));
+    assert_eq!(action.floor(), Floor::AssuranceUnavailable);
+    assert!(!plan.permits());
+    assert_eq!(action.reason(), ProcessDecisionReason::ApprovalRequired);
+    // A preview decides the same, and is no approval.
+    let preview = f.preview(&run, exec(&tool, &["status"]));
+    assert!(matches!(preview, ProcessReply::Previewed(_)));
+    assert_eq!(floor_of(&preview), Floor::AssuranceUnavailable);
+    // Opted out: the operator's opt-in is decided first.
+    let mut off = fixture(false);
+    let run_off = off.run("k1", &universal());
+    let tool_off = off.tool("tool");
+    let reply = off.invoke(&run_off, exec(&tool_off, &["status"]), "x1");
+    assert_eq!(floor_of(&reply), Floor::HostExecutionDisabled);
+    // The audit names the floor and the level the launch needs -- never a
+    // level anything verified.
+    assert_eq!(
+        denials(&f),
+        [("ASSURANCE_UNAVAILABLE".to_owned(), Some("A2".to_owned()))]
+    );
+    assert_eq!(
+        denials(&off),
+        [("HOST_EXECUTION_DISABLED".to_owned(), Some("A2".to_owned()))]
+    );
+    // Nothing after the floor exists: no broker contact, no intent, no
+    // LAUNCHING row, no key, no request, no use, no charge.
+    for decided in [&f, &off] {
+        assert!(decided.fake.asked().is_empty());
+        for sql in AFTER_THE_FLOOR {
+            assert_eq!(count(decided, sql), 0, "{sql}");
+        }
+    }
+    evidence("m6-6-host-launch-needs-a2", "ASSURANCE_UNAVAILABLE");
+    evidence(
+        "m6-6-preview-is-no-approval",
+        "ASSURANCE_UNAVAILABLE-no-rows",
+    );
+    evidence("m6-6-denial-leaves-nothing", "zero-broker-zero-rows");
+}
+
+#[test]
+fn m6_6_no_stored_approval_opens_the_host_floor_whatever_its_label() {
+    let mut f = fixture(true);
+    let run = f.run("k1", &universal());
+    let tool = f.tool("tool");
+    // Rows no registry writes for a host launch: an OPEN approval at A1 and
+    // one labelled A2, each on a request of this run, every use left. A
+    // label is a column, not a presence factor anybody verified.
+    let conn = f.db();
+    for (n, level, binding) in [(1_u32, "A1", "ab"), (2, "A2", "cd")] {
+        let request = format!("{n:064x}");
+        conn.execute(
+            "INSERT INTO approval_request (request_id, run_id, session_id, requester, epoch, \
+             incarnation, idempotency_key, binding_schema, binding_sha256, binding, scope, ttl_s, \
+             max_uses, assurance_required, policy_revision, rule_id, requested_ms, not_after_ms, \
+             state) SELECT ?1, run_id, session_id, subject, epoch, 1, ?2, \
+             'direwolf.approval.binding.v1', ?3, X'7B7D', 'exact_action', 600, 5, ?4, ?3, \
+             'allow-host-process', ?5, ?6, 'PENDING' FROM run WHERE run_id = ?7",
+            rusqlite::params![
+                request,
+                format!("host-{n}"),
+                binding.repeat(32),
+                level,
+                i64::try_from(START_MS).unwrap(),
+                i64::try_from(START_MS + 600_000).unwrap(),
+                run.as_str()
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO approval (approval_id, request_id, approver, channel, assurance, \
+             granted_ms, not_after_ms, max_uses, uses, state) \
+             VALUES (?1, ?2, 'uid:4242', 'APPROVER_ENDPOINT', ?3, ?4, ?5, 5, 0, 'OPEN')",
+            rusqlite::params![
+                format!("{:064x}", n + 10),
+                request,
+                level,
+                i64::try_from(START_MS).unwrap(),
+                i64::try_from(START_MS + 600_000).unwrap()
+            ],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    for (key, args) in [("x1", &["status"][..]), ("x2", &[])] {
+        let reply = f.invoke(&run, exec(&tool, args), key);
+        assert!(matches!(reply, ProcessReply::Denied(_)), "{key}");
+        assert_eq!(floor_of(&reply), Floor::AssuranceUnavailable, "{key}");
+    }
+    assert!(f.fake.asked().is_empty());
+    // Neither was read as authority, neither was spent.
+    assert_eq!(
+        f.rows("SELECT assurance || ':' || state || ':' || uses FROM approval ORDER BY assurance"),
+        ["A1:OPEN:0", "A2:OPEN:0"]
+    );
+    assert_eq!(count(&f, "SELECT count(*) FROM approval_use"), 0);
+    assert_eq!(count(&f, "SELECT count(*) FROM process_invocation"), 0);
+    evidence("m6-6-stored-a1-approval", "ignored-unspent");
+    evidence("m6-6-stored-a2-label", "ignored-unspent");
+}
+
+#[test]
+fn m6_6_the_test_fixture_passes_one_exact_launch_and_nothing_else() {
+    let mut f = fixture(true);
+    let run = f.run("k1", &universal());
+    let tool = f.tool("tool");
+    let other = f.tool("capped-tool");
+    with_authorized_launch(&tool, &["a", "b"], || {
+        // Another argv, another order, another executable: the real floor.
+        for (key, call) in [
+            ("x1", exec(&tool, &["a"])),
+            ("x2", exec(&tool, &["b", "a"])),
+            ("x3", exec(&tool, &["a", "b", "c"])),
+            ("x4", exec(&other, &["a", "b"])),
+        ] {
+            let reply = f.invoke(&run, call, key);
+            assert_eq!(floor_of(&reply), Floor::AssuranceUnavailable, "{key}");
+        }
+        assert!(f.fake.asked().is_empty());
+        // Its own launch passes.
+        let reply = f.invoke(&run, exec(&tool, &["a", "b"]), "x5");
+        assert_eq!(floor_of(&reply), Floor::Passed);
+        let _ = launched(&reply);
+    });
+    // Outside its scope nothing passes -- nor after a panic inside it.
+    let reply = f.invoke(&run, exec(&tool, &["a", "b"]), "x6");
+    assert_eq!(floor_of(&reply), Floor::AssuranceUnavailable);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        with_authorized_launch(&tool, &["a", "b"], || panic!("inside the fixture"))
+    }));
+    assert!(unwound.is_err());
+    let reply = f.invoke(&run, exec(&tool, &["a", "b"]), "x7");
+    assert_eq!(floor_of(&reply), Floor::AssuranceUnavailable);
+    // New bytes at the authorised path after the authorisation: another
+    // executable, which nothing authorised.
+    with_authorized_launch(&tool, &["a", "b"], || {
+        std::fs::write(&tool, b"\x7fELF\x02\x01\x01\x00replaced after the approval").unwrap();
+        let reply = f.invoke(&run, exec(&tool, &["a", "b"]), "x8");
+        assert_eq!(floor_of(&reply), Floor::AssuranceUnavailable);
+    });
+    // It never passes what the floor or the gates stop first: the opt-in,
+    // a policy denial.
+    let mut off = fixture(false);
+    let run_off = off.run("k1", &universal());
+    let tool_off = off.tool("tool");
+    let reply = with_authorized_launch(&tool_off, &[], || {
+        off.invoke(&run_off, exec(&tool_off, &[]), "y1")
+    });
+    assert_eq!(floor_of(&reply), Floor::HostExecutionDisabled);
+    let denied_tool = f.tool("denied-tool");
+    let reply = with_authorized_launch(&denied_tool, &[], || {
+        f.invoke(&run, exec(&denied_tool, &[]), "y2")
+    });
+    assert_eq!(denied(&reply), ProcessDecisionReason::DeniedByRule);
+    let ops: Vec<&str> = f.fake.asked().iter().map(|a| a.operation).collect();
+    assert_eq!(ops, ["process.start"], "the fixture's own launch alone");
+    assert!(off.fake.asked().is_empty());
+    evidence(
+        "m6-6-fixture-exact-argv",
+        "other-argv-ASSURANCE_UNAVAILABLE",
+    );
+    evidence(
+        "m6-6-fixture-exact-executable",
+        "other-executable-ASSURANCE_UNAVAILABLE",
+    );
+    evidence("m6-6-fixture-scoped", "cleared-on-return-and-panic");
+    evidence("m6-6-executable-drift", "new-bytes-ASSURANCE_UNAVAILABLE");
+    evidence("m6-6-fixture-below-the-gates", "opt-in-and-policy-first");
 }

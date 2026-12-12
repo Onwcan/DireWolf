@@ -148,8 +148,10 @@ nothing.
   `direwolf-config` and `direwolf-install`
   ([F12_POLICY_PACK_USABILITY.md](F12_POLICY_PACK_USABILITY.md) §6).
 - `--allow-host-execution` sets the policy flag, and no host launch follows
-  from it: a host launch also needs a per-invocation approval, which no build
-  has before M6.
+  from it: a host launch also needs a per-invocation approval at A2, which no
+  build can verify (M6.6, ADR-0086, Proposed). An opted-in launch is denied
+  `APPROVAL_REQUIRED`; its audit record says `host_floor: ASSURANCE_UNAVAILABLE`
+  and `assurance_required: A2`.
 
 ### Network egress
 
@@ -400,11 +402,12 @@ rule `operator-egress-ceiling`.
   -- and child budgets (M6.5 charges each run's root budget, M6.5.1 its
   workloads' capture capacity and its environments' proxy allowances; a
   child's exists only in test builds); model providers and model egress (M7); host
-  execution (M6.6).
+  execution (M6.6 wires its floor and shows it denying; enabling it needs a
+  presence factor).
 - Model search and download (ADR-0072 OM-2, after M7).
 - Per-environment uid remapping (F-05, blocked on the runtime); the broker's
-  posture in the authority's record (protocol 13, deferred); Landlock (with
-  M6's host execution).
+  posture in the authority's record (protocol 13, deferred); Landlock (not
+  implemented: a reviewed dependency decision, ADR-0086 OD-8).
 - Released binaries, packages, signatures and an SBOM (M18).
 
 ## 12. Capability inventory, by state (2026-11-21)
@@ -438,8 +441,8 @@ offline model library, which is not an inference provider (§8).
   `x86_64` only.
 
 **Partially completed or deferred.** A user namespace per environment
-(F-05, blocked on the runtime); protocol 13 with F-03's D6; Landlock, with
-M6's host execution; host execution itself (M6); a `model_download`
+(F-05, blocked on the runtime); protocol 13 with F-03's D6; Landlock (ADR-0086
+OD-8); host execution itself (a presence factor first); a `model_download`
 operation and its streaming (ADR-0071 OF-3, ADR-0072 OM-2); per-entry egress
 quotas (OF-3); F-12's artifact capture (M8).
 

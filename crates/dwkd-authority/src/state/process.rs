@@ -27,21 +27,32 @@
 //!
 //! # The host floor
 //!
-//! Every process this milestone can start runs **on the host**, with the
-//! broker's privileges: there is no execution environment until M5
-//! (`SANDBOX.md` §4). The kernel therefore performs a host `process.exec` only
-//! if **both** hold, whatever policy says:
+//! Every process this route starts runs **on the host**, with the broker's
+//! privileges (`SANDBOX.md` §4); a sandboxed launch is the workload route's
+//! (`state/workload.rs`), never this one. The kernel performs a host
+//! `process.exec` only if **both** hold, whatever policy says (ADR-0045 §3):
 //!
 //! 1. the operator opted in (`--allow-host-execution`, policy's
 //!    `security.allow_host_execution`) — otherwise `HOST_EXECUTION_DISABLED`;
-//! 2. a **per-invocation approval** exists — otherwise `APPROVAL_REQUIRED`.
+//! 2. a **per-invocation approval at the assurance the action needs** exists
+//!    — otherwise `APPROVAL_REQUIRED`.
 //!
-//! Approvals are M6's. **No production build of M4d has one**, so no
-//! production `process.exec` launches anything: it is planned, decided, audited
-//! and refused. There is no flag, feature or environment variable that
-//! supplies an approval. The one stand-in is `#[cfg(test)]` — it exists in this
-//! crate's unit tests only, where the durable machinery after the floor is
-//! exercised against an in-process fake broker (ADR-0045 §2, evidence D); the
+//! Since M6.6 ([ADR-0086], Proposed) the second condition is ADR-0078's:
+//! [`approvals::required`] classifies the launch -- every host action is A2 --
+//! and [`approvals::available`] says whether that level can be verified at
+//! all. A2 needs a presence factor and none exists, so the floor stops at
+//! `ASSURANCE_UNAVAILABLE` (answered `APPROVAL_REQUIRED`, the wire's existing
+//! reason): **no production build launches anything on the host**. Nothing is
+//! asked of an approver, no approval or standing grant is read or spent, no
+//! budget is charged, no intent is recorded. There is no flag, feature,
+//! environment variable, policy, stored label or approval that changes it.
+//!
+//! The authority's test builds carry one fixture, [`authorized`]: a stand-in
+//! for a verified A2 approval of **one exact launch** -- one executable by its
+//! canonical path and one argv -- so that the durable machinery after the
+//! floor is exercised against an in-process fake broker (ADR-0045 §2,
+//! evidence D). It replaces M4d's blanket thread-local stand-in, and it can
+//! only pass a launch the real floor stopped at `ASSURANCE_UNAVAILABLE`. The
 //! broker's own launch path is exercised by the real broker binary through a
 //! test authority peer (evidence C).
 //!
@@ -50,6 +61,7 @@
 //! production never records.
 //!
 //! [ADR-0045]: ../../../../../docs/adr/0045-m4d-process-execution-broker.md
+//! [ADR-0086]: ../../../../../docs/adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md
 
 use dwk_proto::brokerp::{BrokerGeneration, BrokerRefusal, ExecEnvironment};
 use dwk_proto::dwkp::procops::ToolCallV3;
@@ -79,6 +91,7 @@ use crate::resource::{CanonicalPath, ExecutableIdentity};
 
 use super::Work;
 use super::admission;
+use super::approvals;
 use super::audit::{AuditEvent, Field, Fields};
 use super::config::RootBinding;
 use super::digest::{self, DomainHash, Sha256Hash};
@@ -430,40 +443,121 @@ pub(super) const fn failure_reason(failure: BrokerFailure) -> ToolFailureReasonV
 }
 
 // ---------------------------------------------------------------------------
-// The approval stand-in.
+// The host floor (ADR-0045 §3, ADR-0078, ADR-0086).
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
-thread_local! {
-    static TEST_APPROVAL: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
-}
-
-/// Run `work` as though every host `process.exec` it decides carried a
-/// per-invocation approval. **`#[cfg(test)]`**: it exists in this crate's unit
-/// tests only — never in a build a user runs, never behind a feature, and not
-/// reachable from an integration test, which links the library compiled
-/// without `cfg(test)`. It stands in for M6 so that the durable machinery
-/// after the floor can be tested against an in-process fake broker; it proves
-/// nothing about approvals themselves. Its callers resolve real executables,
-/// which only Linux does.
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) fn with_test_approval<T>(work: impl FnOnce() -> T) -> T {
-    TEST_APPROVAL.with(|slot| slot.set(true));
-    let result = work();
-    TEST_APPROVAL.with(|slot| slot.set(false));
-    result
-}
-
-/// Whether a per-invocation approval exists for a host launch. In every
-/// production build: **no** — approvals are M6's.
-fn approved() -> bool {
-    #[cfg(test)]
-    {
-        TEST_APPROVAL.with(core::cell::Cell::get)
+/// Where the floor leaves a host launch: the operator's opt-in, then the
+/// assurance the launch needs (ADR-0078 §1, the shared classifier) and
+/// whether that level can be verified at all. In every build, `Passed` is
+/// never returned here: a host action is A2, A2 is unavailable, and the host
+/// route has no approval to spend at any level.
+fn host_floor(action: &CanonicalAction, active: &ActiveAuthority) -> Floor {
+    if !active.flags.security_allow_host_execution {
+        return Floor::HostExecutionDisabled;
     }
-    #[cfg(not(test))]
-    {
-        false
+    if approvals::available(approvals::required(action, false)) {
+        Floor::ApprovalRequired
+    } else {
+        Floor::AssuranceUnavailable
+    }
+}
+
+/// A test build's stand-in for the one thing no build has: a verified A2
+/// approval of **one exact host launch** -- one executable, by its canonical
+/// path and the SHA-256 of its bytes, and one argv, in order (ADR-0086 §6). **`#[cfg(test)]`, Linux**: it
+/// exists in this crate's unit tests only -- never in a build a user runs,
+/// never behind a feature or a variable, and not reachable from an
+/// integration test, which links the library compiled without `cfg(test)`.
+///
+/// It replaces M4d's thread-local that passed every launch: this one passes
+/// only a launch the real floor stopped at [`Floor::AssuranceUnavailable`]
+/// -- opted in, A2 needed, no presence factor -- whose executable, bytes and
+/// argv are the fixture's, and it is gone when its scope ends, by return or
+/// by panic. It proves nothing about approvals; it lets the durable machinery
+/// after the floor be tested against an in-process fake broker.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod authorized {
+    use core::fmt::Write as _;
+    use std::cell::RefCell;
+
+    use sha2::Digest as _;
+
+    use super::{Floor, Launch};
+    use crate::resource::ExecutableIdentity;
+
+    /// One exact launch: its executable's canonical path, the SHA-256 of the
+    /// bytes there when the fixture was installed, and its argv.
+    struct ExactLaunch {
+        executable: String,
+        sha256: String,
+        args: Vec<String>,
+    }
+
+    thread_local! {
+        static AUTHORIZED_LAUNCH: RefCell<Option<ExactLaunch>> = const { RefCell::new(None) };
+    }
+
+    /// Clears the fixture when its scope ends, however it ends.
+    struct Scope;
+
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            AUTHORIZED_LAUNCH.with(|slot| slot.borrow_mut().take());
+        }
+    }
+
+    /// Run `work` as though a verified A2 approval existed for the launch of
+    /// `executable` (canonicalised, with the bytes it holds now) with exactly
+    /// `args`, and for nothing else.
+    pub(crate) fn with_authorized_launch<T>(
+        executable: &str,
+        args: &[&str],
+        work: impl FnOnce() -> T,
+    ) -> T {
+        let path = std::fs::canonicalize(executable).unwrap_or_else(|_| executable.into());
+        let sha256 = std::fs::read(&path).map_or_else(
+            |_| String::new(),
+            |bytes| {
+                sha2::Sha256::digest(bytes)
+                    .iter()
+                    .fold(String::new(), |mut text, b| {
+                        let _ = write!(text, "{b:02x}");
+                        text
+                    })
+            },
+        );
+        AUTHORIZED_LAUNCH.with(|slot| {
+            *slot.borrow_mut() = Some(ExactLaunch {
+                executable: path.to_string_lossy().into_owned(),
+                sha256,
+                args: args.iter().map(|a| (*a).to_owned()).collect(),
+            });
+        });
+        let _scope = Scope;
+        work()
+    }
+
+    /// `floor`, or `Passed` for the fixture's own launch where the real
+    /// floor stopped at `AssuranceUnavailable`.
+    pub(super) fn floor(
+        floor: Floor,
+        executable: &ExecutableIdentity,
+        launch: Option<&Launch>,
+    ) -> Floor {
+        let exact = AUTHORIZED_LAUNCH.with(|slot| {
+            slot.borrow().as_ref().is_some_and(|exact| {
+                launch.is_some_and(|launch| {
+                    exact.executable == executable.path().to_string()
+                        && exact.sha256 == executable.digest().to_string()
+                        && exact.args == launch.args
+                })
+            })
+        });
+        if floor == Floor::AssuranceUnavailable && exact {
+            Floor::Passed
+        } else {
+            floor
+        }
     }
 }
 
@@ -478,9 +572,16 @@ pub enum Floor {
     NotApplicable,
     /// The operator has not opted in to host execution.
     HostExecutionDisabled,
-    /// Opted in, and no per-invocation approval exists.
+    /// Opted in; the launch needs A2 (every host action does, ADR-0078 §1)
+    /// and no presence factor exists to verify it: nothing can be asked for
+    /// or spent. Every production host launch ends here.
+    AssuranceUnavailable,
+    /// Opted in, at a level that could be verified, with no verified approval
+    /// of this exact launch. No build reaches it today -- the host route asks
+    /// for and spends no approval at any level.
     ApprovalRequired,
-    /// Opted in and approved.
+    /// Opted in and approved. Only a test build's [`authorized`] fixture
+    /// produces it.
     Passed,
 }
 
@@ -640,8 +741,9 @@ impl ProcessAction {
             Effect::Allow if !self.obligations_enforced => {
                 ProcessDecisionReason::ObligationUnenforceable
             }
-            // REQUIRE_APPROVAL, or ALLOW with the floor's approval missing:
-            // either way no approval exists.
+            // REQUIRE_APPROVAL, or ALLOW with the floor unpassed: no verified
+            // approval at the level the launch needs exists -- for a host
+            // launch, A2, which nothing can verify (ADR-0078 OD-3).
             _ => ProcessDecisionReason::ApprovalRequired,
         }
     }
@@ -847,16 +949,12 @@ fn decide_plan(
         launch.stream_limit = stream_limit;
     }
     let floor = if verb == ProcessVerb::ProcessExec {
-        if !active.flags.security_allow_host_execution {
-            Floor::HostExecutionDisabled
-        } else if approved() {
-            Floor::Passed
-        } else {
-            Floor::ApprovalRequired
-        }
+        host_floor(&action, active)
     } else {
         Floor::NotApplicable
     };
+    #[cfg(all(test, target_os = "linux"))]
+    let floor = authorized::floor(floor, &executable, launch.as_ref());
     Ok(ProcessPlan {
         tool,
         action: ProcessAction {
@@ -1245,9 +1343,17 @@ fn plan_fields(active: &ActiveAuthority, plan: &ProcessPlan) -> Fields {
             match action.floor() {
                 Floor::NotApplicable => "NOT_APPLICABLE",
                 Floor::HostExecutionDisabled => "HOST_EXECUTION_DISABLED",
+                Floor::AssuranceUnavailable => "ASSURANCE_UNAVAILABLE",
                 Floor::ApprovalRequired => "APPROVAL_REQUIRED",
                 Floor::Passed => "PASSED",
             },
+        )
+        // The level a launch needs, from the shared classifier (ADR-0078
+        // §1): what the floor asked for, never a level anything verified.
+        .maybe_text(
+            "assurance_required",
+            (action.verb() == ProcessVerb::ProcessExec)
+                .then(|| approvals::required(action.action(), false).as_str().to_owned()),
         )
         .text("reason", action.reason().as_str());
     if let Some(launch) = action.launch() {

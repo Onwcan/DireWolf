@@ -1647,7 +1647,8 @@ PROC_EVIDENCE_PREFIX = "PROC-EVIDENCE "
 #                            broker: decisions, durable order, idempotency,
 #                            UNKNOWN, lookups, argv_allowlist, crash windows.
 #                            Not process-execution evidence;
-#   production-floor         the released daemons: no process can be launched;
+#   production-floor         the released daemons: no process can be launched,
+#                            the floor at A2, which nothing verifies (M6.6);
 #   hygiene-override         real git and python3 undoing the environment form
 #                            of workspace_exec_hygiene (why it is denied);
 #   broker-process           the REAL broker module and helper starting real
@@ -1716,6 +1717,21 @@ PROC_CASES = (
     ("authority-process", "crash-S1-after-validation"),
     ("authority-process", "crash-S2-broker-inspection-lost"),
     ("authority-process", "crash-S3-result-before-outcome"),
+    # F-01's host launch, printed since F-01 and required since M6.6, when
+    # the parser began refusing a case in no inventory.
+    ("authority-process", "f01-host-launch-marks-and-reads-external"),
+    # M6.6 (ADR-0086): the floor is the A2 decision; the fixture is exact.
+    ("authority-process", "m6-6-host-launch-needs-a2"),
+    ("authority-process", "m6-6-preview-is-no-approval"),
+    ("authority-process", "m6-6-denial-leaves-nothing"),
+    ("authority-process", "m6-6-stored-a1-approval"),
+    ("authority-process", "m6-6-stored-a2-label"),
+    ("authority-process", "m6-6-fixture-exact-argv"),
+    ("authority-process", "m6-6-fixture-exact-executable"),
+    ("authority-process", "m6-6-fixture-scoped"),
+    ("authority-process", "m6-6-executable-drift"),
+    ("authority-process", "m6-6-fixture-below-the-gates"),
+    ("authority-process", "m6-6-genuine-a1-approval-not-host"),
     ("production-floor", "released-opted-out"),
     ("production-floor", "released-opted-in"),
     ("production-floor", "released-preview"),
@@ -1723,6 +1739,11 @@ PROC_CASES = (
     ("production-floor", "shipped-balanced"),
     ("production-floor", "shipped-power"),
     ("production-floor", "shipped-safe"),
+    ("production-floor", "released-host-a2-unavailable"),
+    ("production-floor", "released-require-approval-asks-nothing"),
+    ("production-floor", "released-budget-authorises-nothing"),
+    ("production-floor", "runtime-assurance-claim-refused"),
+    ("production-floor", "released-restart-replay-denied"),
     ("hygiene-override", "git-repository-hook-despite-env"),
     ("hygiene-override", "git-argv-config-runs-a-command"),
     ("hygiene-override", "python-argv-restores-cwd-import"),
@@ -1794,6 +1815,48 @@ PROC_CASES = (
     ("broker-private-protocol", "crash-process_exec_confirmed"),
 )
 
+# M6.6 (ADR-0086): each production-floor case's and each host-floor case's
+# outcome, exactly. A denial is never reported as a launch, an A1 approval
+# never as an A2 one, a preview never as an authorisation, and no line claims
+# a level, a launch or a confinement that was not shown.
+PROC_PINNED_OUTCOMES: dict[tuple[str, str], str] = {
+    ("production-floor", "released-opted-out"): "HOST_EXECUTION_DISABLED",
+    ("production-floor", "released-opted-in"): "APPROVAL_REQUIRED",
+    ("production-floor", "released-preview"): "APPROVAL_REQUIRED-no-rows",
+    ("production-floor", "released-status-kill-no-process"): "UNKNOWN_PROCESS",
+    ("production-floor", "shipped-balanced"): (
+        "HOST_EXECUTION_DISABLED:deny-host-exec-unless-opted-in"
+    ),
+    ("production-floor", "shipped-power"): "DENIED_BY_RULE:deny-approval-needed-when-unattended",
+    ("production-floor", "shipped-safe"): "DENIED_BY_RULE:deny-all-execution",
+    ("production-floor", "released-host-a2-unavailable"): (
+        "APPROVAL_REQUIRED:ASSURANCE_UNAVAILABLE:A2"
+    ),
+    ("production-floor", "released-require-approval-asks-nothing"): (
+        "APPROVAL_REQUIRED:no-request:approver-attached"
+    ),
+    ("production-floor", "released-budget-authorises-nothing"): "root-held:zero-spend",
+    ("production-floor", "runtime-assurance-claim-refused"): "strict-decoder-refuses",
+    ("production-floor", "released-restart-replay-denied"): "APPROVAL_REQUIRED:no-rows",
+    ("authority-process", "production-floor-opted-out"): "HOST_EXECUTION_DISABLED-zero-broker",
+    ("authority-process", "production-floor-opted-in"): "APPROVAL_REQUIRED-zero-broker",
+    ("authority-process", "m6-6-host-launch-needs-a2"): "ASSURANCE_UNAVAILABLE",
+    ("authority-process", "m6-6-preview-is-no-approval"): "ASSURANCE_UNAVAILABLE-no-rows",
+    ("authority-process", "m6-6-denial-leaves-nothing"): "zero-broker-zero-rows",
+    ("authority-process", "m6-6-stored-a1-approval"): "ignored-unspent",
+    ("authority-process", "m6-6-stored-a2-label"): "ignored-unspent",
+    ("authority-process", "m6-6-fixture-exact-argv"): "other-argv-ASSURANCE_UNAVAILABLE",
+    ("authority-process", "m6-6-fixture-exact-executable"): (
+        "other-executable-ASSURANCE_UNAVAILABLE"
+    ),
+    ("authority-process", "m6-6-fixture-scoped"): "cleared-on-return-and-panic",
+    ("authority-process", "m6-6-executable-drift"): "new-bytes-ASSURANCE_UNAVAILABLE",
+    ("authority-process", "m6-6-fixture-below-the-gates"): "opt-in-and-policy-first",
+    ("authority-process", "m6-6-genuine-a1-approval-not-host"): (
+        "host-ASSURANCE_UNAVAILABLE-a1-unspent-then-spent-in-sandbox"
+    ),
+}
+
 # The three-identity half: `#[ignore]`d, selected BY NAME, required to run every
 # test and report every case, each line carrying the three numeric uids.
 PROC_FOREIGN_TESTS = ("linux::the_broker_identity_executes_a_descriptor_it_cannot_reach_by_name",)
@@ -1853,6 +1916,8 @@ def task_process_broker_evidence() -> None:
         ),
         # The lookup counter and the fake broker exist only in the authority's
         # own unit tests, so the state machine and the classifier run there.
+        # M6.6: and the registry's test that a genuine A1 approval is never a
+        # host approval, on the same fake broker.
         run_captured(
             "cargo",
             "test",
@@ -1860,9 +1925,10 @@ def task_process_broker_evidence() -> None:
             "-p",
             "dwkd-authority",
             "--lib",
-            "state::process",
             "--",
             "--nocapture",
+            "state::process",
+            "state::workload_route::tests::approval::m6_6_",
         ),
         run_captured(
             "cargo",
@@ -11576,8 +11642,10 @@ def task_approval_registry_crash_evidence() -> None:
 
 # M6.2.1: the test-only seams are in no release artifact. The approver set's
 # attachment, the crash children's module, entry points and environment
-# variables, and the pre-M6 host-launch test approval (`with_test_approval`,
-# its thread-local `TEST_APPROVAL`) are compiled only into unit-test builds.
+# variables, and the host floor's exact-launch fixture (M6.6, ADR-0086:
+# `with_authorized_launch`, its thread-local `AUTHORIZED_LAUNCH`; until M6.6
+# M4d's `with_test_approval` and `TEST_APPROVAL`) are compiled only into
+# unit-test builds.
 # The scan reads each release artifact for two kinds of trace: a seam's
 # compiled symbol -- an identifier as both Rust manglings spell it, its length
 # then its bytes, which only object code, bitcode and symbol tables hold -- and
@@ -11598,8 +11666,8 @@ def task_approval_registry_crash_evidence() -> None:
 # the authority's endpoint and the trusted client must each speak it.
 APPROVAL_TEST_SYMBOLS: tuple[str, ...] = (
     "attach_approvers",
-    "with_test_approval",
-    "TEST_APPROVAL",
+    "with_authorized_launch",
+    "AUTHORIZED_LAUNCH",
     "crash_child",
     "m6_2_1_crash_child",
     "m6_2_1_recovery_child",
@@ -15700,6 +15768,244 @@ def task_budget_ledger_mutations() -> None:
     if not sys.platform.startswith("linux"):
         raise TaskError("NOT EXERCISED: the route tests need Linux; run it in WSL2")
     budget_ledger_review()
+
+
+# M6.6 (ADR-0086, Proposed): the host `process.exec` floor as ADR-0078's
+# assurance decision. Each guard weakened in turn -- the operator's opt-in,
+# the shared classifier, the availability decision, the floor's answer and
+# its order, the audit of it, and the test builds' exact-launch fixture (its
+# executable, bytes, argv, scope, place below the gates and compilation
+# condition). Every mutant must be KILLED by a named failing test, or by the
+# record test for the compilation condition. Equivalents are
+# HOST_EXECUTION_EQUIVALENT.
+_M66_PROCESS = "crates/dwkd-authority/src/state/process.rs"
+_M66_APPROVALS = "crates/dwkd-authority/src/state/approvals.rs"
+HOST_EXECUTION_MUTATIONS = (
+    (
+        "H01: the operator's opt-in is not consulted",
+        _M66_PROCESS,
+        "    if !active.flags.security_allow_host_execution {\n"
+        "        return Floor::HostExecutionDisabled;\n",
+        "    if false {\n        return Floor::HostExecutionDisabled;\n",
+    ),
+    (
+        "H02: A2 is available",
+        _M66_APPROVALS,
+        "    matches!(level, Assurance::A1)\n",
+        "    matches!(level, Assurance::A1 | Assurance::A2)\n",
+    ),
+    (
+        "H03: the classifier says A1 for the host",
+        _M66_APPROVALS,
+        "    if *action.environment() == Environment::Host\n        || injects_credential\n",
+        "    if injects_credential\n",
+    ),
+    (
+        "H04: the floor asks for A1, not the level the launch needs",
+        _M66_PROCESS,
+        "    if approvals::available(approvals::required(action, false)) {\n",
+        "    if approvals::available(approvals::Assurance::A1) {\n",
+    ),
+    (
+        "H05: an unavailable assurance passes the floor",
+        _M66_PROCESS,
+        "    } else {\n        Floor::AssuranceUnavailable\n    }\n}\n",
+        "    } else {\n        Floor::Passed\n    }\n}\n",
+    ),
+    (
+        "H06: an unavailable assurance is permitted",
+        _M66_PROCESS,
+        "            && matches!(self.floor, Floor::NotApplicable | Floor::Passed)\n",
+        "            && matches!(\n"
+        "                self.floor,\n"
+        "                Floor::NotApplicable | Floor::Passed | Floor::AssuranceUnavailable\n"
+        "            )\n",
+    ),
+    (
+        "H07: the opt-in's refusal is not answered first",
+        _M66_PROCESS,
+        "        if self.floor == Floor::HostExecutionDisabled {\n"
+        "            return ProcessDecisionReason::HostExecutionDisabled;\n"
+        "        }\n",
+        "",
+    ),
+    (
+        "H08: the audit names an unavailable assurance as a missing approval",
+        _M66_PROCESS,
+        '                Floor::AssuranceUnavailable => "ASSURANCE_UNAVAILABLE",\n',
+        '                Floor::AssuranceUnavailable => "APPROVAL_REQUIRED",\n',
+    ),
+    (
+        "H09: the audit misstates the level a launch needs",
+        _M66_PROCESS,
+        "                .then(|| approvals::required(action.action(), false)"
+        ".as_str().to_owned()),\n",
+        '                .then(|| "A1".to_owned()),\n',
+    ),
+    (
+        "H10: the fixture passes any argv",
+        _M66_PROCESS,
+        "                        && exact.args == launch.args\n",
+        "",
+    ),
+    (
+        "H11: the fixture passes any bytes at its path",
+        _M66_PROCESS,
+        "                        && exact.sha256 == executable.digest().to_string()\n",
+        "",
+    ),
+    (
+        "H12: the fixture passes another executable with the same bytes",
+        _M66_PROCESS,
+        "                    exact.executable == executable.path().to_string()\n"
+        "                        && exact.sha256",
+        "                    exact.sha256",
+    ),
+    (
+        "H13: the fixture passes a launch the opt-in stopped",
+        _M66_PROCESS,
+        "        if floor == Floor::AssuranceUnavailable && exact {\n",
+        "        if exact {\n",
+    ),
+    (
+        "H14: the fixture outlives its scope",
+        _M66_PROCESS,
+        "            AUTHORIZED_LAUNCH.with(|slot| slot.borrow_mut().take());\n",
+        "            let _ = &AUTHORIZED_LAUNCH;\n",
+    ),
+    (
+        "H15: the fixture compiled into every Linux build",
+        _M66_PROCESS,
+        '#[cfg(all(test, target_os = "linux"))]\npub(crate) mod authorized {\n',
+        '#[cfg(target_os = "linux")]\npub(crate) mod authorized {\n',
+    ),
+)
+HOST_EXECUTION_EQUIVALENT = (
+    (
+        "E1: `permits()` accepting `Floor::ApprovalRequired`",
+        "no build produces `Floor::ApprovalRequired`: the floor returns it only for a launch whose "
+        "level `approvals::available` says can be verified, every host launch is A2 (ADR-0078 "
+        "§1), and A2 is never available (OD-3); the variant is the floor's answer for a future "
+        "verifier, so admitting it changes no decision this code can reach",
+    ),
+)
+HOST_EXECUTION_EVIDENCE_DIR = ROOT / "target" / "m6-6-evidence" / "mutations"
+HOST_EXECUTION_RECORD_SCHEMA = "direwolf.m6-6.mutation-review"
+HOST_EXECUTION_RECORD_TESTS = (
+    "tests/architecture/test_m6_6_host_execution.py"
+    "::test_the_fixture_is_compiled_into_linux_unit_test_builds_alone",
+)
+
+
+def _host_execution_record() -> None:
+    """The record test as a detector (M6.6): BLOCKED, never passed, when it
+    cannot run; KILLED when it fails."""
+    result = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--frozen",
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            *HOST_EXECUTION_RECORD_TESTS,
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=C3_STAGE_LIMIT,
+        check=False,
+    )
+    if result.returncode == 0:
+        passed = re.search(r"(\d+) passed", result.stdout)
+        if passed is None or int(passed.group(1)) != len(HOST_EXECUTION_RECORD_TESTS):
+            raise TaskError("NOT EXERCISED: the record test did not run")
+        return
+    failed = [line.split()[1] for line in result.stdout.splitlines() if line.startswith("FAILED ")]
+    if not failed:
+        raise TaskError(f"BLOCKED: the record test did not run: {result.stdout[-400:]}")
+    raise TaskError(f"record test failed: {', '.join(failed)}")
+
+
+def _host_execution_stages() -> tuple[MutationStage, ...]:
+    """The review's detectors, cheapest first: the authority's process,
+    credential-launch, classifier and genuine-A1 tests (the fake broker's);
+    the released daemons' production floor; then the record test."""
+    return (
+        MutationStage(
+            "host-authority",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "dwkd-authority",
+                "--lib",
+                "--",
+                "state::process::",
+                "state::secret_use::",
+                "state::approvals::",
+                "state::workload_route::tests::approval::m6_6_",
+                # F-02's release test waits for a host launch to be decided;
+                # a mutant that stops the fixture's launch at the floor holds
+                # it to the stage's limit -- a TIMEOUT, never a kill, however
+                # many named tests failed first. It is the concurrency
+                # campaign's detector, not this one's.
+                "--skip",
+                "state::process::tests::f02_a_run_release_waits_for_a_decided_host_launch",
+            ),
+        ),
+        MutationStage(
+            "host-production",
+            (
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "dwkd-authority",
+                "--test",
+                "process_production",
+            ),
+        ),
+        MutationStage("host-record", evidence=_host_execution_record),
+    )
+
+
+def host_execution_review(
+    mutations: Sequence[tuple[str, str, str, str]] = HOST_EXECUTION_MUTATIONS,
+    *,
+    root: Path | None = None,
+    tests: Callable[..., SuiteRun] = run_tests,
+) -> dict[str, object]:
+    """M6.6's mutation review, as M6.5's: see `_finding_review`."""
+    return _finding_review(
+        ("M6.6", "0086", "host-execution-mutations", HOST_EXECUTION_RECORD_SCHEMA),
+        "host execution",
+        mutations,
+        stages=_host_execution_stages(),
+        # The released daemons' suite spawns the broker Cargo builds.
+        build=("cargo", "build", "--locked", "-p", "dwkd-authority", "-p", "dwkd-broker"),
+        directory=HOST_EXECUTION_EVIDENCE_DIR if root is None else root,
+        tests=tests,
+    )
+
+
+def task_host_execution_mutations() -> None:
+    """Weaken each guard of M6.6's host floor in turn (ADR-0086, Proposed);
+    the tests must catch every one.
+
+    The unmutated baseline must pass first; every file is restored
+    byte-identically whatever happens, and checked; the record is kept in
+    target/m6-6-evidence/mutations/. Linux, local, and never run beside
+    another build.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the process tests need Linux; run it in WSL2")
+    host_execution_review()
 
 
 # M5d.3 (ADR-0052 §7): a sandboxed `process.exec` that consumes a credential.
@@ -20175,11 +20481,43 @@ def _proc_evidence(output: str) -> set[tuple[str, str]]:
     return reported
 
 
+def _proc_records(output: str) -> list[dict[str, object]]:
+    """Every PROC-EVIDENCE line's record, in order."""
+    records = []
+    for line in output.splitlines():
+        at = line.find(PROC_EVIDENCE_PREFIX)
+        if at >= 0:
+            records.append(json.loads(line[at + len(PROC_EVIDENCE_PREFIX) :]))
+    return records
+
+
 def require_proc_evidence(output: str, cases: tuple[tuple[str, str], ...]) -> None:
-    """Every (suite, case) must have printed its evidence line, exercised."""
+    """Every (suite, case) must have printed its evidence line, exercised --
+    and (M6.6) once, from the inventory, with its pinned outcome where it has
+    one, a production-floor case with no broker contact, and no line about a
+    Landlock confinement nothing installs (ADR-0086 §14)."""
     if not cases:
         raise TaskError("process-execution evidence: zero cases required")
     reported = _proc_evidence(output)
+    seen: dict[tuple[str, str], int] = {}
+    for record in _proc_records(output):
+        key = (str(record["suite"]), str(record.get("case")))
+        seen[key] = seen.get(key, 0) + 1
+        outcome = str(record["outcome"])
+        if "landlock" in f"{key[1]} {outcome}".lower():
+            raise TaskError(f"{key[0]}/{key[1]}: Landlock is not implemented; no line may claim it")
+        if key not in cases:
+            raise TaskError(
+                f"process-execution evidence: a case in no inventory: {key[0]}/{key[1]}"
+            )
+        pinned = PROC_PINNED_OUTCOMES.get(key)
+        if pinned is not None and outcome != pinned:
+            raise TaskError(f"{key[0]}/{key[1]}: outcome {outcome!r} is not the pinned {pinned!r}")
+        if key[0] == "production-floor" and record.get("broker_contacts") != 0:
+            raise TaskError(f"production-floor/{key[1]}: the broker was contacted")
+    twice = sorted(f"{suite}/{case}" for (suite, case), n in seen.items() if n > 1)
+    if twice:
+        raise TaskError("process-execution evidence: reported more than once: " + ", ".join(twice))
     missing = [f"{suite}/{case}" for suite, case in cases if (suite, case) not in reported]
     if missing:
         raise TaskError(
@@ -22330,6 +22668,7 @@ TASKS = {
     "budget-ledger-crash-evidence": task_budget_ledger_crash_evidence,
     "budget-ledger-separation": task_budget_ledger_separation,
     "budget-ledger-mutations": task_budget_ledger_mutations,
+    "host-execution-mutations": task_host_execution_mutations,
     "sandbox-neighbour-mutations": task_sandbox_neighbour_mutations,
     "sandbox-secret-evidence": task_sandbox_secret_evidence,
     "sandbox-secret-mutations": task_sandbox_secret_mutations,

@@ -130,6 +130,8 @@ PROC_SUITES = (
     REPO_ROOT / "crates" / "dwkd-broker" / "src" / "process" / "tests.rs",
     REPO_ROOT / "crates" / "dwkd-broker" / "tests" / "private_protocol.rs",
     PROC_FOREIGN_SUITE,
+    # M6.6: the registry's genuine-A1 case, on the same fake broker.
+    REPO_ROOT / "crates" / "dwkd-authority" / "src" / "state" / "approval_route_tests.rs",
 )
 
 
@@ -1385,7 +1387,14 @@ def test_fake_broker_evidence_is_never_process_execution_evidence() -> None:
 
 
 def _proc_line(suite: str, case: str, outcome: str = "ok") -> str:
-    return f'PROC-EVIDENCE {{"suite":"{suite}","case":"{case}","outcome":"{outcome}","count":1}}'
+    # M6.6: a pinned case reports its pinned outcome; a production-floor case
+    # its broker contacts, none.
+    outcome = dw.PROC_PINNED_OUTCOMES.get((suite, case), outcome)
+    contacts = ',"broker_contacts":0' if suite == "production-floor" else ""
+    return (
+        f'PROC-EVIDENCE {{"suite":"{suite}","case":"{case}","outcome":"{outcome}"'
+        f'{contacts},"count":1}}'
+    )
 
 
 def _proc_complete(cases: tuple[tuple[str, str], ...]) -> str:
@@ -1432,6 +1441,49 @@ def test_process_evidence_requires_every_case_exercised(
     capsys.readouterr()
 
 
+def test_process_evidence_refuses_a_case_twice_unknown_or_overstated(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """M6.6 (ADR-0086): a case reported twice, a case in no inventory, a
+    pinned outcome changed -- a denial reported as a launch, A1 as A2 -- a
+    production-floor line that contacted the broker, and any Landlock claim
+    are refused."""
+    complete = _proc_complete(dw.PROC_CASES)
+    first = complete.splitlines()[0]
+    with pytest.raises(dw.TaskError, match="more than once"):
+        dw.require_proc_evidence(complete + "\n" + first, dw.PROC_CASES)
+    with pytest.raises(dw.TaskError, match="in no inventory"):
+        dw.require_proc_evidence(
+            complete + "\n" + _proc_line("authority-process", "invented"), dw.PROC_CASES
+        )
+    for (suite, case), overstated in (
+        (("production-floor", "released-host-a2-unavailable"), "LAUNCHED"),
+        (("production-floor", "released-opted-in"), "ALLOWED_BY_RULE"),
+        (("authority-process", "m6-6-genuine-a1-approval-not-host"), "host-A2-approved"),
+        (("authority-process", "m6-6-preview-is-no-approval"), "PASSED"),
+    ):
+        honest = _proc_line(suite, case)
+        assert honest in complete, case
+        lying = honest.replace(
+            f'"outcome":"{dw.PROC_PINNED_OUTCOMES[(suite, case)]}"', f'"outcome":"{overstated}"'
+        )
+        with pytest.raises(dw.TaskError, match="is not the pinned"):
+            dw.require_proc_evidence(complete.replace(honest, lying), dw.PROC_CASES)
+    honest = _proc_line("production-floor", "released-opted-out")
+    with pytest.raises(dw.TaskError, match="the broker was contacted"):
+        dw.require_proc_evidence(
+            complete.replace(honest, honest.replace('"broker_contacts":0', '"broker_contacts":1')),
+            dw.PROC_CASES,
+        )
+    with pytest.raises(dw.TaskError, match="Landlock is not implemented"):
+        dw.require_proc_evidence(
+            complete + "\n" + _proc_line("broker-process", "landlock-enforced"), dw.PROC_CASES
+        )
+    for key in dw.PROC_PINNED_OUTCOMES:
+        assert key in dw.PROC_CASES, key
+    capsys.readouterr()
+
+
 def test_a_suite_that_ran_no_test_or_failed_one_is_not_evidence() -> None:
     dw.require_tests_ran(_proc_libtest(3, (), total=3))
     with pytest.raises(dw.TaskError, match="zero tests"):
@@ -1458,11 +1510,13 @@ def test_a_process_three_identity_run_that_selected_nothing_is_not_evidence(
 
 
 class _ProcRecorder(_Recorder):
+    # Each case is reported once across the suites (M6.6: twice is refused):
+    # the first suite reports them all, the others run a test and report none.
     def captured(self, *command: str) -> str:
         self.commands.append(command)
         if "process_foreign" in command:
             return _proc_libtest(1, dw.PROC_FOREIGN_CASES)
-        return _proc_libtest(1, dw.PROC_CASES)
+        return _proc_libtest(1, dw.PROC_CASES if "dwkp_v3" in command else ())
 
 
 def _proc_env(monkeypatch: pytest.MonkeyPatch, recorder: _ProcRecorder) -> None:
@@ -1536,8 +1590,8 @@ def test_the_process_task_fails_when_a_suite_ran_nothing(
         def captured(self, *command: str) -> str:
             self.commands.append(command)
             if "hygiene_override" in command:
-                return _proc_libtest(0, dw.PROC_CASES, total=0)
-            return _proc_libtest(1, dw.PROC_CASES)
+                return _proc_libtest(0, (), total=0)
+            return _proc_libtest(1, dw.PROC_CASES if "dwkp_v3" in command else ())
 
     recorder = _Empty()
     _proc_env(monkeypatch, recorder)

@@ -193,6 +193,17 @@ pub(crate) fn required(action: &CanonicalAction, injects_credential: bool) -> As
     }
 }
 
+/// Whether an assurance level can be verified at all (ADR-0078 §2, OD-3):
+/// A1 by the approver endpoint ([`decide`]); A2 never -- it needs a presence
+/// factor the authority verifies over the binding, and none exists in M6. So
+/// nothing at A2 is asked for, granted or spent, whatever a policy, a stored
+/// label, a standing grant, a budget or an operator's flag says. The one
+/// place this is decided: the host `process.exec` floor asks it (M6.6,
+/// ADR-0086), and no route may verify A2 elsewhere.
+pub(crate) const fn available(level: Assurance) -> bool {
+    matches!(level, Assurance::A1)
+}
+
 /// Who asks, as the public route authenticated them: the caller's subject,
 /// session and lease tenure (its epoch and the holder's incarnation).
 #[derive(Debug, Clone, Copy)]

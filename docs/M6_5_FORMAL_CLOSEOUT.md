@@ -638,3 +638,21 @@ HOST-LOCAL EXECUTION ENABLED: NO
 NEXT ENGINEERING TASK: M6.6 HOST EXECUTION UNDER APPROVAL
 M6.6 IMPLEMENTATION STARTED: NO
 ```
+
+## Follow-up, 2026-12-12: the closeout commit's hosted CI
+
+The final status above was written before its own commit's runs; it is kept
+as written. The closeout was committed as `161fec2`, and its runs read
+afterwards:
+
+- **CI #261** ([run 48897371862](https://github.com/Onwcan/DireWolf/actions/runs/48897371862))
+  on `161fec2`: 33 of 33 jobs succeeded in the first attempt, `make test` on
+  Linux, macOS and Windows among them; the `process-broker` job reported its
+  137 process cases and six cross-UID cases.
+- **CodeQL Push #69** ([run 48897370933](https://github.com/Onwcan/DireWolf/actions/runs/48897370933)):
+  4 of 4.
+
+The line "final closeout commit hosted CI: pending" is therefore satisfied
+by CI #261. Code scanning then showed 86 open alerts, none dismissed. M6.5's
+closure and its variance are unchanged by this follow-up. M6.6 began after
+it, on `161fec2` ([M6_6_IMPLEMENTATION.md](M6_6_IMPLEMENTATION.md)).

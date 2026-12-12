@@ -3,12 +3,15 @@
 //! DWKP version 3 — and **no process is ever started**.
 //!
 //! A host `process.exec` needs the operator's opt-in *and* a per-invocation
-//! approval (SANDBOX.md §4). Approvals are M6's; no build of M4d has one. So
-//! a production `process.exec` — planned, both gates run, the executable
-//! resolved and hashed, the decision audited — is always denied: with the
-//! opt-in absent `HOST_EXECUTION_DISABLED`, with it present
-//! `APPROVAL_REQUIRED`. That is the security property, and these tests are
-//! its evidence, not a gap in them.
+//! approval at the assurance it needs (SANDBOX.md §4). Every host action is
+//! A2 (ADR-0078 §1), and A2 needs a presence factor no build has (M6.6,
+//! ADR-0086). So a production `process.exec` — planned, both gates run, the
+//! executable resolved and hashed, the decision audited — is always denied:
+//! with the opt-in absent `HOST_EXECUTION_DISABLED`, with it present
+//! `APPROVAL_REQUIRED`, the floor at `ASSURANCE_UNAVAILABLE` — even with an
+//! approver endpoint attached and a policy that asks for an approval. That is
+//! the security property, and these tests are its evidence, not a gap in
+//! them.
 //!
 //! "The broker was not contacted" is measured from the broker's own event
 //! lines: it writes one `connection` event for every connection the kernel
@@ -199,6 +202,208 @@ reason = "NO_MATCHING_RULE"
         evidence("released-opted-in", "APPROVAL_REQUIRED", 0);
         evidence("released-preview", "APPROVAL_REQUIRED-no-rows", 0);
         evidence("released-status-kill-no-process", "UNKNOWN_PROCESS", 0);
+    }
+
+    /// A policy that asks for an approval of every host launch: what an
+    /// operator who wanted host execution under approval would write.
+    const APPROVE_HOST: &str = r#"schema_version = 1
+
+[meta]
+name = "m4d"
+
+[[rule]]
+id = "approve-host-exec"
+effect = "REQUIRE_APPROVAL"
+reason = "UNKNOWN_EXECUTABLE"
+when.verb = "process.exec"
+when.environment = "host"
+approval.scope = "executable_and_argv"
+approval.ttl = "10m"
+approval.max_uses = 1
+
+[[rule]]
+id = "allow-host-handles"
+effect = "ALLOW"
+when.verb = ["process.inspect", "process.signal"]
+when.environment = "host"
+
+[[rule]]
+id = "default"
+effect = "DENY"
+reason = "NO_MATCHING_RULE"
+"#;
+
+    /// `(host_floor, assurance_required)` of the `tool.denied` records.
+    fn floors(setup: &Setup) -> Vec<(String, String)> {
+        setup
+            .events("tool.denied")
+            .iter()
+            .map(|r| {
+                (
+                    r.text("host_floor").unwrap_or_default().to_owned(),
+                    r.text("assurance_required").unwrap_or_default().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn m6_6_a_released_host_launch_needs_a2_which_no_build_verifies() {
+        // Opted in, capability granted, policy ALLOW: the floor asks the
+        // shared classifier (A2) and the availability decision (no).
+        let setup = Setup::process("proc-m66-allow", ALLOW_HOST);
+        let (broker, _server) = start(&setup, &["--allow-host-execution"]);
+        let mut rt = Runtime::admit_as(&setup.kernel_socket(), 1, "operator", CAPS);
+        let denied = rt.invoke_v3(&exec("/usr/bin/python3", &["-c", "print(1)"]), "x1");
+        assert_eq!(
+            reason(&denied.body),
+            ProcessDecisionReason::ApprovalRequired
+        );
+        assert_eq!(
+            floors(&setup),
+            [("ASSURANCE_UNAVAILABLE".to_owned(), "A2".to_owned())]
+        );
+        assert_eq!(broker.count("connection"), 0);
+        // The run holds a budget -- every admitted run does (ADR-0085) --
+        // and it authorised nothing and was charged nothing.
+        {
+            let conn = raw(&setup.state());
+            let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+            assert!(count("SELECT count(*) FROM budget_node") >= 1);
+            assert_eq!(count("SELECT count(*) FROM budget_spend"), 0);
+            assert_eq!(count("SELECT count(*) FROM process_invocation"), 0);
+        }
+        // A runtime cannot claim an assurance: the strict decoder the
+        // authority reads with refuses a member the schema does not name
+        // (component level, on the same decoder).
+        let claimed = rt.v3_json(
+            "direwolf.tool.invoke",
+            r#"{"process_exec":{"executable":"/usr/bin/python3","args":[],"assurance":"A2"}}"#,
+            Some("x9"),
+        );
+        assert!(dwk_proto::dwkp::decode_body(claimed.as_bytes()).is_err());
+        evidence(
+            "released-host-a2-unavailable",
+            "APPROVAL_REQUIRED:ASSURANCE_UNAVAILABLE:A2",
+            0,
+        );
+        evidence(
+            "released-budget-authorises-nothing",
+            "root-held:zero-spend",
+            0,
+        );
+        evidence(
+            "runtime-assurance-claim-refused",
+            "strict-decoder-refuses",
+            0,
+        );
+
+        // Both daemons restarted on the same store: the earlier run ended with
+        // its incarnation (its admission is not replayed), and the same request
+        // under the same key, in a new run, is decided afresh -- nothing of the
+        // denial was kept to replay, nothing became authority across the
+        // incarnation.
+        drop((broker, _server));
+        let (broker, _server) = start(&setup, &["--allow-host-execution"]);
+        let mut rt = Runtime::admit_as(&setup.kernel_socket(), 2, "operator", CAPS);
+        let denied = rt.invoke_v3(&exec("/usr/bin/python3", &["-c", "print(1)"]), "x1");
+        assert_eq!(
+            reason(&denied.body),
+            ProcessDecisionReason::ApprovalRequired
+        );
+        assert_eq!(
+            floors(&setup),
+            [
+                ("ASSURANCE_UNAVAILABLE".to_owned(), "A2".to_owned()),
+                ("ASSURANCE_UNAVAILABLE".to_owned(), "A2".to_owned())
+            ]
+        );
+        {
+            let conn = raw(&setup.state());
+            let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+            for table in ["process_invocation", "tool_process", "process_idempotency"] {
+                assert_eq!(
+                    count(&format!("SELECT count(*) FROM {table}")),
+                    0,
+                    "{table}"
+                );
+            }
+        }
+        assert_eq!(broker.count("connection"), 0);
+        evidence(
+            "released-restart-replay-denied",
+            "APPROVAL_REQUIRED:no-rows",
+            0,
+        );
+
+        // A policy that asks for an approval, and an approver endpoint that
+        // could verify A1: still nothing is asked, decided or spent -- an A1
+        // approval never authorises a host launch.
+        let setup = Setup::process("proc-m66-approve", APPROVE_HOST);
+        let approver = setup
+            .state()
+            .with_file_name("approve")
+            .join("approver.sock");
+        let approver = approver.to_str().unwrap().to_owned();
+        let approver_uid = own_uid().wrapping_add(1).to_string();
+        let (broker, server) = start(
+            &setup,
+            &[
+                "--allow-host-execution",
+                "--approver-socket",
+                &approver,
+                "--approver-uid",
+                &approver_uid,
+            ],
+        );
+        assert!(
+            server.stderr().contains("approver endpoint at"),
+            "the approver endpoint is attached"
+        );
+        let mut rt = Runtime::admit_as(&setup.kernel_socket(), 1, "operator", CAPS);
+        let denied = rt.invoke_v3(&exec("/usr/bin/python3", &["-c", "print(1)"]), "x1");
+        let DwkpBody::ToolDeniedV3(denial) = &denied.body else {
+            panic!("denied: {denied:?}")
+        };
+        let action = denial.plan.actions.iter().next().unwrap();
+        let process = action.process.as_ref().unwrap();
+        assert_eq!(
+            process.decision.reason,
+            ProcessDecisionReason::ApprovalRequired
+        );
+        assert_eq!(process.decision.rule_id.as_str(), "approve-host-exec");
+        let previewed = rt.preview_v3(&exec("/usr/bin/python3", &["-c", "print(1)"]));
+        assert_eq!(
+            reason(&previewed.body),
+            ProcessDecisionReason::ApprovalRequired
+        );
+        assert_eq!(
+            floors(&setup),
+            [("ASSURANCE_UNAVAILABLE".to_owned(), "A2".to_owned())]
+        );
+        let conn = raw(&setup.state());
+        let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+        for table in [
+            "approval_request",
+            "approval",
+            "approval_use",
+            "standing_grant_use",
+            "budget_spend",
+            "process_invocation",
+            "tool_process",
+        ] {
+            assert_eq!(
+                count(&format!("SELECT count(*) FROM {table}")),
+                0,
+                "{table}"
+            );
+        }
+        assert_eq!(broker.count("connection"), 0);
+        evidence(
+            "released-require-approval-asks-nothing",
+            "APPROVAL_REQUIRED:no-request:approver-attached",
+            0,
+        );
     }
 
     #[test]
