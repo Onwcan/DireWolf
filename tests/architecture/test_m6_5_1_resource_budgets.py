@@ -405,7 +405,8 @@ def test_adr_0085_is_revised_then_accepted_with_its_one_digest() -> None:
         assert f"### OD-{number}:" in text, number
     manifest = _read(REPO_ROOT / "docs" / "adr" / "accepted.sha256")
     entries = re.findall(r"^[0-9a-f]{64}  \d{4}-[^\s]+\.md$", manifest, re.M)
-    assert len(entries) == 74
+    # ADR-0086's acceptance (2026-12-13) added a 75th, after ADR-0085's.
+    assert len(entries) == 75
     joined = "\n".join(entries[:73]) + "\n"
     assert hashlib.sha256(joined.encode("utf-8")).hexdigest() == ACCEPTED_DIGESTS_SHA256
     digest = hashlib.sha256(ADR.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
@@ -561,5 +562,5 @@ def test_the_report_claims_no_acceptance_no_review_no_hosted_result_and_no_m6_6(
         assert words in follow, words
     plan = _read(REPO_ROOT / "docs" / "M6_IMPLEMENTATION_PLAN.md")
     assert "| M6.5.1 | complete (`b5a571a`); part of M6.5's closure |" in plan
-    # M6.6 (2026-12-12) was implemented locally after this report.
-    assert "| M6.6 | implemented locally (2026-12-12), not committed;" in plan
+    # M6.6 (2026-12-12) was implemented after this report and closed on 2026-12-13.
+    assert "| M6.6 | complete; closed by the sole maintainer's decision," in plan

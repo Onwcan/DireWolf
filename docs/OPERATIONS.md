@@ -149,7 +149,7 @@ nothing.
   ([F12_POLICY_PACK_USABILITY.md](F12_POLICY_PACK_USABILITY.md) §6).
 - `--allow-host-execution` sets the policy flag, and no host launch follows
   from it: a host launch also needs a per-invocation approval at A2, which no
-  build can verify (M6.6, ADR-0086, Proposed). An opted-in launch is denied
+  build can verify (M6.6, ADR-0086, accepted 2026-12-13). An opted-in launch is denied
   `APPROVAL_REQUIRED`; its audit record says `host_floor: ASSURANCE_UNAVAILABLE`
   and `assurance_required: A2`.
 
@@ -402,12 +402,13 @@ rule `operator-egress-ceiling`.
   -- and child budgets (M6.5 charges each run's root budget, M6.5.1 its
   workloads' capture capacity and its environments' proxy allowances; a
   child's exists only in test builds); model providers and model egress (M7); host
-  execution (M6.6 wires its floor and shows it denying; enabling it needs a
-  presence factor).
+  execution (M6.6, closed 2026-12-13, wires its floor and shows it denying;
+  enabling it needs a presence factor, confinement and a decision of its own).
 - Model search and download (ADR-0072 OM-2, after M7).
 - Per-environment uid remapping (F-05, blocked on the runtime); the broker's
   posture in the authority's record (protocol 13, deferred); Landlock (not
-  implemented: a reviewed dependency decision, ADR-0086 OD-8).
+  implemented: deferred by ADR-0086 OD-8, accepted 2026-12-13, to a reviewed
+  confinement decision required before any host enablement).
 - Released binaries, packages, signatures and an SBOM (M18).
 
 ## 12. Capability inventory, by state (2026-11-21)

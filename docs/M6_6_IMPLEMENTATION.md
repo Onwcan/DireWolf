@@ -517,3 +517,23 @@ The owner's commit; the hosted run above, read and recorded; the owner's
 decision on ADR-0086 (and, separately, ADR-0070's OD-D, which this change
 does not resolve); the review provenance recorded as it is. M6.7 does not
 start before M6.6's closeout.
+
+## Follow-up, 2026-12-13: committed, hosted-verified, accepted, closed
+
+M6.6 is committed as `1a05681`, byte for byte the 43 files this report
+delivered. CI #262 (run 49041797792) at `1a05681` passed 33 of 33 jobs in its
+first attempt, and CodeQL Push #70 passed 4 of 4. What this report recorded as
+NOT EXERCISED locally ran there: the process three-identity half (six
+cross-UID cases; authority uid 1001, broker 999, runtime 65534), the eval
+peer-credential check (`evals`: 24 passed, none not exercised), the
+cross-identity approver and grant suites (11, 9 and 13 cases across four
+identities), and `make test` on macOS and Windows. `process broker` reported
+the 154 cases of §23 at their pinned outcomes, the 12 production-floor refusals
+each with zero broker contacts; `release build` found no test-only trace in
+seven release artifacts. ADR-0086 was accepted on 2026-12-13, OD-1 to OD-10,
+OD-8 as its option (b) -- Landlock deferred, not implemented -- and M6.6 is
+closed by the sole maintainer's decision, with the independent review of
+`1a05681` not performed. The record is
+[M6_6_FORMAL_CLOSEOUT.md](M6_6_FORMAL_CLOSEOUT.md). This report's sections and
+counts above are M6.6's local evidence, as run, unchanged: its local NOT
+EXERCISED classifications stay true of that run.

@@ -315,7 +315,7 @@ def test_adr_0083_is_accepted_indexed_counted_and_its_digest_recorded() -> None:
         == 1
     )
     readme = _read(REPO_ROOT / "README.md")
-    # M6.6 added ADR-0086 (Proposed).
+    # M6.6 added ADR-0086 (accepted 2026-12-13).
     assert "87 architecture decision records (0000" + chr(0x2013) + "0086)" in readme
 
 

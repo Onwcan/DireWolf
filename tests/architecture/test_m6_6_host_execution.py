@@ -1,4 +1,4 @@
-"""M6.6 (ADR-0086, Proposed): host execution under approval -- the record.
+"""M6.6 (ADR-0086, accepted 2026-12-13): host execution under approval -- the record.
 
 What these tests hold, each from the code or the task runner rather than from
 the mutation table:
@@ -13,11 +13,15 @@ the mutation table:
   canonical path and bytes, with one argv, within one scope.
 * **The inventories are the tests' own lines**, and the release scan looks
   for the fixture's compiled traces.
-* **The record is Proposed and nothing accepted moved.** ADR-0086 is
-  Proposed, indexed and counted; the 74 accepted digests are unchanged.
-* **The report claims only what the evidence shows**: the boundary is
-  implemented, wired and shown to deny; no host launch, presence factor,
-  Landlock ruleset, review or M6.7 exists.
+* **The record is accepted and nothing accepted before it moved.** ADR-0086
+  is accepted, OD-1 to OD-10 (OD-8 option (b)), indexed and counted; its
+  digest is the one line added after the 74 earlier entries, which are byte
+  for byte unchanged.
+* **The report claims only what its local evidence showed**, and its dated
+  follow-up records what hosted CI then supplied.
+* **The closeout's counts are the task runner's inventories**, and its final
+  status says what M6.6 is and is not: wired and shown to deny; no host
+  launch, presence factor, Landlock ruleset, binding v2, review or M6.7.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -203,8 +208,10 @@ def test_each_mutants_anchor_is_in_its_file_once() -> None:
 
 ADR_FILE = next((REPO_ROOT / "docs" / "adr").glob("0086-*.md"))
 REPORT = REPO_ROOT / "docs" / "M6_6_IMPLEMENTATION.md"
-# `docs/adr/accepted.sha256` at `161fec2`: 74 entries, none added by M6.6.
-ACCEPTED_MANIFEST_SHA256 = "41ec18a41c733cbacdde6d00d1a9ceafd5296fc7adebc87aded90ad9448bac49"
+CLOSEOUT = REPO_ROOT / "docs" / "M6_6_FORMAL_CLOSEOUT.md"
+# The 74 entries of `docs/adr/accepted.sha256` before ADR-0086's acceptance
+# (as at `161fec2` and `1a05681`), one per line: byte for byte unchanged.
+EARLIER_DIGESTS_SHA256 = "07decabfa10ac06e9cc0e830ef18d481ffe7b42823c8ece1a0f4d347863e85bb"
 STATEMENT = (
     "The host execution approval boundary is implemented, wired and shown to deny without "
     "verified A2 presence."
@@ -244,7 +251,7 @@ REPORT_SECTIONS = (
     "Required hosted verification",
     "Formal-closeout prerequisites",
 )
-# Claims the record and its report may never make.
+# Claims the record, its report and its closeout may never make.
 OVERCLAIMS = (
     "host execution is enabled",
     "Host execution is enabled",
@@ -252,9 +259,13 @@ OVERCLAIMS = (
     "Landlock enforcement: implemented",
     "LANDLOCK ENFORCEMENT: IMPLEMENTED",
     "INDEPENDENT HUMAN REVIEW: PERFORMED",
-    "**Status:** Accepted",
     "A1 host approval is accepted",
     "presence factor is implemented",
+    "A2 is implemented",
+    "binding v2 is implemented",
+    "independent review was performed",
+    "M6.7 has started",
+    "M6.7 is complete",
 )
 
 
@@ -262,32 +273,95 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def test_adr_0086_is_proposed_indexed_counted_and_adds_no_digest() -> None:
+def _statuses() -> Counter[str]:
+    """Each record's status word, read as `dwcheck adr` reads it."""
+    found: Counter[str] = Counter()
+    for path in sorted((REPO_ROOT / "docs" / "adr").glob("[0-9][0-9][0-9][0-9]-*.md")):
+        match = re.search(r"^\*\*Status:\*\*\s*(?P<status>[^·\n]+)", _read(path), re.M)
+        assert match, path
+        found[match.group("status").strip().strip("*").strip().split()[0].lower()] += 1
+    return found
+
+
+def test_adr_0086_is_accepted_indexed_counted_and_its_digest_added_alone() -> None:
     text = _read(ADR_FILE)
     assert text.startswith("# ADR-0086: Host execution under approval")
     status = text.splitlines()[2]
-    assert status.startswith("**Status:** Proposed · **Date:** 2026-12-12")
+    assert status.startswith("**Status:** Accepted · **Date:** 2026-12-12 (")
+    for words in (
+        "committed as `1a05681`",
+        "CI #262 (run 49041797792) at `1a05681`",
+        "33 of 33 jobs in its first attempt",
+        "154 process cases",
+        "six cross-UID cases across three identities",
+        "seven artifacts with no test-only seam",
+        "CodeQL Push #70, 4 of 4",
+        "accepted 2026-12-13 on the owner's authorization, OD-1 to OD-10, OD-8 as its option (b)",
+        "no host launch is enabled and Landlock is not implemented",
+        "**Refines:** ADR-0045 §2 and §23",
+    ):
+        assert words in status, words
+    assert "Would refine" not in text and "hosted evidence pending" not in text
     flat = _flat(text)
-    for decision in (f"**OD-{n} " for n in range(1, 11)):
-        assert decision in flat, decision
+    decisions = text[text.index("## Owner decisions") : text.index("## Evidence")]
+    bullets = decisions.split("\n- **OD-")[1:]
+    assert [bullet.split(" ", 1)[0] for bullet in bullets] == [str(n) for n in range(1, 11)]
+    for bullet in bullets:
+        assert "**Accepted 2026-12-13" in _flat(bullet), bullet[:24]
+    for words in (
+        "**Accepted 2026-12-13: option (b).**",
+        "not a Cargo resolution or an audit",
+        "The deferral is not unconfined host execution",
+        "real confined-target tests; hosted enforcement evidence",
+        "a separate owner decision enabling the host capability",
+        "ADR-0070 stays Proposed and its OD-D unresolved.",
+    ):
+        assert words in _flat(bullets[7]), words
+    assert "binding v2 is needed is reviewed before any positive host approval" in _flat(bullets[2])
+    assert "none is decided, and the record is not accepted" not in flat
     assert "**OD-11" not in flat
     for words in (
         "**Not implemented** (Option B)",
         "ADR-0070 OD-D is reviewed here and **not resolved**",
         "`landlock` crate (0.4.8",
-        "no build launches anything on the host",
+        "the released public route launches nothing on the host",
+        "the classification adds no approval requirement to them or to any other route",
+        "only §6's fixture, in Linux unit-test builds, lifts that answer",
+        "Two events are kept apart.",
+        "No decision was altered in accepting them.",
     ):
         assert words in flat, words
+    assert "no build launches anything on the host" not in flat
+    evidence = _flat(text[text.index("## Evidence") : text.index("## Revisit if")])
+    assert "CI #262 (run 49041797792)" in evidence and "Hosted: pending" not in evidence
     for claim in OVERCLAIMS:
         assert claim not in text, claim
     index = _read(REPO_ROOT / "docs" / "adr" / "README.md")
-    row = next(line for line in index.splitlines() if line.startswith("| [0086]("))
-    assert "(**Proposed**; M6.6)" in row
-    manifest = (REPO_ROOT / "docs" / "adr" / "accepted.sha256").read_bytes()
-    assert hashlib.sha256(manifest.replace(b"\r\n", b"\n")).hexdigest() == (
-        ACCEPTED_MANIFEST_SHA256
-    )
-    assert b"0086-" not in manifest
+    row = next(line for line in index.splitlines() if "[0086](0086-" in line)
+    assert row.startswith("| **[0086](0086-")
+    for gone in ("**Proposed**", "would refine", "hosted evidence pending"):
+        assert gone not in row, gone
+    for words in (
+        "refines 0045 §§2, 23",
+        "accepted 2026-12-13, OD-1 to OD-10, OD-8 as option (b)",
+        "CI #262",
+        "no host launch is enabled",
+    ):
+        assert words in row, words
+    row45 = next(line for line in index.splitlines() if "[0045](" in line)
+    assert "by 0086 |" in row45 and "0086 (Proposed)" not in row45
+    manifest = (REPO_ROOT / "docs" / "adr" / "accepted.sha256").read_bytes().decode("utf-8")
+    entries = re.findall(r"^[0-9a-f]{64}  \d{4}-[^\s]+\.md$", manifest, re.M)
+    assert len(entries) == 75
+    joined = "\n".join(entries[:74]) + "\n"
+    assert hashlib.sha256(joined.encode("utf-8")).hexdigest() == EARLIER_DIGESTS_SHA256
+    digest = hashlib.sha256(ADR_FILE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert entries[74] == f"{digest}  {ADR_FILE.name}"
+    assert sum(entry.endswith("  " + ADR_FILE.name) for entry in entries) == 1
+    assert _statuses() == {"accepted": 71, "proposed": 12, "superseded": 4}
+    adr70 = _read(next((REPO_ROOT / "docs" / "adr").glob("0070-*.md")))
+    assert re.search(r"^\*\*Status:\*\*\s*Proposed", adr70, re.M)
+    assert not list((REPO_ROOT / "docs" / "adr").glob("0087-*.md"))
 
 
 def test_the_report_has_its_thirty_three_sections_and_claims_only_the_evidence() -> None:
@@ -307,18 +381,261 @@ def test_the_report_has_its_thirty_three_sections_and_claims_only_the_evidence()
         assert words in flat, words
     for claim in OVERCLAIMS:
         assert claim not in text, claim
+    # The local record stays as run; the follow-up says what hosted CI supplied.
+    follow = flat[flat.index("## Follow-up, 2026-12-13: committed, hosted-verified, accepted") :]
+    for words in (
+        "M6.6 is committed as `1a05681`",
+        "CI #262 (run 49041797792)",
+        "six cross-UID cases",
+        "(`evals`: 24 passed, none not exercised)",
+        "its local NOT EXERCISED classifications stay true of that run",
+    ):
+        assert words in follow, words
 
 
-def test_the_status_documents_say_what_m6_6_is() -> None:
+def test_the_status_documents_say_m6_6_is_closed_and_m6_7_has_not_started() -> None:
     plan = _flat(_read(REPO_ROOT / "docs" / "M6_IMPLEMENTATION_PLAN.md"))
-    assert "| M6.6 | implemented locally (2026-12-12), not committed;" in plan
-    assert f"**{STATEMENT[:-1]}" in plan or STATEMENT[:60] in plan
+    for words in (
+        "**Current state (2026-12-13).** M6.0 to M6.6 are complete.",
+        "| M6.6 | complete; closed by the sole maintainer's decision, its independent review "
+        "not performed; ADR-0086 accepted; wired and shown to deny, host execution not "
+        "enabled |",
+        "| M6.7 | not started |",
+        "**M6.7 -- adversarial verification and closeout -- is next and has not started.**",
+        "**M6.6 is closed** (2026-12-13)",
+        STATEMENT[:60],
+    ):
+        assert words in plan, words
     roadmap = _flat(_read(REPO_ROOT / "docs" / "ROADMAP.md"))
-    assert "**M6.6 (2026-12-12: built locally on `161fec2`; not committed;" in roadmap
+    for words in (
+        "**M6.6 (2026-12-12: built locally on `161fec2`; committed as `1a05681`; "
+        "hosted-verified by CI #262",
+        "**M6.6 closed (2026-12-13):** ADR-0086 accepted, OD-1 to OD-10, OD-8 as its option (b)",
+        "Next: M6.7, adversarial verification and closeout; it has not started.",
+    ):
+        assert words in roadmap, words
+    dash = chr(0x2013)
+    readme = _read(REPO_ROOT / "README.md")
+    assert f"87 architecture decision records (0000{dash}0086): 71 accepted" in readme
+    assert f"12 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074)." in readme
+    # No current-facing document calls ADR-0086 Proposed any more.
+    for path in [REPO_ROOT / "README.md", *sorted((REPO_ROOT / "docs").glob("*.md"))]:
+        if path.name in ("M6_6_IMPLEMENTATION.md", "M6_6_FORMAL_CLOSEOUT.md"):
+            continue
+        found = re.search(r"0086[^)\s]*\.md\)(?:,)? Proposed|ADR-0086, Proposed", _read(path))
+        assert found is None, path.name
     closeout = _read(REPO_ROOT / "docs" / "M6_5_FORMAL_CLOSEOUT.md")
     follow = closeout[closeout.index("## Follow-up, 2026-12-12: the closeout commit's hosted CI") :]
     for words in ("CI #261", "48897371862", "CodeQL Push #69", "48897370933", "33 of 33"):
         assert words in follow, words
-    # The closeout's own final status stays as it was written.
+    # The M6.5 closeout's own final status stays as it was written.
     assert "\nFINAL CLOSEOUT COMMIT HOSTED CI: PENDING\n" in closeout
     assert "\nM6.6 IMPLEMENTATION STARTED: NO\n" in closeout
+
+
+# --- the closeout (2026-12-13) ---------------------------------------------------------
+
+CLOSEOUT_SECTIONS = (
+    "Verified baseline",
+    "M6.5's closure and the hosted baseline",
+    "M6.6's accepted engineering scope",
+    "Hosted CI: #262 and CodeQL Push #70",
+    "Platform tests",
+    "Process evidence: 154 primary cases",
+    "Cross-UID evidence",
+    "Released production-floor refusals",
+    "Required assurance and refusal audit provenance",
+    "The legacy approval stand-in removed",
+    "The exact-launch test fixture",
+    "The canonical host-candidate binding",
+    "Executable and environment drift",
+    "Descriptor-bound execution preserved",
+    "Approval, grant and budget non-authority",
+    "Preview authorizes nothing",
+    "No sandbox-to-host fallback",
+    "Authority endings, cleanup and recovery",
+    "M6 regression evidence",
+    "Release artifact separation",
+    "Dependencies and the integrated M5 gate",
+    "Mutation evidence",
+    "Code scanning",
+    "The owner's decisions OD-1 to OD-10",
+    "OD-8: Landlock, option B",
+    "ADR-0086 accepted; inventory and digests",
+    "Review provenance and governance",
+    "Limitations kept",
+    "M6.6's closure",
+    "M6.7's entry: adversarial verification",
+)
+
+
+def test_the_closeout_has_its_thirty_sections_in_order() -> None:
+    text = _read(CLOSEOUT)
+    assert "@@" not in text, "an unfinished placeholder"
+    headings = re.findall(r"^## (\d+)\. (.+)$", text, re.M)
+    assert [(int(n), title) for n, title in headings] == list(enumerate(CLOSEOUT_SECTIONS, start=1))
+
+
+def test_the_closeout_counts_are_the_evidence_contract() -> None:
+    text = _read(CLOSEOUT)
+    flat = _flat(text)
+    # The 154, suite by suite, as the task runner requires them.
+    suites = Counter(suite for suite, _ in dw.PROC_CASES)
+    assert sum(suites.values()) == 154
+    assert "> process-execution evidence: 154 cases reported" in text
+    for suite, n in suites.items():
+        assert re.search(rf"^\| `{suite}` \| {n} \| ", text, re.M), suite
+    assert "| | **154** | |" in text
+    # The six cross-UID cases and the twelve production-floor refusals, each
+    # at the outcome the parser pins; every production-floor case at zero
+    # broker contacts.
+    assert len(dw.PROC_FOREIGN_CASES) == 6
+    for _, case in dw.PROC_FOREIGN_CASES:
+        assert re.search(rf"^\| `{case}` \| `[^`]+` \|$", text, re.M), case
+    production = [case for suite, case in dw.PROC_CASES if suite == "production-floor"]
+    assert len(production) == 12
+    for case in production:
+        outcome = dw.PROC_PINNED_OUTCOMES[("production-floor", case)]
+        assert f"| `{case}` | `{outcome}` | 0 |" in text, case
+    m6_6 = [case for _, case in dw.PROC_CASES if case.startswith("m6-6-")]
+    assert len(m6_6) == 11
+    for case in m6_6:
+        outcome = dw.PROC_PINNED_OUTCOMES[("authority-process", case)]
+        assert f"| `{case}` | `{outcome}` |" in text, case
+    for words in (
+        "authority uid 1001, the broker uid 999 (`dwbroker`), the runtime uid 65534",
+        "**NOT EXERCISED locally**",
+        "**No production host launch occurred**",
+        "**`assurance_required: A2` is never A2 provided**",
+        "Rust 4 264, Python 7 179, 11 443 in all",
+        "not 11 443 distinct tests",
+        "**establish no native host process backend on either**",
+    ):
+        assert words in flat, words
+    for scan in ("approval registry", "standing grant", "budget ledger"):
+        assert f"{scan} separation: 7 release artifacts, no test-only seam" in text, scan
+    assert len(dw.approval_test_seams()) == 13 and '"none of 13 test-only traces"' in text
+    # The mutation table: the host campaign's inventory and the report's reruns.
+    table = text[text.index("| campaign | meaningful mutants killed |") :]
+    table = table[: table.index("\n\n")]
+    host = len(dw.HOST_EXECUTION_MUTATIONS)
+    affected = {
+        "approval registry": 38,
+        "approval hardening": 22,
+        "approver operations": 13,
+        "taint": 2,
+        "standing grants": 2,
+    }
+    assert f"| host execution | {host} of {host} |" in table
+    for name, n in affected.items():
+        assert f"| {name} | {n} of {n} |" in table, name
+    total = host + sum(affected.values())
+    assert total == 92 and "| | **92 of 92** |" in table
+    anchors = sum(
+        len(value)
+        for name, value in vars(dw).items()
+        if name.endswith("_MUTATIONS") and isinstance(value, tuple)
+    )
+    assert anchors == 767 and "**Anchors: 767**" in flat
+    assert "`--skip` in `_host_execution_stages`" in flat
+    assert "state::process::tests::f02_a_run_release_waits_for_a_decided_host_launch" in flat
+    for number in range(1, 11):
+        assert f"| OD-{number} | " in text, number
+    for row in (
+        "| Accepted | 70 | **71** |",
+        "| Proposed | 13 | **12** (0051, 0060-0061, 0065-0066, 0068-0074) |",
+        "| `accepted.sha256` entries | 74 | **75** |",
+    ):
+        assert row in text, row
+    assert "**86 open, 0 dismissed, 7 fixed**" in flat
+    assert "**M6.6's analysis opened none**" in flat
+    invariants = text[
+        text.index("### The twelve invariants") : text.index("### Specific follow-ups")
+    ]
+    assert re.findall(r"^\| (\d+) \| ", invariants, re.M) == [str(n) for n in range(1, 13)]
+
+
+# The closeout's final status: what it must say, and what it may never say.
+REQUIRED = (
+    "ADR-0086: ACCEPTED (OD-1 TO OD-10; OD-8 OPTION B)",
+    "ACCEPTED DIGEST ENTRIES: 75 (1 NEW; 74 PRESERVED)",
+    "LANDLOCK: DEFERRED; NOT IMPLEMENTED",
+    "ADR-0070 OD-D: UNRESOLVED",
+    "APPROVAL BINDING: V1",
+    "CI REQUIREMENTS: UNCHANGED",
+    "MACOS EXCEPTION CREATED: NO",
+    "M5 EVALS: 2 PASSED, 2 PENDING",
+    "F-02 FINAL RE-VERIFICATION: M6.7 HANDOFF",
+    "INDEPENDENT HUMAN REVIEW: DEFERRED; NOT PERFORMED",
+    "GOVERNANCE COMPLIANCE: NOT MET",
+    "GLOBAL REVIEW POLICY: UNCHANGED",
+    "A2 PRESENCE FACTOR ENABLED: NO",
+    "PRODUCTION HOST EXECUTION ENABLED: NO",
+    "PRODUCTION STANDING GRANT CREATION ENABLED: NO",
+    "PRODUCTION STANDING GRANT USE ENABLED: NO",
+    "POSITIVE HOST APPROVAL CONSUMPTION: NOT IMPLEMENTED",
+    "SECURE HOST-LOCAL EXECUTION FULL PRODUCT CAPABILITY: NOT COMPLETE",
+    "M6.6 HOST APPROVAL BOUNDARY: WIRED AND SHOWN TO DENY",
+    "M6.6.1 CREATED: NO",
+    "CLOSEOUT COMMIT HOSTED CI: PENDING",
+    "M6.7 IMPLEMENTATION STARTED: NO",
+    "FULL M6 MILESTONE CLOSED: NO",
+)
+FORBIDDEN = (
+    "A2 PRESENCE FACTOR ENABLED: YES",
+    "PRODUCTION HOST EXECUTION ENABLED: YES",
+    "A1 HOST APPROVAL: ACCEPTED",
+    "BUDGET AUTHORIZES HOST LAUNCH: YES",
+    "STANDING GRANT AUTHORIZES HOST EXECUTION: YES",
+    "EXACT-LAUNCH TEST FIXTURE: SHIPPED",
+    "LANDLOCK: IMPLEMENTED",
+    "LANDLOCK ENFORCEMENT: VERIFIED",
+    "ADR-0070 OD-D: RESOLVED",
+    "APPROVAL BINDING: V2",
+    "INDEPENDENT HUMAN REVIEW: PERFORMED",
+    "GOVERNANCE COMPLIANCE: MET",
+    "M6.7 IMPLEMENTATION STARTED: YES",
+    "M6.7: COMPLETE",
+    "FULL M6 MILESTONE CLOSED: YES",
+    "PREVIOUS 74 DIGESTS: CHANGED",
+    "MACOS EXCEPTION CREATED: YES",
+    "M6.6.1 CREATED: YES",
+    "SECURE HOST-LOCAL EXECUTION FULL PRODUCT CAPABILITY: COMPLETE",
+)
+
+
+def _violations(text: str) -> list[str]:
+    """What the closeout's final status lacks or claims that it must not."""
+    block = text[text.index("## Final status") :]
+    missing = [line for line in REQUIRED if f"\n{line}\n" not in block]
+    claimed = [claim for claim in (*FORBIDDEN, *OVERCLAIMS) if claim in text]
+    return missing + claimed
+
+
+def test_the_closeout_claims_no_host_launch_a2_landlock_review_or_m6_7() -> None:
+    text = _read(CLOSEOUT)
+    assert _violations(text) == []
+    flat = _flat(text)
+    for words in (
+        "**M6.6's engineering exit is wired and shown to deny. Host execution is not enabled.**",
+        "**That review has not been performed**",
+        "**it is not an A2 producer**",
+        "**that path is not implemented**",
+        "**LANDLOCK: DEFERRED; NOT IMPLEMENTED. ADR-0070 OD-D: REVIEWED; UNRESOLVED.**",
+        "**These observations came from manifest inspection, not a Cargo resolution or a "
+        "dependency audit.**",
+        "The owner accepted deferral, **not unconfined host execution**.",
+        "an exemption for any later change",
+        "a CI evidence exception",
+        "**Compliance: not met.**",
+        "no record 0087 exists",
+        "Nothing of it is started here.",
+        "no A2 is built to obtain a positive host case",
+    ):
+        assert words in flat, words
+    # The controls: each forbidden claim, and each required line removed, is
+    # caught.
+    for claim in (*FORBIDDEN, *OVERCLAIMS):
+        assert claim in _violations(text + "\n" + claim + "\n"), claim
+    for line in REQUIRED:
+        assert line in _violations(text.replace(f"\n{line}\n", "\n")), line

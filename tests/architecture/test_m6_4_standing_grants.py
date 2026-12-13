@@ -439,8 +439,9 @@ def test_adr_0084_is_indexed_counted_and_its_digest_added_alone() -> None:
         assert "0084 (Proposed)" not in amended_row, amended
     manifest = (REPO_ROOT / "docs" / "adr" / "accepted.sha256").read_bytes().decode("utf-8")
     entries = re.findall(r"^[0-9a-f]{64}  \d{4}-[^\s]+\.md$", manifest, re.M)
-    # ADR-0084's acceptance made 73; ADR-0085's (2026-12-11) adds one after them.
-    assert len(entries) == 74
+    # ADR-0084's acceptance made 73; ADR-0085's (2026-12-11) adds one after them,
+    # and ADR-0086's (2026-12-13) one after that.
+    assert len(entries) == 75
     ours = [entry for entry in entries[:73] if entry.endswith("  " + ADR_NAME)]
     assert len(ours) == 1
     actual = hashlib.sha256(ADR.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
@@ -450,12 +451,12 @@ def test_adr_0084_is_indexed_counted_and_its_digest_added_alone() -> None:
     later = (REPO_ROOT / "docs" / "adr").glob("0085-*.md")
     assert entries[73].endswith("  " + next(later).name)
     # M6.5 added ADR-0085, accepted 2026-12-11.
-    # M6.6 added ADR-0086, Proposed.
-    assert _statuses() == {"accepted": 70, "proposed": 13, "superseded": 4}
+    # M6.6 added ADR-0086, accepted 2026-12-13.
+    assert _statuses() == {"accepted": 71, "proposed": 12, "superseded": 4}
     readme = _read(REPO_ROOT / "README.md")
     dash = chr(0x2013)
-    assert f"87 architecture decision records (0000{dash}0086): 70 accepted" in readme
-    proposed = f"13 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074, 0086)."
+    assert f"87 architecture decision records (0000{dash}0086): 71 accepted" in readme
+    proposed = f"12 Proposed (0051, 0060{dash}0061, 0065{dash}0066, 0068{dash}0074)."
     assert proposed in readme
     report = _read(REPO_ROOT / "docs" / "M6_4_IMPLEMENTATION.md")
     for phrase in (

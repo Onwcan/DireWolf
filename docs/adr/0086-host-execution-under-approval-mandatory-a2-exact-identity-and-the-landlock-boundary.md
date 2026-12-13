@@ -1,10 +1,11 @@
 # ADR-0086: Host execution under approval -- mandatory A2 assurance, exact executable and environment identity, fail-closed launch authority and the Landlock boundary
 
-**Status:** Proposed · **Date:** 2026-12-12 (built for M6.6 on `161fec2`; local evidence in [M6_6_IMPLEMENTATION](../M6_6_IMPLEMENTATION.md); hosted evidence pending the change's first CI run; not accepted) · **Builds on:** [ADR-0045](0045-m4d-process-execution-broker.md) (the host floor, the launch contract, descriptor-bound execution), [ADR-0078](0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md) (host execution is A2; A2 classes stay `DENY` until a verified presence factor exists; M6 does not enable host execution), [ADR-0079](0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md) (the binding v1: an executable by path and SHA-256, the argv in order, the environment), [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (a use spent in its effect's intent transaction), [ADR-0084](0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md) (no standing grant is created without A2), [ADR-0085](0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md) (host `process.exec` is no ledger consumer), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (endings serialised with decided effects), [ADR-0083](0083-the-authoritys-orderly-stop.md) (the orderly stop), [ADR-0070](0070-adr-0069-decisions-host-vantage-required-lsm-and-what-stays-deferred.md) (Proposed; its OD-D kept Landlock with host execution) · **Would refine (on acceptance):** ADR-0045 §2 and §23 (what the floor's second condition is, now that approvals exist) · **Leaves unchanged:** DWKP and every runtime operation (`ProcessDecisionReason` included), private broker protocol 12, approver protocol 1, the approval binding v1, store schema 19, the shipped packs, every flag, the dependency set, ADR-0078's accepted decisions
+**Status:** Accepted · **Date:** 2026-12-12 (built for M6.6 on `161fec2` and committed as `1a05681`; local evidence in [M6_6_IMPLEMENTATION](../M6_6_IMPLEMENTATION.md); hosted-verified by CI #262 (run 49041797792) at `1a05681` -- 33 of 33 jobs in its first attempt, `make test` on Linux, macOS and Windows; in `process broker`, 154 process cases, the 12 released production-floor refusals among them, each with zero broker contacts, and six cross-UID cases across three identities; in `release build`, seven artifacts with no test-only seam; CodeQL Push #70, 4 of 4; accepted 2026-12-13 on the owner's authorization, OD-1 to OD-10, OD-8 as its option (b); no host launch is enabled and Landlock is not implemented) · **Builds on:** [ADR-0045](0045-m4d-process-execution-broker.md) (the host floor, the launch contract, descriptor-bound execution), [ADR-0078](0078-approval-assurance-which-classes-need-a2-and-the-presence-factor.md) (host execution is A2; A2 classes stay `DENY` until a verified presence factor exists; M6 does not enable host execution), [ADR-0079](0079-the-approval-binding-v1-what-it-binds-and-how-it-is-encoded.md) (the binding v1: an executable by path and SHA-256, the argv in order, the environment), [ADR-0080](0080-the-approval-registry-durable-requests-and-atomic-consumption.md) (a use spent in its effect's intent transaction), [ADR-0084](0084-standing-grants-bounded-predicates-an-activation-fence-and-no-creation-without-a2.md) (no standing grant is created without A2), [ADR-0085](0085-hierarchical-budgets-subtractive-reservations-durable-spends-and-exact-settlement.md) (host `process.exec` is no ledger consumer), [ADR-0064](0064-f02-authority-endings-serialised-with-decided-effects.md) (endings serialised with decided effects), [ADR-0083](0083-the-authoritys-orderly-stop.md) (the orderly stop), [ADR-0070](0070-adr-0069-decisions-host-vantage-required-lsm-and-what-stays-deferred.md) (Proposed; its OD-D kept Landlock with host execution) · **Refines:** ADR-0045 §2 and §23 (what the floor's second condition is, now that approvals exist) · **Leaves unchanged:** DWKP and every runtime operation (`ProcessDecisionReason` included), private broker protocol 12, approver protocol 1, the approval binding v1, store schema 19, the shipped packs, every flag, the dependency set, ADR-0078's accepted decisions
 
 > **A host `process.exec` passes the floor only with the operator's opt-in
 > and a verified approval of that exact launch at A2 -- and since no build
-> can verify A2, no build launches anything on the host.** The floor asks
+> can verify A2, the released public route launches nothing on the host.**
+> The floor asks
 > ADR-0078's one classifier for the level the launch needs (every host
 > action is A2) and one availability decision whether that level can be
 > verified (A2: never, for want of a presence factor). Neither policy, a
@@ -13,7 +14,12 @@
 > row, approval use, grant use, charge or broker contact. M4d's test-only
 > blanket stand-in is replaced by a test-build fixture bound to one
 > executable, its bytes and one argv. Landlock is **not implemented**: it
-> needs a reviewed dependency, decided here as an owner question (OD-8).
+> needs a reviewed dependency, and OD-8 defers it to a decision of its own,
+> required before any decision that enables a host launch. Isolated tests
+> still execute processes -- the broker's own suites run real targets from
+> a checked descriptor, and the authority's Linux unit tests pass the floor
+> through the fixture against a fake broker -- and neither is the public
+> authorization route or an approval.
 
 ## Context
 
@@ -58,7 +64,11 @@ Facts that constrain the decision:
 The host floor asks `approvals::required(action, false)` for the level the
 launch needs -- the classifier ADR-0078 §1 accepted, unchanged, and no other.
 A second classifier anywhere is refused structurally (TX086). Every host
-action is A2; a policy may only raise a level, never lower it.
+action is A2; a policy may only raise a level, never lower it. The floor
+applies to `process.exec` alone: `process.status` and `process.kill` act
+on a process the authority launched and need no approval (ADR-0045), and
+the classification adds no approval requirement to them or to any other
+route.
 
 ### 2. Operator opt-in
 
@@ -92,8 +102,9 @@ invocation for a host launch, and no standing grant covers one (ADR-0084
 `approvals::available(level)` is the one decision whether a level can be
 verified: A1 by the approver endpoint, **A2 never**. The host floor is its
 one caller (TX086). With the opt-in present the floor is therefore
-`ASSURANCE_UNAVAILABLE` for every host launch, in every build: nothing is
-asked of an approver, no approval or standing grant is read or spent, no
+`ASSURANCE_UNAVAILABLE` for every host launch, in every build -- only §6's
+fixture, in Linux unit-test builds, lifts that answer after the floor, for
+one named launch -- and nothing is asked of an approver, no approval or standing grant is read or spent, no
 budget is charged, no intent is recorded. No constructor makes A2 from a
 uid, a password, a flag, a variable, a row, a label, a command-line option,
 a test switch, a budget or a grant. A stored approval -- labelled A1 or A2
@@ -156,10 +167,16 @@ runtime-supplied variable reaches a target.
   hash is never reused.
 - **After hand-off:** the broker executes only the descriptor the authority
   checked, re-proved (identity, mode, ownership, size, ELF, SHA-256) and run
-  by `execveat(fd, "", ..., AT_EMPTY_PATH)`; a path replaced, renamed,
-  deleted, rewritten or chmodded after the hand-off changes nothing (ADR-0045
-  §9, races R1-R9), and the residual trust in a principal able to change a
-  trusted executable inside the hash-to-exec interval is unchanged.
+  by `execveat(fd, "", ..., AT_EMPTY_PATH)` (ADR-0045 §9, races R1-R9).
+  Two events are kept apart. A **path** replaced, renamed or deleted after
+  the hand-off substitutes nothing: the descriptor, not the name, is
+  executed, and the checked object runs. The checked object's **bytes**
+  changed in place, or its mode changed, before the broker's re-proof are
+  refused by that re-proof (`DIGEST_MISMATCH`, `EXECUTABLE_UNTRUSTED`), and
+  nothing runs. The residual trust in a principal able to modify a trusted
+  executable's bytes in the final interval between the re-proof and the
+  exec is unchanged, and nothing here is a claim against a malicious
+  trusted authority or root.
 
 ### 10. Approval and intent atomicity
 
@@ -320,8 +337,15 @@ schema 20, no binding v2; no native Windows or macOS execution; no Landlock.
 
 ## Owner decisions
 
-Each is proposed with a recommendation; none is decided, and the record is
-not accepted.
+Each was proposed with a recommendation. The owner accepted all ten on
+2026-12-13, after the hosted evidence of §16 passed on CI #262 at
+`1a05681`: OD-1 to OD-7, OD-9 and OD-10 as recommended, and OD-8 as its
+option (b). No decision was altered in accepting them. The summary, §1, §5
+and §9 were worded more exactly where they read wider than the code: the
+released public route, not every build, launches nothing on the host; the
+floor covers `process.exec`, not status or kill; a path replaced and bytes
+changed in place are different events. The record of the acceptance and
+its evidence is [M6_6_FORMAL_CLOSEOUT.md](../M6_6_FORMAL_CLOSEOUT.md).
 
 - **OD-1 host assurance boundary.** *Contract:* §1 and §5 -- the floor asks
   `approvals::required` and `approvals::available`; A2 is never available
@@ -330,31 +354,35 @@ not accepted.
   *Compatibility:* no wire, schema or protocol change. *Location:*
   `state/approvals.rs`, `state/process.rs` (`host_floor`). *Evidence:* the
   production and fake-broker cases of §16; H02-H06. *Limitation:*
-  `ApprovalRequired` unreachable (E1). **Recommended: accept.**
+  `ApprovalRequired` unreachable (E1). **Recommended: accept.** **Accepted
+  2026-12-13.**
 - **OD-2 operator opt-in.** *Contract:* §2 -- decided first, necessary,
   never an approval. *Alternatives:* deriving it from a profile. *Location:*
   `host_floor`, `reason()`. *Evidence:* released opted-out cases; H01, H07,
-  H13. **Recommended: accept.**
+  H13. **Recommended: accept.** **Accepted 2026-12-13.**
 - **OD-3 host approval identity.** *Contract:* §7 -- ADR-0079 v1 unchanged,
   with the use-time facts it does not encode named and checked where they
   are. *Alternatives:* a binding v2 adding the working directory and stream
   limit. *Compatibility:* none now; v2 would be a future decision.
   *Evidence:* the host-candidate binding test. **Recommended: accept, with
-  binding v2 revisited when a host approval can be spent.**
+  binding v2 revisited when a host approval can be spent.** **Accepted
+  2026-12-13:** binding v1 unchanged; whether a binding v2 is needed is
+  reviewed before any positive host approval can be spent; none is built.
 - **OD-4 executable and environment drift.** *Contract:* §9's two
   boundaries. *Evidence:* binding differences, the fixture's drift case,
   `changed-hash`, `preview-hash-drift`, races R1-R9, the cross-identity
-  path-replacement case. **Recommended: accept.**
+  path-replacement case. **Recommended: accept.** **Accepted 2026-12-13.**
 - **OD-5 legacy test authorization.** *Contract:* §6 -- removed and replaced
   by the exact-launch fixture. *Evidence:* TX085, the separation scan,
   H10-H15, `test_m6_6_host_execution.py`. **Recommended: accept.**
+  **Accepted 2026-12-13.**
 - **OD-6 registry and intent integration.** *Contract:* §5 and §10 -- no
   host request, read or use today; a future enablement spends its approval
   in its intent's transaction. *Evidence:* stored-approval and genuine-A1
-  cases, TX087. **Recommended: accept.**
+  cases, TX087. **Recommended: accept.** **Accepted 2026-12-13.**
 - **OD-7 sandbox isolation.** *Contract:* §11. *Evidence:* the genuine-A1
   case, the binding's environment member, the route separation and
-  ADR-0052's refusals. **Recommended: accept.**
+  ADR-0052's refusals. **Recommended: accept.** **Accepted 2026-12-13.**
 - **OD-8 Landlock.** *Contract:* §14. *Options:* (a) authorise the review
   and introduction of `landlock` 0.4.8 (about five new crates, its own `unsafe`) for
   the broker's launch helper, as a separate change with its own evidence,
@@ -362,21 +390,41 @@ not accepted.
   execution is enabled, and decide it then; (c) write a minimal reviewed
   in-tree wrapper, which needs an exception to the workspace's `unsafe`
   prohibition -- not recommended. **Recommended: (b), with (a) required
-  before any decision that enables a host launch.**
+  before any decision that enables a host launch.** **Accepted
+  2026-12-13: option (b).** Landlock is deferred and not implemented; no
+  dependency is added, and the dependency observations above are a
+  reading of the crate's manifest against the lockfile, not a Cargo
+  resolution or an audit. The deferral is not unconfined host execution:
+  before any decision enables a production host launch, it requires a
+  dedicated, reviewed confinement decision; review and approval of the
+  dependency or another safe mechanism; its exact resolved dependency
+  closure and security checks; an explicit Landlock rights and ABI
+  contract; enforcement at the broker's launch boundary; no silent
+  fallback to unconfined execution; real confined-target tests; hosted
+  enforcement evidence; and a separate owner decision enabling the host
+  capability. ADR-0070 stays Proposed and its OD-D unresolved.
 - **OD-9 protocol, schema and audit.** *Contract:* §13 and the status line's
   "leaves unchanged". *Alternatives:* a DWKP reason now; schema 20 to store
-  an unavailable A2. **Recommended: accept.**
+  an unavailable A2. **Recommended: accept.** **Accepted 2026-12-13.**
 - **OD-10 evidence and release separation.** *Contract:* §16, required in
   hosted CI by the existing `process-broker` job (`make
   process-broker-evidence`) and `release build` job (`make
   approval-registry-separation`). **Recommended: accept once the first
-  hosted run shows it.**
+  hosted run shows it.** **Accepted 2026-12-13:** CI #262 showed it.
 
 ## Evidence
 
 Local, on `161fec2` plus this change: see
 [M6_6_IMPLEMENTATION](../M6_6_IMPLEMENTATION.md) for the commands, counts
-and classifications. Hosted: pending.
+and classifications, as run -- its three-identity half not exercised
+locally. Hosted, on CI #262 (run 49041797792) at `1a05681`, its first
+attempt: 33 of 33 jobs; `make process-broker-evidence` reported 154
+process cases, the 12 released production-floor refusals among them, each
+with zero broker contacts, and six cross-UID cases (authority uid 1001,
+broker 999, runtime 65534); `make approval-registry-separation` found no
+test-only trace in the seven release artifacts; `make test` passed on
+Linux, macOS and Windows; CodeQL Push #70 passed 4 of 4. The record is
+[M6_6_FORMAL_CLOSEOUT.md](../M6_6_FORMAL_CLOSEOUT.md).
 
 ## Revisit if
 

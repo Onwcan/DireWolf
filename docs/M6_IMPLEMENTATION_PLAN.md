@@ -1,6 +1,6 @@
 # M6 implementation plan: Approvals and budgets
 
-**Current state (2026-12-12).** M6.0 to M6.5 are complete. M6.6 -- host execution under approval -- is implemented locally on `161fec2` and not committed: the host floor asks ADR-0078's A2 decision and is shown to deny ([M6_6_IMPLEMENTATION.md](M6_6_IMPLEMENTATION.md); [ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md), Proposed). Its hosted evidence, the decision on ADR-0086 and its closeout are pending (§10). *As of 2026-12-11:* M6.0 to M6.5 are complete. M6.5 --
+**Current state (2026-12-13).** M6.0 to M6.6 are complete. M6.6 -- host execution under approval, `1a05681` -- is closed by the sole maintainer's decision, with no independent review performed; [ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md) is accepted, OD-1 to OD-10, OD-8 as its option (b), on CI #262's evidence at `1a05681`, 33 of 33 ([M6_6_FORMAL_CLOSEOUT.md](M6_6_FORMAL_CLOSEOUT.md)). Its exit is wired and shown to deny: host execution is not enabled, and Landlock is not implemented. M6.7 is next and has not started (§10). *As of 2026-12-12:* M6.6 was implemented locally on `161fec2` and not committed. *As of 2026-12-11:* M6.0 to M6.5 are complete. M6.5 --
 `82de598`, and M6.5.1, its process-output and `PROXY_ONLY` integrations,
 `b5a571a` -- is closed by the sole maintainer's decision, with no
 independent review performed; ADR-0085 is accepted, OD-1 to OD-14 as
@@ -399,7 +399,7 @@ fixture compiled into them alone.
 | Hosted | `process-broker` evidence |
 | Exit (ADR-0078 §3) | **wired and shown to deny**; host execution is not enabled and M6 does not call it complete |
 | Exit if M6.3b exists | the same, plus a launch with a verified A2 approval, its own evidence, and the Landlock decision applied |
-| As built (2026-12-12) | ADR-0086 (Proposed): the floor asks `approvals::required` and `approvals::available`; a host launch is A2 and A2 is unavailable, so it is denied with the opt-in (`ASSURANCE_UNAVAILABLE` on record), with an A1 approval, a stored A2 label, a held budget or after a restart, and asks for nothing; M4d's stand-in replaced by an exact-launch test fixture; drift shown at the binding and the fixture, descriptor-bound execution unchanged; Landlock not implemented (OD-8); schema 19, DWKP, private protocol 12, approver protocol 1, binding v1 unchanged ([M6_6_IMPLEMENTATION.md](M6_6_IMPLEMENTATION.md)) |
+| As built (2026-12-12) | ADR-0086 (accepted 2026-12-13, OD-8 option (b); committed `1a05681`, hosted-verified by CI #262; closed, [M6_6_FORMAL_CLOSEOUT.md](M6_6_FORMAL_CLOSEOUT.md)): the floor asks `approvals::required` and `approvals::available`; a host launch is A2 and A2 is unavailable, so it is denied with the opt-in (`ASSURANCE_UNAVAILABLE` on record), with an A1 approval, a stored A2 label, a held budget or after a restart, and asks for nothing; M4d's stand-in replaced by an exact-launch test fixture; drift shown at the binding and the fixture, descriptor-bound execution unchanged; Landlock not implemented (OD-8); schema 19, DWKP, private protocol 12, approver protocol 1, binding v1 unchanged ([M6_6_IMPLEMENTATION.md](M6_6_IMPLEMENTATION.md)) |
 
 ### M6.7 -- adversarial verification and closeout
 
@@ -448,7 +448,7 @@ and M6.4 and M6.6 gain their A2 exits.
 | M6.3 | the three-identity approver suite in `authority boundary`, extended to every operation and refusal |
 | M6.4 | grant creation (test builds), use, expiry and revocation in `make test`; `make standing-grant-evidence` (with the DWKP refusal) and `make standing-grant-crash-evidence` in `authority boundary`; the grant identities in `approver-operations-evidence`; `make standing-grant-separation` in `release build` |
 | M6.5 | the ledger's property and concurrency tests in `make test`; `make budget-ledger-evidence` and `make budget-ledger-crash-evidence` in `authority boundary`; `make budget-ledger-separation` in `release build`; M6.5.1: the same tasks with their new cases, and the `ledger-*` cases in `sandbox-egress-evidence` |
-| M6.6 | `process-broker` evidence: every deny case, each production-floor and host-floor outcome pinned; `make approval-registry-separation` with the exact-launch fixture's traces; with M6.3b, one approved launch |
+| M6.6 | `process-broker` evidence: every deny case, each production-floor and host-floor outcome pinned; `make approval-registry-separation` with the exact-launch fixture's traces; with M6.3b, one approved launch (no M6.3b exists). Met on CI #262: 154 process cases, six cross-UID cases, seven release artifacts |
 | M6.7 | every M6 acceptance item named in a hosted log line; NOT EXERCISED cases listed, never counted |
 
 ## 9. Remaining risks
@@ -468,21 +468,41 @@ and M6.4 and M6.6 gain their A2 exits.
 | M6.5's and M6.5.1's authority changes (`82de598`, `b5a571a`) without a second reviewer; their closure the sole maintainer's decision of 2026-12-11, a recorded variance for those revisions alone | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than their author has reviewed both and the review is recorded ([M6_5_FORMAL_CLOSEOUT](M6_5_FORMAL_CLOSEOUT.md) §27) |
 | sixteen code-scanning alerts opened by M6.5's and M6.5.1's analyses (#78 to #93, `rust/cleartext-storage-database` and `rust/cleartext-logging` in the test-only `budget_route_tests.rs`, `budget_resource_tests.rs` and `tests/sandbox_lifecycle.rs`) | engineering | each triaged; none dismissed by this record |
 | six code-scanning alerts opened by M6.4's analysis (#72 to #77, `rust/cleartext-logging` and `rust/cleartext-storage-database` in the test-only `state/grant_route_tests.rs`) | engineering | each triaged; none dismissed by this record |
-| M6.6's authority change without a second reviewer (built 2026-12-12, not committed) | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed it and the review is recorded, or the owner's own recorded decision at M6.6's closeout |
-| Landlock for host execution (ADR-0070 OD-D) | ADR-0086 OD-8 | a reviewed dependency decision, before any decision that enables a host launch |
+| M6.6's authority change (`1a05681`) without a second reviewer; its closure the sole maintainer's decision of 2026-12-13, a recorded variance for that revision alone | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed `1a05681`'s authority change and the review is recorded ([M6_6_FORMAL_CLOSEOUT](M6_6_FORMAL_CLOSEOUT.md) §27) |
+| Landlock for host execution (ADR-0070 OD-D, unresolved) | ADR-0086 OD-8, accepted 2026-12-13: option (b), deferred | a reviewed confinement decision, its dependency's resolved closure, enforcement and hosted evidence, before any decision that enables a host launch |
+| F-02's concurrency campaign not re-run on M6.6's code (the host campaign skips its release test, a TIMEOUT under floor mutants) | engineering | M6.7 re-runs it ([M6_6_FORMAL_CLOSEOUT](M6_6_FORMAL_CLOSEOUT.md) §22) |
+| 86 open code-scanning alerts, none triaged one by one; M6.6's analysis opened none | engineering | each triaged in M6.7; none dismissed without a recorded reason |
 | RUSTSEC-2026-0620, a reviewed exception | engineering; [issue #37](https://github.com/Onwcan/DireWolf/issues/37) | a release of `age` takes a fixed `curve25519-dalek`, and the exception is removed |
 
 ## 10. Next engineering task
 
-**M6.6 -- host execution under approval -- is implemented locally (2026-12-12) on `161fec2` and not committed.**
-Its record is [ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md) (Proposed) and its report
+**M6.7 -- adversarial verification and closeout -- is next and has not started.**
+Its entry is [M6_6_FORMAL_CLOSEOUT.md](M6_6_FORMAL_CLOSEOUT.md) §30: replay and substitution; file, DNS, executable and
+environment drift; revocation and crash recovery; parent-child laundering within
+the hierarchy M6 has; standing-grant widening; budget amplification; fatigue; an
+agent's self-approval; the twelve invariants (§3) each mapped to hosted evidence;
+F-02's concurrency campaign re-run on M6.6's code; the triage of the open
+code-scanning alerts; every NOT EXERCISED case listed, never counted. It starts
+once this closeout is committed and its CI passes, on the owner's authorization.
+
+**M6.6 is closed** (2026-12-13) by the sole maintainer's decision, with no
+independent review performed ([M6_6_FORMAL_CLOSEOUT.md](M6_6_FORMAL_CLOSEOUT.md)): `1a05681` built it;
+CI #262 (run 49041797792) at `1a05681` passed 33 of 33 jobs in its first attempt
+-- 154 process cases, six cross-UID cases, 12 released production-floor refusals
+with zero broker contacts, seven release artifacts with no test-only seam -- and
+CodeQL Push #70 4 of 4. ADR-0086 is accepted, OD-1 to OD-10, OD-8 as its option
+(b). Host execution is not enabled; Landlock is not implemented; no M6.6.1 exists.
+
+*Earlier (2026-12-12):* **M6.6 -- host execution under approval -- was implemented
+locally on `161fec2` and not committed.**
+Its record is [ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md) (then Proposed) and its report
 [M6_6_IMPLEMENTATION.md](M6_6_IMPLEMENTATION.md). The host floor asks ADR-0078's classifier and one
 availability decision: every host launch is A2, A2 cannot be verified, and so an
 opted-in host launch is denied and leaves nothing behind. **The host execution
 approval boundary is implemented, wired and shown to deny without verified A2
 presence**; host execution is not enabled, and Landlock is not implemented (OD-8).
 Its hosted evidence (§8), the owner's decision on ADR-0086 and its formal closeout
-are pending; M6.7 does not start before them.
+were pending; M6.7 does not start before them.
 
 *Earlier (2026-12-11):* **M6.6 -- host execution under approval -- was next and had
 not started.**
@@ -561,7 +581,7 @@ independent review performed ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)
 | M6.4 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0084 accepted |
 | M6.5 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0085 accepted |
 | M6.5.1 | complete (`b5a571a`); part of M6.5's closure |
-| M6.6 | implemented locally (2026-12-12), not committed; hosted evidence, ADR-0086's decision and closeout pending |
+| M6.6 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0086 accepted; wired and shown to deny, host execution not enabled |
 | M6.7 | not started |
 
 M6 itself is not complete.
