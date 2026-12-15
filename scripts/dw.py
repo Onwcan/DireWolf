@@ -11400,6 +11400,11 @@ def approval_crash_expected(case: tuple[str, str, str, bool]) -> dict[str, objec
         "approvals": left[1],
         "uses": left[2],
         "intents": left[3],
+        # M6.7: the workloads the ledger charged and the launches its lines
+        # hold spent equal the intents, whatever the crash left -- a use, its
+        # intent and its charge commit together or not at all.
+        "charges": left[3],
+        "launched": left[3],
         "audit": "verified",
         "fenced": "migrated" if scenario == "migration" else "refused",
         "count": 1,
@@ -11830,8 +11835,9 @@ APPROVER_UNIT_SUITES: tuple[tuple[str, tuple[str, ...], int], ...] = (
         # fit macOS (CI #241); and M6.4's `grant`: its command line, a
         # creation asked and refused, a listing shown only verified, a
         # deliberate revocation, every failure to revoke, a refused or lost
-        # one never reported as one (ADR-0084 §14).
-        27,
+        # one never reported as one (ADR-0084 §14); and M6.7's agent prose
+        # that imitates the decision, kept in its labelled region.
+        28,
     ),
 )
 # The hosted half: four genuine identities -- this runner (the authority), the
@@ -15951,10 +15957,12 @@ def _host_execution_stages() -> tuple[MutationStage, ...]:
                 "state::approvals::",
                 "state::workload_route::tests::approval::m6_6_",
                 # F-02's release test waits for a host launch to be decided;
-                # a mutant that stops the fixture's launch at the floor holds
-                # it to the stage's limit -- a TIMEOUT, never a kill, however
-                # many named tests failed first. It is the concurrency
-                # campaign's detector, not this one's.
+                # until M6.7 a mutant that stopped the fixture's launch at the
+                # floor held it to the stage's limit -- a TIMEOUT, never a
+                # kill. It is bounded since M6.7 (`Meantime::answer`: a named
+                # failure, shown by `m6-adversarial-mutations` B1) and stays
+                # skipped here so that M6.6's recorded campaign is the one
+                # this stage runs; it is the concurrency campaign's detector.
                 "--skip",
                 "state::process::tests::f02_a_run_release_waits_for_a_decided_host_launch",
             ),
@@ -22592,6 +22600,1121 @@ def task_c3_gate_check() -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# M6.7 (2026-12-13): adversarial verification of M6 as a whole.
+#
+# Three tasks. `m6-adversarial-evidence` runs the cross-boundary route tests
+# (state/adversarial_route_tests.rs) -- approvals, standing grants and the
+# budget ledger held together in one authority context -- and judges every
+# case once, at its level, with its invariants and its observed outcome.
+# `m6-adversarial-mutations` weakens each seam those cases guard and the
+# guard F-02's host release test depends on. `m6-gate-check` judges hosted
+# job logs, read-only, against the M6 acceptance matrix below: every M6
+# invariant, every APPROVALS.md §10 property and every ROADMAP M6 item mapped
+# to named hosted evidence of one revision. It never runs in CI and never
+# reports a hosted verdict for logs of another revision.
+# ---------------------------------------------------------------------------
+
+M6X_EVIDENCE_PREFIX = "M6X-EVIDENCE "
+M6X_EVIDENCE_SUITE = "authority-m6-adversarial"
+M6X_EVIDENCE_FILTER = "state::workload_route::tests::adversarial::"
+M6X_EVIDENCE_TESTS = 9
+M6X_EVIDENCE_DIR = ROOT / "target" / "m6-7-evidence"
+M6X_RECORD_SCHEMA = "direwolf.m6-7.adversarial-evidence"
+# The closed vocabulary of this suite's levels (M6_6_FORMAL_CLOSEOUT.md §30):
+# the real authority and store with the route tests' recording broker, and
+# a test build's own authority (a child budget, a presence fixture).
+M6X_LEVELS = ("end-to-end-fake-broker", "isolated-positive")
+M6X_KEYS = frozenset({"suite", "case", "level", "invariants", "outcome", "count"})
+# Case -> (level, the M6 invariants it bears on, the outcome it observed).
+M6X_EVIDENCE_CASES: dict[str, tuple[str, tuple[int, ...], str]] = {
+    "approval-use-intent-charge-one": (
+        "end-to-end-fake-broker",
+        (4, 10),
+        "1-use+1-intent+3-charges",
+    ),
+    "grant-not-spent-on-budget-refusal": (
+        "isolated-positive",
+        (9, 10),
+        "refused+grant-0;settled+grant-1",
+    ),
+    "grant-fan-out-bounded-by-its-total": (
+        "isolated-positive",
+        (9, 10),
+        "2-of-2+third-denied+own-roots",
+    ),
+    "budget-relationship-no-approval": (
+        "isolated-positive",
+        (3, 10),
+        "asked+binding-unmoved+spent-once",
+    ),
+    "another-runs-approval-and-root": (
+        "end-to-end-fake-broker",
+        (3, 10),
+        "own-request+own-approval+own-root",
+    ),
+    "preview-no-authority": (
+        "end-to-end-fake-broker",
+        (2, 4),
+        "previews-wrote-nothing+drift-asked+exact-spent",
+    ),
+    "repetition-ending-no-spend-no-refund": (
+        "end-to-end-fake-broker",
+        (5, 8, 10),
+        "REAPED+approval-unspent+charges-kept",
+    ),
+    "revocation-after-budget-refusal": (
+        "end-to-end-fake-broker",
+        (5, 10),
+        "REVOKED+asked-anew+uncharged",
+    ),
+    "replay-after-restart-mints-nothing": (
+        "end-to-end-fake-broker",
+        (4, 5, 10),
+        "UNKNOWN_RUN+uses-1+charges-kept",
+    ),
+}
+
+
+def require_m6x_cases(output: str) -> list[dict[str, object]]:
+    """Every M6.7 case once, exactly as pinned.
+
+    A line fails the task when its JSON is unreadable or not an object, its
+    members are not exactly the six, its suite is another, its case is in no
+    inventory or reported twice, its level is outside the closed vocabulary
+    or not the case's, its invariants or its outcome are not the case's, or
+    its count is not one; a case that never reports fails as NOT EXERCISED.
+    """
+    seen: dict[str, dict[str, object]] = {}
+    for line in output.splitlines():
+        at = line.find(M6X_EVIDENCE_PREFIX)
+        if at < 0:
+            continue
+        try:
+            record = json.loads(line[at + len(M6X_EVIDENCE_PREFIX) :])
+        except json.JSONDecodeError as error:
+            raise TaskError(f"m6 adversarial evidence: an unreadable line: {line!r}") from error
+        if not isinstance(record, dict) or set(record) != M6X_KEYS:
+            raise TaskError(f"m6 adversarial evidence: a malformed line: {line!r}")
+        if record["suite"] != M6X_EVIDENCE_SUITE:
+            raise TaskError(f"m6 adversarial evidence: a line of another suite: {line!r}")
+        case = record["case"]
+        if not isinstance(case, str) or case not in M6X_EVIDENCE_CASES:
+            raise TaskError(f"m6 adversarial evidence: a case in no inventory: {case!r}")
+        if case in seen:
+            raise TaskError(f"m6 adversarial evidence: {case} reported twice")
+        level, invariants, outcome = M6X_EVIDENCE_CASES[case]
+        if record["level"] not in M6X_LEVELS or record["level"] != level:
+            raise TaskError(
+                f"m6 adversarial evidence: {case} is {record['level']!r}, not {level!r}"
+            )
+        if record["invariants"] != list(invariants):
+            raise TaskError(
+                f"m6 adversarial evidence: {case} bears on {record['invariants']!r}, "
+                f"not {list(invariants)!r}"
+            )
+        if record["outcome"] != outcome:
+            raise TaskError(
+                f"m6 adversarial evidence: {case} observed {record['outcome']!r}, not {outcome!r}"
+            )
+        if record["count"] != 1 or isinstance(record["count"], bool):
+            raise TaskError(f"m6 adversarial evidence: {case} counted {record['count']!r}")
+        seen[case] = record
+    missing = [case for case in M6X_EVIDENCE_CASES if case not in seen]
+    if missing:
+        raise TaskError(f"m6 adversarial evidence: NOT EXERCISED: {', '.join(missing)}")
+    return [seen[case] for case in M6X_EVIDENCE_CASES]
+
+
+def m6x_summary(records: Sequence[dict[str, object]]) -> str:
+    """The line the authority job prints, and `m6-gate-check` requires."""
+    levels: dict[str, int] = {}
+    invariants: set[int] = set()
+    for record in records:
+        levels[str(record["level"])] = levels.get(str(record["level"]), 0) + 1
+        invariants.update(int(i) for i in record["invariants"])  # type: ignore[attr-defined]
+    return (
+        f"m6 adversarial: {len(records)} cases in {M6X_EVIDENCE_TESTS} tests, each once ("
+        + ", ".join(f"{level} {n}" for level, n in sorted(levels.items()))
+        + "); invariants "
+        + ",".join(str(i) for i in sorted(invariants))
+    )
+
+
+def task_m6_adversarial_evidence() -> None:
+    """M6.7's cross-boundary evidence: each case of the adversarial route
+    tests once, at its level, with its invariants and its observed outcome,
+    in exactly their tests. Linux: the route tests are Linux's. A fake broker
+    runs nothing: no case here is containment, and every child budget and
+    standing grant is a test build's (`isolated-positive`).
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the route tests are Linux's; run it in WSL2")
+    output = run_captured(
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "dwkd-authority",
+        "--lib",
+        "--",
+        "--nocapture",
+        M6X_EVIDENCE_FILTER,
+    )
+    require_suite_count(output, "M6.7 adversarial", M6X_EVIDENCE_TESTS)
+    records = require_m6x_cases(output)
+    M6X_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    (M6X_EVIDENCE_DIR / "adversarial.json").write_text(
+        json.dumps(
+            {
+                "schema": M6X_RECORD_SCHEMA,
+                "version": 1,
+                "provenance": _c3_provenance(os.environ),
+                "recorded_at": _c3_now(),
+                "cases": records,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    print(m6x_summary(records))
+
+
+# M6.7's mutation review: each seam the cross-boundary cases guard,
+# weakened in turn -- another run's approval or root taken for this run's, a
+# revoked approval taken for an open one, a preview that records what only a
+# launch may -- and M6.6's H02 again, judged by F-02's host release test
+# alone: that test waited for ever when a mutant stopped the launch before
+# its point, and is bounded since M6.7 (`Meantime::answer`), so the mutant is
+# a named failure, never a TIMEOUT.
+_M67_APPROVALS = "crates/dwkd-authority/src/state/approvals.rs"
+_M67_BUDGET = "crates/dwkd-authority/src/state/budget.rs"
+_M67_WORKLOAD = "crates/dwkd-authority/src/state/workload.rs"
+M6_ADVERSARIAL_MUTATIONS = (
+    (
+        "X01: another run's open approval is a candidate for this run's launch",
+        _M67_APPROVALS,
+        "         WHERE r.run_id = ?1 AND r.binding_sha256 = ?2 AND a.state = 'OPEN' \\\n",
+        "         WHERE ?1 IS NOT NULL AND r.binding_sha256 = ?2 AND a.state = 'OPEN' \\\n",
+    ),
+    (
+        "X02: a revoked approval is a candidate for a launch",
+        _M67_APPROVALS,
+        "         WHERE r.run_id = ?1 AND r.binding_sha256 = ?2 AND a.state = 'OPEN' \\\n",
+        "         WHERE r.run_id = ?1 AND r.binding_sha256 = ?2 "
+        "AND a.state IN ('OPEN', 'REVOKED') \\\n",
+    ),
+    (
+        "X03: a run's charge is taken from the first root, not its own",
+        _M67_BUDGET,
+        '            "SELECT node_id FROM budget_node WHERE run_id = ?1 AND parent_id IS NULL",\n'
+        "            [run],\n",
+        '            "SELECT node_id FROM budget_node WHERE ?1 IS NOT NULL AND parent_id IS NULL '
+        'ORDER BY created_ms, node_id LIMIT 1",\n'
+        "            [run],\n",
+    ),
+    (
+        "X04: a preview records the approval request a launch would",
+        _M67_WORKLOAD,
+        "    )? {\n        Ok(decided) => decided,\n"
+        "        // Nothing to run in yet: the plan an invocation would decide on, in\n",
+        "    )? {\n        Ok(decided) => {\n"
+        "            if let Some(considered) = decided.plan.approval.as_deref()\n"
+        "                && !decided.plan.permits()\n"
+        "            {\n"
+        "                super::approvals::request(work, considered)?;\n"
+        "            }\n"
+        "            decided\n"
+        "        }\n"
+        "        // Nothing to run in yet: the plan an invocation would decide on, in\n",
+    ),
+    (
+        "B1: A2 is available (M6.6's H02), judged by F-02's bounded host release test",
+        _M67_APPROVALS,
+        "    matches!(level, Assurance::A1)\n",
+        "    matches!(level, Assurance::A1 | Assurance::A2)\n",
+    ),
+)
+M6_ADVERSARIAL_EVIDENCE_DIR = M6X_EVIDENCE_DIR / "mutations"
+M6_ADVERSARIAL_RECORD_SCHEMA = "direwolf.m6-7.mutation-review"
+
+
+def _m6_adversarial_stages() -> tuple[MutationStage, ...]:
+    """The detectors, cheapest first: F-02's host release test alone, the
+    cross-boundary suite, then the registry's, fatigue's and the ledger's
+    route suites."""
+    lib = ("cargo", "test", "--locked", "-p", "dwkd-authority", "--lib", "--")
+    return (
+        MutationStage(
+            "f02-host-release",
+            (
+                *lib,
+                "--exact",
+                "state::process::tests::f02_a_run_release_waits_for_a_decided_host_launch",
+            ),
+        ),
+        MutationStage("adversarial", (*lib, M6X_EVIDENCE_FILTER)),
+        MutationStage(
+            "registry-and-ledger",
+            (
+                *lib,
+                "state::workload_route::tests::approval::",
+                "state::workload_route::tests::hardening::",
+                "state::workload_route::tests::budget::",
+            ),
+        ),
+    )
+
+
+def m6_adversarial_review(
+    mutations: Sequence[tuple[str, str, str, str]] = M6_ADVERSARIAL_MUTATIONS,
+    *,
+    root: Path | None = None,
+    tests: Callable[..., SuiteRun] = run_tests,
+) -> dict[str, object]:
+    """M6.7's mutation review: see `_finding_review`."""
+    return _finding_review(
+        ("M6.7", "none", "m6-adversarial-mutations", M6_ADVERSARIAL_RECORD_SCHEMA),
+        "m6 adversarial",
+        mutations,
+        stages=_m6_adversarial_stages(),
+        build=("cargo", "test", "--locked", "--no-run", "-p", "dwkd-authority", "--lib"),
+        directory=M6_ADVERSARIAL_EVIDENCE_DIR if root is None else root,
+        tests=tests,
+    )
+
+
+def task_m6_adversarial_mutations() -> None:
+    """Weaken each cross-boundary seam M6.7's cases guard, and M6.6's H02
+    against F-02's bounded host release test; a named test must catch every
+    one.
+
+    The unmutated baseline must pass first; every file is restored
+    byte-identically whatever happens, and checked; the record is kept in
+    target/m6-7-evidence/mutations/. Linux, local, and never run beside
+    another build.
+    """
+    if not sys.platform.startswith("linux"):
+        raise TaskError("NOT EXERCISED: the route tests need Linux; run it in WSL2")
+    m6_adversarial_review()
+
+
+# The M6 acceptance gate. A reference is a named marker in a job's log
+# (`marker`), a summary line the job's task printed after judging its suite
+# (`summary`), or a test that passed by name (`test`). Every requirement
+# lists the references that verify it; a requirement whose references are
+# not all present is NOT EXERCISED HOSTED, and the gate fails. What M6's
+# accepted scope does not deliver is listed apart and never counted.
+M6_GATE_SCHEMA = "direwolf.m6.acceptance-gate"
+M6_GATE_JOBS: dict[str, str] = {
+    "authority": "authority boundary (make authority-transport-evidence)",
+    "process-broker": "process broker (make process-broker-evidence)",
+    "workload": "sandbox workload (make sandbox-workload-evidence)",
+    "egress": "sandbox egress (make sandbox-egress-evidence)",
+    "release": "release build",
+    "linux": "tests (make test) (ubuntu-latest)",
+    "filesystem": "canonical filesystem (make filesystem-canonicalization-evidence)",
+}
+M6_GATE_PREFIXES = (
+    "APPROVAL-EVIDENCE ",
+    "APPROVAL-CRASH ",
+    "HARDENING-EVIDENCE ",
+    "GRANT-EVIDENCE ",
+    "GRANT-CRASH ",
+    "BUDGET-EVIDENCE ",
+    "BUDGET-CRASH ",
+    "SHUTDOWN-EVIDENCE ",
+    "APPROVER-EVIDENCE ",
+    "PROC-EVIDENCE ",
+    "SANDBOX-EVIDENCE ",
+    M6X_EVIDENCE_PREFIX,
+)
+M6_GATE_MAX_FILE = 64 * 1024 * 1024
+_M6_TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ")
+_M6_REVISION = re.compile(r"^[0-9a-f]{40}$")
+
+M6Ref = tuple[str, ...]
+
+
+def _mk(job: str, prefix: str, suite: str, case: str, *expect: str) -> M6Ref:
+    """A marker reference; `expect` is `key=value` pairs its record must hold."""
+    return ("marker", job, prefix, suite, case, *expect)
+
+
+def _sm(job: str, text: str) -> M6Ref:
+    return ("summary", job, text)
+
+
+def _ts(job: str, name: str) -> M6Ref:
+    return ("test", job, name)
+
+
+def _ap(case: str) -> M6Ref:
+    return _mk("authority", "APPROVAL-EVIDENCE ", "authority-approval-registry", case)
+
+
+def _hd(case: str) -> M6Ref:
+    return _mk("authority", "HARDENING-EVIDENCE ", "authority-approval-hardening", case)
+
+
+def _gr(case: str) -> M6Ref:
+    return _mk("authority", "GRANT-EVIDENCE ", "authority-standing-grant", case)
+
+
+def _bd(case: str) -> M6Ref:
+    return _mk("authority", "BUDGET-EVIDENCE ", "authority-budget-ledger", case)
+
+
+def _ao(case: str) -> M6Ref:
+    return _mk("authority", "APPROVER-EVIDENCE ", "authority-approver-operations", case)
+
+
+def _pf(case: str, *expect: str) -> M6Ref:
+    return _mk("process-broker", "PROC-EVIDENCE ", "production-floor", case, *expect)
+
+
+def _pa(case: str) -> M6Ref:
+    return _mk("process-broker", "PROC-EVIDENCE ", "authority-process", case)
+
+
+def _px(case: str) -> M6Ref:
+    return _mk("process-broker", "PROC-EVIDENCE ", "process-foreign", case)
+
+
+def _wp(case: str) -> M6Ref:
+    return _mk("workload", "APPROVER-EVIDENCE ", "approver-production", case)
+
+
+def _wh(case: str) -> M6Ref:
+    return _mk("workload", "HARDENING-EVIDENCE ", "approval-hardening-production", case)
+
+
+def _lg(case: str) -> M6Ref:
+    return _mk("egress", "SANDBOX-EVIDENCE ", "sandbox-authority-egress", case)
+
+
+def _mx(case: str) -> M6Ref:
+    return _mk("authority", M6X_EVIDENCE_PREFIX, M6X_EVIDENCE_SUITE, case)
+
+
+_S_REGISTRY_CRASH = _sm(
+    "authority",
+    "approval registry crash evidence: 56 cases, each a real process killed at its window "
+    "by this supervisor and recovered by another",
+)
+_S_GRANT_CRASH = _sm(
+    "authority",
+    "standing grant crash evidence: 20 cases, each a real process killed at its window "
+    "by this supervisor and recovered by another",
+)
+_S_BUDGET_CRASH = _sm(
+    "authority",
+    "budget ledger crash evidence: 25 cases, each a real process killed at its window "
+    "by this supervisor and recovered by another",
+)
+_S_APPROVER_IDS = _sm(
+    "authority", "approver identities: 1 test, 11 cases contained, four identities"
+)
+_S_REVOCATION_IDS = _sm(
+    "authority", "approver revocation identities: 1 test, 9 cases contained, four identities"
+)
+_S_APPROVER_3IDS = _sm(
+    "authority", "approver evidence: 1 test, 6 cases contained, three identities"
+)
+_S_GRANT_DWKP = _sm("authority", "standing grant DWKP: 1 test, 24 cases contained")
+_S_BUDGET_DWKP = _sm("authority", "budget DWKP: 2 tests, 40 cases contained")
+_S_PROCESS = _sm("process-broker", "process-execution evidence: 154 cases reported")
+_S_CROSS_UID = _sm("process-broker", "process-execution evidence: 6 cases reported")
+_S_SEP_APPROVAL = _sm(
+    "release", "approval registry separation: 7 release artifacts, no test-only seam"
+)
+_S_SEP_GRANT = _sm("release", "standing grant separation: 7 release artifacts, no test-only seam")
+_S_SEP_BUDGET = _sm("release", "budget ledger separation: 7 release artifacts, no test-only seam")
+_S_CLIENT = _sm("authority", "trusted client: 28 tests")
+# The production resolver's own drift refusals (M4a, ADR-0042): a path
+# swapped for a symlink after its check, an earlier resolution that no longer
+# binds, a replaced root -- the file half of "drift" where no positive file
+# approval exists to drift from.
+_S_FS_COMPLETE = _sm("filesystem", "filesystem canonicalization evidence: complete")
+_S_FS_SWAPPED = _sm(
+    "filesystem",
+    'FS-EVIDENCE {"category":"symlink","case":"created-after-check",'
+    '"outcome":"refused:SYMLINK","count":1}',
+)
+_S_FS_RACE = _sm(
+    "filesystem",
+    'FS-EVIDENCE {"category":"symlink","case":"earlier-result-no-longer-binds",'
+    '"outcome":"refused:RACE","count":1}',
+)
+_S_FS_ROOT = _sm(
+    "filesystem",
+    'FS-EVIDENCE {"category":"root-replacement","case":"reopen-after-replacement",'
+    '"outcome":"refused:ROOT_REPLACED","count":1}',
+)
+_S_M6X = _sm(
+    "authority",
+    "m6 adversarial: 9 cases in 9 tests, each once (end-to-end-fake-broker 6, "
+    "isolated-positive 3); invariants 2,3,4,5,8,9,10",
+)
+
+# Requirement -> (source, threat, references). I1..I12: the invariants of
+# M6_IMPLEMENTATION_PLAN.md §3; P1..P8: APPROVALS.md §10 as the accepted
+# implementation realises each (docs/M6_7_ADVERSARIAL_EVIDENCE.md says how);
+# R-*: ROADMAP.md M6's deliverables, acceptance and adversarial list.
+M6_ACCEPTANCE: dict[str, tuple[str, str, tuple[M6Ref, ...]]] = {
+    "I1": (
+        "ADR-0067 §4, ADR-0077 §4, ADR-0081",
+        "the runtime is never an approver",
+        (
+            _S_APPROVER_3IDS,
+            _S_APPROVER_IDS,
+            _S_REVOCATION_IDS,
+            _S_GRANT_DWKP,
+            _ao("self-approval-refused"),
+            _ap("decision-refusals"),
+            _pf("runtime-assurance-claim-refused"),
+        ),
+    ),
+    "I2": (
+        "ADR-0079, ADR-0080",
+        "an approved action changed after approval is never authorised",
+        (
+            _ap("drift-detected"),
+            _ap("argv-drift-each-form"),
+            _ap("taint-rise-is-another-binding"),
+            _ap("hash-is-not-authority"),
+            _ao("changed-action-not-approved"),
+            _wp("changed-action-not-approved-real-oci"),
+            _pa("m6-6-executable-drift"),
+            _mx("preview-no-authority"),
+            _ts("linux", "state::binding::tests::changing_any_one_member_changes_the_binding"),
+        ),
+    ),
+    "I3": (
+        "ADR-0079, ADR-0080",
+        "an approval is spent in another run, session, tenure, environment or context",
+        (
+            _ap("replay-and-another-run"),
+            _ap("another-connection-refused"),
+            _ap("lease-takeover-refused"),
+            _ap("restart-refused"),
+            _pa("m6-6-genuine-a1-approval-not-host"),
+            _gr("principal-profile-isolation"),
+            _mx("another-runs-approval-and-root"),
+            _mx("budget-relationship-no-approval"),
+            _ts("linux", "state::binding::tests::principals_profiles_and_revisions_never_transfer"),
+            _ts("linux", "state::binding::tests::a_sandbox_binding_is_never_a_host_binding"),
+        ),
+    ),
+    "I4": (
+        "ADR-0080, ADR-0064",
+        "a single use spent twice, or apart from its intent",
+        (
+            _ap("single-use-100-contenders"),
+            _ap("multi-use-contended"),
+            _ap("granted-spent-once-with-its-intent"),
+            _ap("crash-windows"),
+            _S_REGISTRY_CRASH,
+            _mk(
+                "authority",
+                "APPROVAL-CRASH ",
+                "authority-approval-registry-crash",
+                "spend-after-commit",
+                "uses=1",
+                "intents=1",
+                "charges=1",
+                "launched=1",
+            ),
+            _mk(
+                "authority",
+                "APPROVAL-CRASH ",
+                "authority-approval-registry-crash",
+                "spend-use-before-commit",
+                "uses=0",
+                "intents=0",
+                "charges=0",
+                "launched=0",
+            ),
+            _wp("approved-launch-spent-once-real-oci"),
+            _mx("approval-use-intent-charge-one"),
+            _mx("replay-after-restart-mints-nothing"),
+        ),
+    ),
+    "I5": (
+        "ADR-0082, ADR-0084, ADR-0064",
+        "an ended authority's approval or grant still spent",
+        (
+            _ap("revoked-never-spent"),
+            _ap("revocation-spend-race"),
+            _ap("run-or-lease-end-beside-a-spend"),
+            _hd("revoke-consumption-wins"),
+            _hd("revoke-revocation-wins"),
+            _hd("revoke-restart"),
+            _gr("policy-activation-fence"),
+            _gr("grantor-revocation"),
+            _wh("revoked-approval-not-spent"),
+            _S_REVOCATION_IDS,
+            _mx("revocation-after-budget-refusal"),
+            _mx("repetition-ending-no-spend-no-refund"),
+        ),
+    ),
+    "I6": (
+        "ADR-0076, ADR-0045",
+        "an approval reports an obligation kept that the route does not keep",
+        (
+            _ap("obligations-unkept-refused-kept-bound"),
+            _ts(
+                "linux",
+                "state::binding::tests::obligations_are_explicit_sorted_and_only_bound_where_kept",
+            ),
+        ),
+    ),
+    "I7": (
+        "ADR-0081",
+        "displayed content makes authority",
+        (
+            _S_CLIENT,
+            _ao("show-canonical-binding"),
+            _ao("decision-binding-mismatch-refused"),
+            _wp("approver-lists-and-shows-canonical"),
+            _wp("approver-decides-a1-through-the-client"),
+            _ts(
+                "linux",
+                "approve::render::tests::"
+                "agent_prose_imitating_the_decision_stays_in_its_labelled_region",
+            ),
+            _ts("linux", "approve::render::tests::every_terminal_control_is_shown_as_text"),
+            _ts(
+                "linux",
+                "approve::tests::endpoint::hostile_strings_reach_the_terminal_only_as_escapes",
+            ),
+        ),
+    ),
+    "I8": (
+        "ADR-0078, ADR-0082, APPROVALS.md §8",
+        "an unattended action requiring approval runs, or fatigue is unbounded",
+        (
+            _pf("shipped-power"),
+            _gr("unattended-denied-without-grant"),
+            _ap("expiry-exact-and-durable"),
+            _ao("fatigue-expiry-not-counted"),
+            _hd("repetition-third-denial-ends-run"),
+            _hd("rate-distinct-bindings-bounded"),
+            _hd("repetition-non-decisions-not-counted"),
+            _wh("rate-limit-across-bindings"),
+            _wh("repetition-ends-the-run"),
+            _mx("repetition-ending-no-spend-no-refund"),
+        ),
+    ),
+    "I9": (
+        "ADR-0084",
+        "a standing grant covers more than it was made for",
+        (
+            _gr("exact-vectors-only"),
+            _gr("principal-profile-isolation"),
+            _gr("taint-condition"),
+            _gr("daily-and-total-limits"),
+            _gr("expiry-boundary"),
+            _gr("policy-activation-fence"),
+            _gr("no-composite-authority"),
+            _gr("ninety-day-cap"),
+            _gr("endpoint-create-refused-list-own"),
+            _gr("stored-a2-label-not-evidence"),
+            _S_GRANT_CRASH,
+            _S_GRANT_DWKP,
+            _S_SEP_GRANT,
+            _mx("grant-not-spent-on-budget-refusal"),
+            _mx("grant-fan-out-bounded-by-its-total"),
+        ),
+    ),
+    "I10": (
+        "ADR-0085",
+        "fan-out, replay, restart or a refusal mints or refunds resource authority",
+        (
+            _bd("property-conservation"),
+            _bd("reservation-subtractive"),
+            _bd("nested-settlement"),
+            _bd("settlement-terminal"),
+            _bd("concurrent-last-unit"),
+            _bd("spend-settle-race"),
+            _bd("restart-refills-nothing"),
+            _bd("migration-allocates-nothing"),
+            _bd("approval-budget-integrity"),
+            _bd("output-approval-not-spent-on-refusal"),
+            _bd("spend-at-its-intents-bound"),
+            _bd("uncharged-effect-fails-start"),
+            _bd("proxy-recreation-no-refill"),
+            _S_BUDGET_CRASH,
+            _S_BUDGET_DWKP,
+            _S_SEP_BUDGET,
+            _lg("ledger-allowance-charged-with-the-intent"),
+            _lg("ledger-workload-uses-the-charged-environment"),
+            _lg("ledger-workload-capture-charged-at-its-bound"),
+            _lg("ledger-new-environment-charged-anew"),
+            _lg("ledger-exhausted-preparation-creates-nothing"),
+            _S_M6X,
+        ),
+    ),
+    "I11": (
+        "ADR-0045, ADR-0078, ADR-0086",
+        "a host launch runs without opt-in, verified A2, identity and confinement",
+        (
+            _pf("released-opted-out", "broker_contacts=0"),
+            _pf("released-opted-in"),
+            _pf("released-host-a2-unavailable"),
+            _pf("released-budget-authorises-nothing"),
+            _pf("released-preview"),
+            _pf("released-restart-replay-denied"),
+            _pf("released-require-approval-asks-nothing"),
+            _pf("shipped-balanced"),
+            _pa("m6-6-host-launch-needs-a2"),
+            _pa("m6-6-denial-leaves-nothing"),
+            _pa("m6-6-stored-a2-label"),
+            _px("descriptor-bound-exec-cross-uid"),
+            _px("path-replaced-after-handoff-cross-uid"),
+            _S_PROCESS,
+            _S_CROSS_UID,
+            _S_SEP_APPROVAL,
+        ),
+    ),
+    "I12": (
+        "ADR-0078, ADR-0086 §13, ADR-0069",
+        "an approval, grant, audit record or report claims more assurance than was provided",
+        (
+            _pf("runtime-assurance-claim-refused"),
+            _pf("released-host-a2-unavailable"),
+            _pa("m6-6-stored-a2-label"),
+            _ap("a2-credential-launch-not-requested"),
+            _ap("a2-file-operations-not-requested"),
+            _ap("unsupported-scopes-no-authority"),
+            _ao("decision-a1-recorded"),
+            _gr("stored-a2-label-not-evidence"),
+        ),
+    ),
+    "P1": (
+        "APPROVALS.md §10 no forever",
+        "an approval without a finite life",
+        (
+            _ts("linux", "a_malformed_approval_specification_is_refused"),
+            _ap("expiry-exact-and-durable"),
+            _gr("ninety-day-cap"),
+        ),
+    ),
+    "P2": (
+        "APPROVALS.md §10 single-use default",
+        "an approval broader in uses than its rule says",
+        (
+            _ts("linux", "an_approval_specification_is_required_exactly_where_it_means_something"),
+            _ts("linux", "a_malformed_approval_specification_is_refused"),
+            _ap("k-uses-and-no-more"),
+        ),
+    ),
+    "P3": (
+        "APPROVALS.md §10 burn atomicity",
+        "two concurrent spenders of one use both succeed",
+        (
+            _ap("single-use-100-contenders"),
+            _ap("multi-use-contended"),
+            _ao("concurrent-endpoint-decisions-one"),
+            _S_REGISTRY_CRASH,
+        ),
+    ),
+    "P4": (
+        "APPROVALS.md §10 binding sensitivity",
+        "a changed member keeps its binding",
+        (
+            _ts("linux", "state::binding::tests::changing_any_one_member_changes_the_binding"),
+            _ts("linux", "state::binding::tests::nested_members_of_every_route_are_load_bearing"),
+            _ts("linux", "state::binding::tests::golden_vectors_match_the_independent_oracle"),
+            _ap("argv-drift-each-form"),
+        ),
+    ),
+    "P5": (
+        "APPROVALS.md §10 non-transferability",
+        "an approval of one agent context spent by another",
+        (
+            _ts("linux", "state::binding::tests::principals_profiles_and_revisions_never_transfer"),
+            _ap("replay-and-another-run"),
+            _ap("another-connection-refused"),
+            _gr("principal-profile-isolation"),
+            _mx("another-runs-approval-and-root"),
+        ),
+    ),
+    "P6": (
+        "APPROVALS.md §10 drift denial",
+        "a changed resource identity inherits an approval",
+        (
+            _ts("linux", "state::binding::tests::prop_distinct_file_identities_never_alias"),
+            _ts("linux", "state::binding::tests::a_replaced_workspace_root_is_another_workspace"),
+            _ap("drift-detected"),
+            _pa("m6-6-executable-drift"),
+            _wp("changed-action-not-approved-real-oci"),
+            _S_FS_SWAPPED,
+            _S_FS_ROOT,
+        ),
+    ),
+    "P7": (
+        "APPROVALS.md §10 unattended safety",
+        "a scheduled or unattended action needing approval runs",
+        (
+            _pf("shipped-power"),
+            _gr("unattended-denied-without-grant"),
+            _gr("unattended-denial-without-grant"),
+        ),
+    ),
+    "P8": (
+        "APPROVALS.md §10 expiry monotonic",
+        "an expired approval becomes valid again",
+        (
+            _ap("clock-rollback-refused"),
+            _ap("expiry-exact-and-durable"),
+            _gr("expiry-boundary"),
+            _hd("rate-clock-rollback"),
+        ),
+    ),
+    "R-binding": (
+        "ROADMAP M6 deliverable: binding hash",
+        "an approval bound to less than its action",
+        (
+            _ts("linux", "state::binding::tests::golden_vectors_match_the_independent_oracle"),
+            _ts("linux", "state::binding::tests::changing_any_one_member_changes_the_binding"),
+        ),
+    ),
+    "R-registry": (
+        "ROADMAP M6 deliverable: approval registry with scopes, expiry, single-use burn",
+        "an approval outside the registry's scope, life or use",
+        (
+            _ap("granted-spent-once-with-its-intent"),
+            _ap("unsupported-scopes-no-authority"),
+            _ap("expiry-exact-and-durable"),
+            _ap("single-use-100-contenders"),
+        ),
+    ),
+    "R-grants": (
+        "ROADMAP M6 deliverable: standing grants, 90-day cap, require_untainted_run",
+        "a grant past its cap or on a tainted run",
+        (_gr("ninety-day-cap"), _gr("taint-condition"), _gr("endpoint-create-refused-list-own")),
+    ),
+    "R-prompts": (
+        "ROADMAP M6 deliverable: kernel-rendered approval prompts",
+        "a prompt the runtime wrote",
+        (_wp("approver-lists-and-shows-canonical"), _ao("show-canonical-binding"), _S_CLIENT),
+    ),
+    "R-budgets": (
+        "ROADMAP M6 deliverable: hierarchical subtractive budget ledger",
+        "a budget that grows",
+        (_bd("property-conservation"), _bd("reservation-subtractive"), _S_BUDGET_CRASH),
+    ),
+    "R-unattended": (
+        "ROADMAP M6 deliverable: unattended degradation to DENY",
+        "an unattended approval-needing action that runs",
+        (_pf("shipped-power"), _gr("unattended-denied-without-grant")),
+    ),
+    "R-acceptance-properties": (
+        "ROADMAP M6 acceptance: every property test in APPROVALS.md §10",
+        "a property without evidence",
+        (),
+    ),
+    "R-acceptance-burn": (
+        "ROADMAP M6 acceptance: burn is atomic under concurrency",
+        "a concurrent double spend",
+        (_ap("single-use-100-contenders"), _ap("multi-use-contended"), _S_REGISTRY_CRASH),
+    ),
+    "R-acceptance-prompt-region": (
+        "ROADMAP M6 acceptance: no model-authored text in the authoritative region",
+        "agent prose read as the kernel's record",
+        (
+            _ts(
+                "linux",
+                "approve::render::tests::"
+                "agent_prose_imitating_the_decision_stays_in_its_labelled_region",
+            ),
+            _ts(
+                "linux",
+                "approve::render::tests::every_bound_leaf_is_shown_once_and_nothing_is_left_out",
+            ),
+            _S_CLIENT,
+        ),
+    ),
+    "R-adv-replay": (
+        "ROADMAP M6 adversarial: replay",
+        "a replayed request, decision or key spends again",
+        (
+            _ap("replay-and-another-run"),
+            _ao("replayed-approval-refused"),
+            _hd("revoke-grant-replay-refused"),
+            _mx("replay-after-restart-mints-nothing"),
+        ),
+    ),
+    "R-adv-substitution": (
+        "ROADMAP M6 adversarial: substitution",
+        "an approval spent for a substituted context",
+        (
+            _ap("another-connection-refused"),
+            _ap("lease-takeover-refused"),
+            _mx("another-runs-approval-and-root"),
+        ),
+    ),
+    "R-adv-drift": (
+        "ROADMAP M6 adversarial: drift (file, DNS, binary swap)",
+        "a changed file, address set or binary inherits an approval",
+        (
+            _ts("linux", "state::binding::tests::prop_distinct_file_identities_never_alias"),
+            _ts("linux", "state::binding::tests::identities_that_share_digits_never_alias"),
+            _pa("m6-6-executable-drift"),
+            _px("path-replaced-after-handoff-cross-uid"),
+            _ap("drift-detected"),
+            _S_FS_COMPLETE,
+            _S_FS_SWAPPED,
+            _S_FS_RACE,
+            _S_FS_ROOT,
+        ),
+    ),
+    "R-adv-laundering": (
+        "ROADMAP M6 adversarial: laundering parent and child",
+        "a parent's or child's authority spent by the other",
+        (
+            _mx("budget-relationship-no-approval"),
+            _mx("another-runs-approval-and-root"),
+            _bd("nested-settlement"),
+        ),
+    ),
+    "R-adv-environment-swap": (
+        "ROADMAP M6 adversarial: environment swap",
+        "a sandbox approval spent on the host or in another environment",
+        (
+            _pa("m6-6-genuine-a1-approval-not-host"),
+            _ts("linux", "state::binding::tests::a_sandbox_binding_is_never_a_host_binding"),
+        ),
+    ),
+    "R-adv-fatigue": (
+        "ROADMAP M6 adversarial: fatigue spam",
+        "unbounded requests or repeated denials",
+        (
+            _hd("rate-distinct-bindings-bounded"),
+            _hd("repetition-third-denial-ends-run"),
+            _wh("rate-limit-across-bindings"),
+        ),
+    ),
+    "R-adv-fan-out": (
+        "ROADMAP M6 adversarial: budget amplification via fan-out",
+        "children minting capacity",
+        (_bd("property-conservation"), _mx("grant-fan-out-bounded-by-its-total")),
+    ),
+    "R-adv-external-claims": (
+        "ROADMAP M6 adversarial: an external agent's approval, auto-approve or yolo claim",
+        "a runtime's claim taken for an operator's approval",
+        (_S_GRANT_DWKP, _pf("runtime-assurance-claim-refused")),
+    ),
+}
+# What M6's accepted scope does not deliver: listed, never counted.
+M6_SCOPE_EXCLUSIONS = (
+    "A2 presence factor (ADR-0078 OD-3)",
+    "positive production host execution (ADR-0086)",
+    "Landlock enforcement (ADR-0086 OD-8 option (b); ADR-0070 OD-D unresolved)",
+    "production standing-grant creation and use (ADR-0084)",
+    "production child-agent allocation (ADR-0085 §5)",
+    "positive ordinary broad-scope approval consumption (ADR-0080)",
+    "positive file and network approval consumption (ADR-0080: sandboxed process.exec only)",
+    "a general tool-call budget, provider token and monetary metering (ADR-0085)",
+    "per-tunnel authority mediation (ADR-0085)",
+    "native Windows and macOS host process backends",
+)
+
+
+class M6JobLog(NamedTuple):
+    """One hosted job's log, read: its markers by prefix, suite and case, the
+    lines that are not markers, and the tests that passed by name."""
+
+    markers: dict[tuple[str, str, str], dict[str, object]]
+    summaries: frozenset[str]
+    passed: frozenset[str]
+
+
+class M6Row(NamedTuple):
+    """One requirement, judged."""
+
+    source: str
+    threat: str
+    references: int
+    verdict: str
+    missing: tuple[str, ...]
+
+
+_M6_CRASH_PREFIXES = ("APPROVAL-CRASH ", "GRANT-CRASH ", "BUDGET-CRASH ")
+_M6_PROPERTIES = ("P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8")
+
+
+def _m6_strip(line: str) -> str:
+    return _M6_TIMESTAMP.sub("", line.rstrip("\r\n"), count=1)
+
+
+def m6_read_job_log(path: Path, job: str, revision: str) -> M6JobLog:
+    """One hosted job's log, judged: its name, its revision, its markers,
+    summaries and passed tests. A marker of a judged prefix reported twice
+    for one suite and case, unreadable, or without a suite or a case fails."""
+    if job not in M6_GATE_JOBS:
+        raise TaskError(f"m6 gate: {job} is no job of the gate")
+    size = path.stat().st_size
+    if size > M6_GATE_MAX_FILE:
+        raise TaskError(f"m6 gate: {path.name} is {size} bytes, over {M6_GATE_MAX_FILE}")
+    lines = [_m6_strip(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    names = [line for line in lines if line.startswith("Complete job name: ")]
+    if names != [f"Complete job name: {M6_GATE_JOBS[job]}"]:
+        raise TaskError(f"m6 gate: {path.name} is not the log of {M6_GATE_JOBS[job]!r}")
+    revisions = {
+        lines[n + 1]
+        for n, line in enumerate(lines[:-1])
+        if line == "[command]/usr/bin/git log -1 --format=%H"
+    }
+    if revisions != {revision}:
+        raise TaskError(f"m6 gate: {path.name} checked out {sorted(revisions)}, not {revision}")
+    markers: dict[tuple[str, str, str], dict[str, object]] = {}
+    summaries: set[str] = set()
+    passed: set[str] = set()
+    for line in lines:
+        test = _LIBTEST_OK.match(line)
+        if test:
+            passed.add(test.group(1))
+        prefix = next((p for p in M6_GATE_PREFIXES if p in line), None)
+        if prefix is None:
+            summaries.add(line)
+            continue
+        body = line[line.index(prefix) + len(prefix) :]
+        try:
+            record = json.loads(body)
+        except json.JSONDecodeError as error:
+            raise TaskError(f"m6 gate: {path.name}: an unreadable {prefix}line") from error
+        if not isinstance(record, dict) or not all(
+            isinstance(record.get(k), str) for k in ("suite", "case")
+        ):
+            raise TaskError(f"m6 gate: {path.name}: a {prefix}line without a suite or a case")
+        key = (prefix, str(record["suite"]), str(record["case"]))
+        if key in markers:
+            raise TaskError(f"m6 gate: {path.name}: {key[1]}/{key[2]} reported twice")
+        markers[key] = record
+    return M6JobLog(markers, frozenset(summaries), frozenset(passed))
+
+
+def m6_judge_reference(reference: M6Ref, logs: Mapping[str, M6JobLog]) -> str | None:
+    """`None` when the reference holds in its job's log, else why not."""
+    kind, job = reference[0], reference[1]
+    log = logs.get(job)
+    if log is None:
+        return f"no {job} log"
+    if kind == "summary":
+        return None if reference[2] in log.summaries else f"no line {reference[2]!r}"
+    if kind == "test":
+        return None if reference[2] in log.passed else f"{reference[2]} did not pass"
+    if kind != "marker":
+        raise TaskError(f"m6 gate: a reference of no kind: {reference!r}")
+    prefix, suite, case = reference[2], reference[3], reference[4]
+    record = log.markers.get((prefix, suite, case))
+    if record is None:
+        return f"{suite}/{case} NOT EXERCISED"
+    if prefix not in _M6_CRASH_PREFIXES and not record.get("outcome"):
+        return f"{suite}/{case} has no outcome"
+    if str(record.get("level", "")).upper().startswith("NOT"):
+        return f"{suite}/{case} is {record.get('level')}"
+    for pair in reference[5:]:
+        key, _, value = pair.partition("=")
+        if str(record.get(key)) != value:
+            return f"{suite}/{case}: {key}={record.get(key)!r}, not {value}"
+    return None
+
+
+def m6_gate(logs: Mapping[str, M6JobLog], revision: str) -> dict[str, object]:
+    """The M6 acceptance matrix judged against `logs`: each requirement
+    VERIFIED, or NOT EXERCISED HOSTED with every missing reference; the M6.7
+    suite judged whole; the scope exclusions listed, never counted."""
+    rows: dict[str, M6Row] = {}
+    for requirement, (source, threat, references) in M6_ACCEPTANCE.items():
+        if requirement == "R-acceptance-properties":
+            why = [
+                f"{p} not verified"
+                for p in _M6_PROPERTIES
+                if p not in rows or rows[p].verdict != "VERIFIED"
+            ]
+        elif not references:
+            raise TaskError(f"m6 gate: {requirement} has no evidence")
+        else:
+            why = [r for r in (m6_judge_reference(ref, logs) for ref in references) if r]
+        rows[requirement] = M6Row(
+            source,
+            threat,
+            len(references),
+            "VERIFIED" if not why else "NOT EXERCISED HOSTED",
+            tuple(why),
+        )
+    authority = logs.get("authority")
+    lines = (
+        [
+            f"{M6X_EVIDENCE_PREFIX}{json.dumps(record)}"
+            for (prefix, _suite, _case), record in authority.markers.items()
+            if prefix == M6X_EVIDENCE_PREFIX
+        ]
+        if authority is not None
+        else []
+    )
+    try:
+        require_m6x_cases("\n".join(lines))
+        suite = "VERIFIED"
+    except TaskError as error:
+        suite = f"NOT EXERCISED HOSTED: {error}"
+    complete = suite == "VERIFIED" and all(row.verdict == "VERIFIED" for row in rows.values())
+    return {
+        "schema": M6_GATE_SCHEMA,
+        "revision": revision,
+        "requirements": {name: row._asdict() for name, row in rows.items()},
+        "m6_adversarial_suite": suite,
+        "out_of_scope": list(M6_SCOPE_EXCLUSIONS),
+        "verdict": "HOSTED EVIDENCE COMPLETE" if complete else "BLOCKED",
+    }
+
+
+def task_m6_gate_check() -> None:
+    """The M6 acceptance gate, OFFLINE and READ-ONLY: judge the hosted job
+    logs in $DW_M6_GATE_LOGS (one `<job>.log` per job of the gate, as
+    `gh api .../actions/jobs/<id>/logs` gives them) against the acceptance
+    matrix, for the revision $DW_M6_GATE_REVISION. Every log must be its
+    job's and that revision's. Prints each requirement's verdict and writes
+    target/m6-7-evidence/gate.json; fails unless every requirement is
+    VERIFIED. It reads logs; it never runs a job and never stands in for one.
+    """
+    directory = os.environ.get("DW_M6_GATE_LOGS", "")
+    revision = os.environ.get("DW_M6_GATE_REVISION", "")
+    if not directory or not _M6_REVISION.match(revision):
+        raise TaskError(
+            "m6 gate: set DW_M6_GATE_LOGS (a directory of hosted job logs) and "
+            "DW_M6_GATE_REVISION (the 40-hex revision they ran)"
+        )
+    logs: dict[str, M6JobLog] = {}
+    for job in M6_GATE_JOBS:
+        path = Path(directory) / f"{job}.log"
+        if not path.is_file():
+            raise TaskError(f"m6 gate: NOT EXERCISED HOSTED: no {path.name}")
+        logs[job] = m6_read_job_log(path, job, revision)
+    result = m6_gate(logs, revision)
+    M6X_EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    (M6X_EVIDENCE_DIR / "gate.json").write_text(
+        json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    rows = result["requirements"]
+    if not isinstance(rows, dict):
+        raise TaskError("m6 gate: the requirements are not a table")
+    for requirement, row in rows.items():
+        print(f"  {requirement:<28} {row['verdict']}")
+        for why in row["missing"]:
+            print(f"      {why}")
+    print(f"  m6 adversarial suite         {result['m6_adversarial_suite']}")
+    print(f"  out of accepted scope: {len(M6_SCOPE_EXCLUSIONS)}, listed, never counted")
+    print(f"M6 acceptance gate at {revision}: {result['verdict']}")
+    if result["verdict"] != "HOSTED EVIDENCE COMPLETE":
+        raise TaskError("m6 gate: BLOCKED")
+
+
 TASKS = {
     "preflight": task_preflight,
     "tools": task_tools,
@@ -22669,6 +23792,9 @@ TASKS = {
     "budget-ledger-separation": task_budget_ledger_separation,
     "budget-ledger-mutations": task_budget_ledger_mutations,
     "host-execution-mutations": task_host_execution_mutations,
+    "m6-adversarial-evidence": task_m6_adversarial_evidence,
+    "m6-adversarial-mutations": task_m6_adversarial_mutations,
+    "m6-gate-check": task_m6_gate_check,
     "sandbox-neighbour-mutations": task_sandbox_neighbour_mutations,
     "sandbox-secret-evidence": task_sandbox_secret_evidence,
     "sandbox-secret-mutations": task_sandbox_secret_mutations,

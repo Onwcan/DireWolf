@@ -393,15 +393,19 @@ def test_the_report_has_its_thirty_three_sections_and_claims_only_the_evidence()
         assert words in follow, words
 
 
-def test_the_status_documents_say_m6_6_is_closed_and_m6_7_has_not_started() -> None:
+def test_the_status_documents_say_m6_6_is_closed_and_m6_7_is_pending() -> None:
+    # Since M6.7 (2026-12-13): M6.6 stays closed; M6.7 is built locally and
+    # its hosted run pending (test_m6_7_adversarial.py pins its status).
     plan = _flat(_read(REPO_ROOT / "docs" / "M6_IMPLEMENTATION_PLAN.md"))
     for words in (
-        "**Current state (2026-12-13).** M6.0 to M6.6 are complete.",
+        "**Current state (2026-12-13, M6.7).** M6.0 to M6.6 are complete.",
+        "*As of 2026-12-13 (M6.6's closeout):* M6.0 to M6.6 are complete.",
         "| M6.6 | complete; closed by the sole maintainer's decision, its independent review "
         "not performed; ADR-0086 accepted; wired and shown to deny, host execution not "
         "enabled |",
-        "| M6.7 | not started |",
-        "**M6.7 -- adversarial verification and closeout -- is next and has not started.**",
+        "| M6.7 | built locally on `188ff75`, not committed; its hosted run, review status "
+        "and the owner's closure pending |",
+        "**M6.7 -- adversarial verification and closeout -- was next and had not started.**",
         "**M6.6 is closed** (2026-12-13)",
         STATEMENT[:60],
     ):
@@ -531,10 +535,14 @@ def test_the_closeout_counts_are_the_evidence_contract() -> None:
         assert f"| {name} | {n} of {n} |" in table, name
     total = host + sum(affected.values())
     assert total == 92 and "| | **92 of 92** |" in table
+    # The closeout counted the tables as they were at M6.6; M6.7's campaign
+    # (`M6_ADVERSARIAL_MUTATIONS`) came after it.
     anchors = sum(
         len(value)
         for name, value in vars(dw).items()
-        if name.endswith("_MUTATIONS") and isinstance(value, tuple)
+        if name.endswith("_MUTATIONS")
+        and isinstance(value, tuple)
+        and name != "M6_ADVERSARIAL_MUTATIONS"
     )
     assert anchors == 767 and "**Anchors: 767**" in flat
     assert "`--skip` in `_host_execution_stages`" in flat

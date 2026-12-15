@@ -2214,6 +2214,11 @@ mod ownership;
 #[path = "concurrency_route_tests.rs"]
 mod concurrency;
 
+/// M6.7: cross-boundary adversarial evidence -- approvals, standing grants
+/// and the budget ledger held together in one authority context.
+#[path = "adversarial_route_tests.rs"]
+mod adversarial;
+
 // ===========================================================================
 // F-17 (ADR-0061, Proposed): a workload's egress, decided by both gates at
 // its launch, recorded with its intent, settled with its outcome.

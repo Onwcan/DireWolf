@@ -32,6 +32,7 @@ DW := $(PY) scripts/dw.py
         standing-grant-separation standing-grant-mutations \
         budget-ledger-evidence budget-ledger-crash-evidence \
         budget-ledger-separation budget-ledger-mutations host-execution-mutations \
+        m6-adversarial-evidence m6-adversarial-mutations m6-gate-check \
         sandbox-workload-evidence \
         net-http-evidence net-http-mutations sandbox-workload-mutations sandbox-secret-evidence \
         sandbox-secret-mutations sandbox-workspace-evidence sandbox-workspace-mutations \
@@ -225,6 +226,15 @@ budget-ledger-mutations: ## M6.5 mutation review (ADR-0085, Proposed): each guar
 
 host-execution-mutations: ## M6.6 mutation review (ADR-0086, Proposed): each guard of the host process.exec floor -- the opt-in, the shared A2 classifier, the availability decision, the floor's answer and audit, the test builds' exact-launch fixture -- weakened in turn must fail a named test (Linux)
 	@$(DW) host-execution-mutations
+
+m6-adversarial-evidence: ## M6.7: the cross-boundary route tests -- approvals, standing grants and the budget ledger in one authority context -- each case once, at its level, with its invariants and observed outcome (Linux; a fake broker: no containment claimed)
+	@$(DW) m6-adversarial-evidence
+
+m6-adversarial-mutations: ## M6.7 mutation review: each cross-boundary seam -- another run's approval or root, a revoked approval, a preview's request -- and M6.6's H02 against F-02's bounded host release test, weakened in turn must fail a named test (Linux)
+	@$(DW) m6-adversarial-mutations
+
+m6-gate-check: ## M6.7, OFFLINE and READ-ONLY: judge hosted job logs (DW_M6_GATE_LOGS, at revision DW_M6_GATE_REVISION) against the M6 acceptance matrix; never runs a job, never stands in for one
+	@$(DW) m6-gate-check
 
 sandbox-workload-evidence: ## M5d.1-M5d.2 workloads in real OCI environments: identity, bounds, wall clock, process trees ended, digests, drift, escapes, an agent-shaped workload, the authority's gates, ledger and crash windows; the public process.exec over real DWKP, serve --sandbox-config, the hygiene launcher with real git/Python/pytest; M5e.2 cross-run isolation
 	@$(DW) sandbox-workload-evidence

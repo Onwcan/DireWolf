@@ -73,6 +73,19 @@ impl Meantime {
         }
     }
 
+    /// [`Self::join`], then the other handle's answer: sent before its work
+    /// ended, so already waiting. If the operation never reached its point
+    /// the work never ran and there is no answer: the test fails here, by
+    /// name, instead of waiting for ever on a sender the hook still holds
+    /// (M6.7: a mutant that stops the effect before its point is a named
+    /// failure, never a timeout).
+    pub(crate) fn answer<T>(&self, rx: &std::sync::mpsc::Receiver<T>) -> T {
+        self.join();
+        rx.try_recv().unwrap_or_else(|why| {
+            panic!("the other handle never acted at the point ({why}): the effect never reached it")
+        })
+    }
+
     fn interleave(&self) {
         let Some(work) = self.work.lock().unwrap().take() else {
             return;

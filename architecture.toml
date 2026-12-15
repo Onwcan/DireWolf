@@ -2635,6 +2635,9 @@ exempt_paths = [
     # the store accepts, made raw for the host floor to ignore and leave
     # unspent -- no registry path asks for a host approval to write one.
     "crates/dwkd-authority/src/state/process/tests.rs",
+    # M6.7's cross-boundary route tests: the test-only attachment's callers,
+    # holding approvals, grants and the ledger in one authority context.
+    "crates/dwkd-authority/src/state/adversarial_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -2684,6 +2687,9 @@ exempt_paths = [
     # its budget spends no approval.
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
     "crates/dwkd-authority/src/state/budget_resource_tests.rs",
+    # M6.7's cross-boundary route tests: decisions and a revocation at the
+    # endpoint's operation, as the worker would make them.
+    "crates/dwkd-authority/src/state/adversarial_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = ['^(?!\s*(//|#)).*\bserve_approver\b']
@@ -2717,6 +2723,9 @@ exempt_paths = [
     # M6.3.2: the worker's stop tests, which show an approver's request
     # taken after the stop is refused unbegun.
     "crates/dwkd-authority/src/server/stop_tests.rs",
+    # M6.7's cross-boundary route tests: the operator's approver, as the
+    # kernel would report it.
+    "crates/dwkd-authority/src/state/adversarial_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = ['^(?!\s*(//|#)).*\b(kernel_reported|ApproverPrincipal\s*\{)']
@@ -2793,6 +2802,9 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/hardening_route_tests.rs",
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
     "crates/dwkd-authority/tests/transport_approver.rs",
+    # M6.7's cross-boundary route tests: the grantor's revocation after a
+    # budget refusal.
+    "crates/dwkd-authority/src/state/adversarial_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -2823,6 +2835,9 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/hardening_route_tests.rs",
     "crates/dwkd-authority/src/state/approver_route_tests.rs",
     "crates/dwkd-authority/src/state/approval_route_tests.rs",
+    # M6.7's cross-boundary route tests: the repetition threshold read, never
+    # redefined, to reach the fault.
+    "crates/dwkd-authority/src/state/adversarial_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -2951,6 +2966,9 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/mod.rs",
     # M6.4's route tests and crash children, which create through it.
     "crates/dwkd-authority/src/state/grant_route_tests.rs",
+    # M6.7's cross-boundary route tests, which create through it: a grant
+    # against a budget refusal and against fan-out (test builds only).
+    "crates/dwkd-authority/src/state/adversarial_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [
@@ -3045,6 +3063,9 @@ exempt_paths = [
     "crates/dwkd-authority/src/state/budget_route_tests.rs",
     "crates/dwkd-authority/src/state/net_http/tests.rs",
     "crates/dwkd-authority/src/state/budget_resource_tests.rs",
+    # M6.7's cross-boundary route tests: a child budget beside an approval
+    # and a grant (test builds only).
+    "crates/dwkd-authority/src/state/adversarial_route_tests.rs",
 ]
 suffixes = [".rs", ".py"]
 patterns = [

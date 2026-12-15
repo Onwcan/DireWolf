@@ -1472,8 +1472,7 @@ fn f02_a_run_release_waits_for_a_decided_host_launch() {
     let reply = with_authorized_launch(&tool, &["status"], || {
         f.invoke(&run, exec(&tool, &["status"]), "x1")
     });
-    meantime.join();
-    assert!(matches!(rx.recv().unwrap(), Reply::Done(())));
+    assert!(matches!(meantime.answer(&rx), Reply::Done(())));
     assert!(
         meantime.held(),
         "the release began while a launch stood decided"

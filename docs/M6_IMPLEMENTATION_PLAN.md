@@ -1,6 +1,6 @@
 # M6 implementation plan: Approvals and budgets
 
-**Current state (2026-12-13).** M6.0 to M6.6 are complete. M6.6 -- host execution under approval, `1a05681` -- is closed by the sole maintainer's decision, with no independent review performed; [ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md) is accepted, OD-1 to OD-10, OD-8 as its option (b), on CI #262's evidence at `1a05681`, 33 of 33 ([M6_6_FORMAL_CLOSEOUT.md](M6_6_FORMAL_CLOSEOUT.md)). Its exit is wired and shown to deny: host execution is not enabled, and Landlock is not implemented. M6.7 is next and has not started (§10). *As of 2026-12-12:* M6.6 was implemented locally on `161fec2` and not committed. *As of 2026-12-11:* M6.0 to M6.5 are complete. M6.5 --
+**Current state (2026-12-13, M6.7).** M6.0 to M6.6 are complete. M6.7 -- adversarial verification and closeout -- is built locally on `188ff75` and not committed: it changes no production source, adds nine cross-boundary cases, the approval crash evidence's joint charge and the M6 acceptance gate, re-runs F-02's concurrency campaign (20 of 20 killed) and triages all 86 open code-scanning alerts ([M6_7_IMPLEMENTATION.md](M6_7_IMPLEMENTATION.md)). Its hosted run, the review status and the owner's decision are pending, and **M6 is not closed**; the closeout package is prepared ([M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md)). *As of 2026-12-13 (M6.6's closeout):* M6.0 to M6.6 are complete. M6.6 -- host execution under approval, `1a05681` -- is closed by the sole maintainer's decision, with no independent review performed; [ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md) is accepted, OD-1 to OD-10, OD-8 as its option (b), on CI #262's evidence at `1a05681`, 33 of 33 ([M6_6_FORMAL_CLOSEOUT.md](M6_6_FORMAL_CLOSEOUT.md)). Its exit is wired and shown to deny: host execution is not enabled, and Landlock is not implemented. M6.7 is next and has not started (§10). *As of 2026-12-12:* M6.6 was implemented locally on `161fec2` and not committed. *As of 2026-12-11:* M6.0 to M6.5 are complete. M6.5 --
 `82de598`, and M6.5.1, its process-output and `PROXY_ONLY` integrations,
 `b5a571a` -- is closed by the sole maintainer's decision, with no
 independent review performed; ADR-0085 is accepted, OD-1 to OD-14 as
@@ -411,6 +411,21 @@ acceptance item mapped to a hosted evidence line; no NOT EXERCISED case
 reported as passing; a final review; M6's records accepted; the closeout
 the owner's.
 
+**State (2026-12-13): built locally on `188ff75`, not committed; hosted
+evidence pending.** No production source changes. Nine cross-boundary cases
+on the real authority and store (`make m6-adversarial-evidence`, six
+`end-to-end-fake-broker`, three `isolated-positive`), the approval crash
+evidence's joint charge across its 56 real-process cases, one trusted-display
+test, and `make m6-gate-check`, which judges a run's job logs against the
+acceptance matrix -- 37 requirements, each to named evidence -- and reports
+BLOCKED on CI #263's logs exactly on M6.7's own references. F-02's
+concurrency campaign re-run: 20 of 20 killed; M6.7's own campaign: 5 of 5 killed. One defect
+found and corrected, in the test harness: F-02's interleavings waited for ever
+when an effect never reached their point; they are bounded now. No production
+defect found. All 86 open alerts triaged one by one: none a confirmed defect,
+none dismissed. The matrix is [M6_7_ADVERSARIAL_EVIDENCE.md](M6_7_ADVERSARIAL_EVIDENCE.md); the triage [M6_7_CODEQL_TRIAGE.md](M6_7_CODEQL_TRIAGE.md); the report [M6_7_IMPLEMENTATION.md](M6_7_IMPLEMENTATION.md);
+the closeout package [M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md).
+
 ## 6. Where the code meets M6
 
 | Concern | Module today | M6's use |
@@ -449,7 +464,7 @@ and M6.4 and M6.6 gain their A2 exits.
 | M6.4 | grant creation (test builds), use, expiry and revocation in `make test`; `make standing-grant-evidence` (with the DWKP refusal) and `make standing-grant-crash-evidence` in `authority boundary`; the grant identities in `approver-operations-evidence`; `make standing-grant-separation` in `release build` |
 | M6.5 | the ledger's property and concurrency tests in `make test`; `make budget-ledger-evidence` and `make budget-ledger-crash-evidence` in `authority boundary`; `make budget-ledger-separation` in `release build`; M6.5.1: the same tasks with their new cases, and the `ledger-*` cases in `sandbox-egress-evidence` |
 | M6.6 | `process-broker` evidence: every deny case, each production-floor and host-floor outcome pinned; `make approval-registry-separation` with the exact-launch fixture's traces; with M6.3b, one approved launch (no M6.3b exists). Met on CI #262: 154 process cases, six cross-UID cases, seven release artifacts |
-| M6.7 | every M6 acceptance item named in a hosted log line; NOT EXERCISED cases listed, never counted |
+| M6.7 | every M6 acceptance item named in a hosted log line; NOT EXERCISED cases listed, never counted. As built: `make m6-adversarial-evidence` in `authority boundary`, and `make m6-gate-check`, the offline judge of a run's job logs against the acceptance matrix ([M6_7_ADVERSARIAL_EVIDENCE.md](M6_7_ADVERSARIAL_EVIDENCE.md)) |
 
 ## 9. Remaining risks
 
@@ -470,13 +485,17 @@ and M6.4 and M6.6 gain their A2 exits.
 | six code-scanning alerts opened by M6.4's analysis (#72 to #77, `rust/cleartext-logging` and `rust/cleartext-storage-database` in the test-only `state/grant_route_tests.rs`) | engineering | each triaged; none dismissed by this record |
 | M6.6's authority change (`1a05681`) without a second reviewer; its closure the sole maintainer's decision of 2026-12-13, a recorded variance for that revision alone | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed `1a05681`'s authority change and the review is recorded ([M6_6_FORMAL_CLOSEOUT](M6_6_FORMAL_CLOSEOUT.md) §27) |
 | Landlock for host execution (ADR-0070 OD-D, unresolved) | ADR-0086 OD-8, accepted 2026-12-13: option (b), deferred | a reviewed confinement decision, its dependency's resolved closure, enforcement and hosted evidence, before any decision that enables a host launch |
-| F-02's concurrency campaign not re-run on M6.6's code (the host campaign skips its release test, a TIMEOUT under floor mutants) | engineering | M6.7 re-runs it ([M6_6_FORMAL_CLOSEOUT](M6_6_FORMAL_CLOSEOUT.md) §22) |
-| 86 open code-scanning alerts, none triaged one by one; M6.6's analysis opened none | engineering | each triaged in M6.7; none dismissed without a recorded reason |
+| F-02's concurrency campaign not re-run on M6.6's code (the host campaign skips its release test, a TIMEOUT under floor mutants) | engineering | M6.7 re-runs it ([M6_6_FORMAL_CLOSEOUT](M6_6_FORMAL_CLOSEOUT.md) §22). *2026-12-13:* re-run locally by M6.7 on its final tree, 20 of 20 killed; the release test is bounded, so H02 is a named failure ([M6_7_IMPLEMENTATION.md](M6_7_IMPLEMENTATION.md) §3, §4) |
+| 86 open code-scanning alerts, none triaged one by one; M6.6's analysis opened none | engineering | each triaged in M6.7; none dismissed without a recorded reason. *2026-12-13:* each of the 86 triaged on its own flow ([M6_7_CODEQL_TRIAGE.md](M6_7_CODEQL_TRIAGE.md)): none a confirmed defect, four reachable in a production build and none of them sensitive; all stay open, none dismissed |
+| M6.7's change without a second reviewer (no production source; tests, harness, CI and documentation) | CONTRIBUTING.md's security-sensitive rule, unchanged | a reviewer other than its author has reviewed it and the review is recorded; no variance covers it ([M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md) §17) |
+| approval fatigue is bounded per run (ADR-0082): a runtime with many runs can ask in each, within the store-wide pending bound | ADR-0082, accepted | the agent loop, where runs multiply, reviews a per-principal bound |
 | RUSTSEC-2026-0620, a reviewed exception | engineering; [issue #37](https://github.com/Onwcan/DireWolf/issues/37) | a release of `age` takes a fixed `curve25519-dalek`, and the exception is removed |
 
 ## 10. Next engineering task
 
-**M6.7 -- adversarial verification and closeout -- is next and has not started.**
+**M6.7 -- adversarial verification and closeout -- is built locally (2026-12-13) on `188ff75` and not committed.** Its record is the report [M6_7_IMPLEMENTATION.md](M6_7_IMPLEMENTATION.md), the acceptance matrix [M6_7_ADVERSARIAL_EVIDENCE.md](M6_7_ADVERSARIAL_EVIDENCE.md) and the alert triage [M6_7_CODEQL_TRIAGE.md](M6_7_CODEQL_TRIAGE.md); M6's closeout package is prepared ([M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md)). M6 closes only when M6.7's commit passes its hosted run and `make m6-gate-check` on that run reports `HOSTED EVIDENCE COMPLETE`, the review status is recorded, and the owner decides; until then M6 is not closed. The next milestone is M3.5, the vertical slice; it has not started, and its entry decision -- `fs.read` has no positive approval route -- is the closeout's §21.
+
+*Earlier (2026-12-13, M6.6's closeout):* **M6.7 -- adversarial verification and closeout -- was next and had not started.**
 Its entry is [M6_6_FORMAL_CLOSEOUT.md](M6_6_FORMAL_CLOSEOUT.md) §30: replay and substitution; file, DNS, executable and
 environment drift; revocation and crash recovery; parent-child laundering within
 the hierarchy M6 has; standing-grant widening; budget amplification; fatigue; an
@@ -582,7 +601,7 @@ independent review performed ([M6_4_FORMAL_CLOSEOUT.md](M6_4_FORMAL_CLOSEOUT.md)
 | M6.5 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0085 accepted |
 | M6.5.1 | complete (`b5a571a`); part of M6.5's closure |
 | M6.6 | complete; closed by the sole maintainer's decision, its independent review not performed; ADR-0086 accepted; wired and shown to deny, host execution not enabled |
-| M6.7 | not started |
+| M6.7 | built locally on `188ff75`, not committed; its hosted run, review status and the owner's closure pending |
 
 M6 itself is not complete.
 

@@ -105,8 +105,7 @@ fn f02_a_revocation_waits_for_a_decided_write_and_nothing_it_ended_follows() {
     let (tx, rx) = mpsc::channel();
     meantime.then(move || tx.send(revoke_delegate(other, &session)).unwrap());
     let body = fx.tool(&run, "w1", &write("/workspace/a.txt"));
-    meantime.join();
-    let report = rx.recv().unwrap().unwrap();
+    let report = meantime.answer(&rx).unwrap();
     assert!(
         meantime.held(),
         "the revocation's first phase began while a write stood decided"
@@ -150,8 +149,7 @@ fn f02_a_takeover_after_expiry_waits_for_the_old_holders_decided_write() {
         tx.send((caller, taken)).unwrap();
     });
     let body = fx.tool(&run, "w1", &write("/workspace/a.txt"));
-    meantime.join();
-    let (caller, taken) = rx.recv().unwrap();
+    let (caller, taken) = meantime.answer(&rx);
     assert!(
         meantime.held(),
         "the new tenure began while the old holder's write stood decided"
@@ -210,8 +208,7 @@ fn f02_a_run_release_waits_for_a_decided_write() {
         .unwrap();
     });
     let body = fx.tool(&run, "w1", &write("/workspace/a.txt"));
-    meantime.join();
-    assert!(matches!(rx.recv().unwrap(), Reply::Done(())));
+    assert!(matches!(meantime.answer(&rx), Reply::Done(())));
     assert!(
         meantime.held(),
         "the release began while a write stood decided"
@@ -243,8 +240,7 @@ fn f02_a_lease_release_waits_for_a_decided_workload_start() {
             .unwrap();
     });
     let dispatched = fx.exec(&run, "w1", &call(FIXTURE, &["workload-daemon"]));
-    meantime.join();
-    assert!(matches!(rx.recv().unwrap(), Reply::Done(())));
+    assert!(matches!(meantime.answer(&rx), Reply::Done(())));
     assert!(
         meantime.held(),
         "the lease's end began while a start stood decided"
@@ -281,8 +277,7 @@ fn f02_a_revocation_waits_for_a_decided_start_and_withholds_what_it_produced() {
     let (tx, rx) = mpsc::channel();
     meantime.then(move || tx.send(revoke_delegate(other, &session)).unwrap());
     let dispatched = fx.exec(&run, "w1", &call(FIXTURE, &["workload-daemon"]));
-    meantime.join();
-    let report = rx.recv().unwrap().unwrap();
+    let report = meantime.answer(&rx).unwrap();
     assert!(
         meantime.held(),
         "the revocation's first phase began while a start stood decided"

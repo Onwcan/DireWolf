@@ -275,6 +275,15 @@ jobs:
       # each child killed with SIGKILL at its window by the supervisor, the
       # files it left recovered by another process; every case required.
       - run: make approval-registry-crash-evidence
+      # M6.7: approvals, standing grants and the budget ledger held together
+      # in one authority context -- a budget refusal spends no approval or
+      # grant use, a child budget is no approval, another run's approval and
+      # root are never this run's, a preview writes nothing, an ending or a
+      # replay after a restart mints or refunds nothing; every case once, at
+      # its level, with its invariants and observed outcome. A fake broker:
+      # no containment is claimed; every child budget and grant is a test
+      # build's.
+      - run: make m6-adversarial-evidence
       # M3's authority properties, strictly and with the real second user:
       # this job's own suite, compared with the reviewed baseline. The full
       # M3 + M4 gate is the dedicated `evals` job's; running it here too made

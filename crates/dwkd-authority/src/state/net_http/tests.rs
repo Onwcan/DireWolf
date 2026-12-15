@@ -2109,8 +2109,7 @@ fn f02_a_run_release_waits_for_a_decided_hop() {
         call(HttpMethod::Get, "https://api.example.com/"),
         "n1",
     );
-    meantime.join();
-    assert!(matches!(rx.recv().unwrap(), Reply::Done(())));
+    assert!(matches!(meantime.answer(&rx), Reply::Done(())));
     assert!(
         meantime.held(),
         "the release began while a hop stood decided"

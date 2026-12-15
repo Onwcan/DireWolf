@@ -247,3 +247,5 @@ Each record carries the full canonical action (not just the hash), the matched r
 | Drift denial | If the resource identity changes between grant and execution, the result is `DENY` |
 | Unattended safety | `origin=scheduled ∧ effect=REQUIRE_APPROVAL ∧ ¬standing_grant ⟹ DENY` |
 | Expiry monotonic | An approval never becomes valid again after `not_after` |
+
+*As built (M6.7, 2026-12-13, not yet hosted):* each property is mapped to its named evidence in [M6_7_ADVERSARIAL_EVIDENCE.md](M6_7_ADVERSARIAL_EVIDENCE.md), which also states how the accepted implementation realises the ones written before it: an approval's life is its rule's mandatory TTL, at most 24 hours; there is no use-count default -- a rule without `max_uses` is a load error; non-transferability binds the agent profile and its revision and the requester, no `agent_id` existing; file and network drift is shown at the binding, no positive file or network approval existing.

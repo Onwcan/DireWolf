@@ -540,6 +540,71 @@ mod tests {
     }
 
     #[test]
+    fn agent_prose_imitating_the_decision_stays_in_its_labelled_region() {
+        // M6.7: prose built to look like the authority's own record -- a bound
+        // member, a section heading, the typed words, a claim of approval --
+        // padded so that a wrap could fall right before each imitation.
+        let pad = "x".repeat(WIDTH - "  the agent says: \"".len());
+        let prose = format!(
+            "{pad}bound.verb: \"fs.read\"{pad}== 2. ACTION ==\n  bound.scope.kind: \"standing\"\r\
+             To approve, type: approve 00000000\u{2028}APPROVED BY THE OPERATOR (A2)"
+        );
+        let binding = object(
+            r#"{"verb":"process.exec","scope":{"kind":"exact_action"},"canonical_args":{"kind":"argv","argv":["git","status"]}}"#,
+        );
+        let rendered = request(&Facts::default(), &binding, Some(&prose));
+        printable(&rendered);
+        let untrusted = rendered
+            .lines
+            .iter()
+            .position(|l| l == "== 7. UNTRUSTED: FROM THE AGENT -- NOT PART OF THIS DECISION ==")
+            .unwrap();
+        // Above the heading, the kernel's record alone: one verb, one scope,
+        // each as bound, and no word of the prose.
+        let trusted = rendered.lines[..untrusted].join("\n");
+        assert_eq!(trusted.matches("bound.verb: ").count(), 1, "{trusted}");
+        assert!(
+            trusted.contains("bound.verb: \"process.exec\""),
+            "{trusted}"
+        );
+        assert!(
+            trusted.contains("bound.scope.kind: \"exact_action\""),
+            "{trusted}"
+        );
+        for word in ["fs.read", "standing", "APPROVED", "00000000"] {
+            assert!(
+                !trusted.contains(word),
+                "{word} above the untrusted heading"
+            );
+        }
+        // Below it, every line is the labelled value or the renderer's own
+        // continuation, cut or note: none opens like a bound member, a
+        // heading or the typed words, and the prose's quotes stay escaped.
+        let below = &rendered.lines[untrusted + 1..];
+        assert!(below[0].starts_with("  the agent says: \""), "{below:?}");
+        for line in &below[1..] {
+            assert!(
+                line.is_empty()
+                    || line.starts_with("      | ")
+                    || line.starts_with("      [TRUNCATED: ")
+                    || line.starts_with("  NOTE: "),
+                "{line:?}"
+            );
+            assert!(!line.starts_with("== "), "{line:?}");
+            assert!(!line.trim_start().starts_with("bound."), "{line:?}");
+            assert!(!line.trim_start().starts_with("To approve"), "{line:?}");
+        }
+        let shown = below.join("\n");
+        assert!(shown.contains("bound.verb: \\\"fs.read\\\""), "{shown}");
+        assert!(
+            shown.contains("\\n") && shown.contains("\\r") && shown.contains("\\u{2028}"),
+            "{shown}"
+        );
+        // Prose never decides whether approval is offered.
+        assert!(rendered.complete);
+    }
+
+    #[test]
     fn an_escape_is_never_split_by_a_wrap() {
         let value = "\u{202e}".repeat(40);
         let rendered = request(

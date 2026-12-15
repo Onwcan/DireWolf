@@ -1865,6 +1865,11 @@ struct Left {
     approvals: i64,
     uses: i64,
     intents: i64,
+    /// M6.7: the workloads charged to the ledger, and the launches its lines
+    /// hold spent -- each equal to `intents` whatever the crash left: a use,
+    /// its intent and its charge commit together or not at all.
+    charges: i64,
+    launched: i64,
     runs: i64,
     registry_objects: i64,
 }
@@ -1885,12 +1890,19 @@ fn left_in(state: &std::path::Path) -> Left {
     let version = count("PRAGMA user_version");
     let registry_objects = count("SELECT count(*) FROM sqlite_schema WHERE name LIKE 'approval%'");
     let of = |sql: &str| if version >= 15 { count(sql) } else { 0 };
+    let ledger = |sql: &str| if version >= 18 { count(sql) } else { 0 };
     Left {
         version,
         requests: of("SELECT count(*) FROM approval_request"),
         approvals: of("SELECT count(*) FROM approval"),
         uses: of("SELECT count(*) FROM approval_use"),
         intents: count("SELECT count(*) FROM workload"),
+        charges: ledger(
+            "SELECT count(DISTINCT invocation_id) FROM budget_spend WHERE source = 'WORKLOAD'",
+        ),
+        launched: ledger(
+            "SELECT COALESCE(sum(spent), 0) FROM budget_line WHERE dimension = 'workload_launches'",
+        ),
         runs: count("SELECT count(*) FROM run"),
         registry_objects,
     }
@@ -2568,6 +2580,8 @@ fn crash_evidence(case: CrashCase, left: &Left, fenced: &str) {
         ("approvals", left.approvals),
         ("uses", left.uses),
         ("intents", left.intents),
+        ("charges", left.charges),
+        ("launched", left.launched),
         ("count", 1),
     ] {
         fields
