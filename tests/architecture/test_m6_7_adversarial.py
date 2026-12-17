@@ -558,13 +558,18 @@ STATUS_DOCS = (
     DOCS / "APPROVALS.md",
     REPO_ROOT / "README.md",
 )
+# Since M6's closeout (2026-12-16): M6.7 is committed as d7ed87a and hosted-
+# verified, the gate reports HOSTED EVIDENCE COMPLETE on CI #267's logs, and M6
+# is closed within its accepted engineering scope -- with the independent
+# review not performed and governance compliance not met, both still required.
 FINAL_STATUS_REQUIRED = (
-    "BASELINE REVISION: 188ff758f99fbc92f1f1719a0da8de4acb249d64",
+    "M6.7 REVISION: d7ed87a4e21cb35a5b8926de0fdf396fb6ed0978",
     "M6.7 LOCAL ENGINEERING: COMPLETE",
-    "M6.7 HOSTED VERIFICATION: PENDING",
-    "M6 FORMAL CLOSEOUT PACKAGE: PREPARED",
-    "M6 FINAL OWNER CLOSURE: PENDING",
-    "FULL M6 MILESTONE CLOSED: NO",
+    "M6.7 HOSTED VERIFICATION: COMPLETE (CI #267 33/33, CODEQL #73 4/4)",
+    "M6 ACCEPTANCE GATE: HOSTED EVIDENCE COMPLETE (37/37)",
+    "M6 FORMAL CLOSEOUT: COMPLETE; THIS CHANGE'S CI PENDING",
+    "M6 OWNER-SCOPED CLOSURE: CLOSED WITHIN THE ACCEPTED ENGINEERING SCOPE (2026-12-16)",
+    "FULL M6 MILESTONE CLOSED: YES, WITHIN ITS ACCEPTED SCOPE",
     "INDEPENDENT HUMAN REVIEW: NOT PERFORMED",
     "GOVERNANCE COMPLIANCE: NOT MET",
     "PRODUCTION SOURCE CHANGED BY M6.7: NO",
@@ -589,16 +594,23 @@ FALSE_CLAIMS = (
     "production child budgets exist",
     "every code-scanning alert is resolved",
     "all 86 alerts are resolved",
+    "all 89 alerts are resolved",
     "alerts were dismissed",
     "every historical campaign was re-run",
     "NOT EXERCISED cases passed",
-    "M6.7 HOSTED VERIFICATION: COMPLETE",
-    "M6.7 HOSTED VERIFICATION: PASSED",
-    "HOSTED EVIDENCE COMPLETE at",
+    # Stale since the hosted run: what the records said before it.
+    "M6.7 HOSTED VERIFICATION: PENDING",
+    "M6 FINAL OWNER CLOSURE: PENDING",
+    "FULL M6 MILESTONE CLOSED: NO",
     "independent human review was performed",
     "INDEPENDENT HUMAN REVIEW: PERFORMED",
+    "INDEPENDENT HUMAN REVIEW: WAIVED",
+    "independent review was waived",
+    "independent human review was waived",
+    "a variance covers M6.7",
     "GOVERNANCE COMPLIANCE: MET",
-    "FULL M6 MILESTONE CLOSED: YES",
+    "M6 FULL PRODUCT CAPABILITY CLAIM: MADE",
+    # The closure is scoped: never stated without its scope.
     "M6 is closed",
     "M6 is complete",
     "M3.5 has started",
@@ -642,44 +654,52 @@ def test_m6_7_says_where_it_stands_and_what_it_waits_for() -> None:
     flat = {name: " ".join(text.split()) for name, text in _m67_texts().items()}
     closeout = flat["M6_FORMAL_CLOSEOUT.md"]
     for words in (
-        "**Status (2026-12-13): PREPARED -- M6 is not closed.**",
-        "**None covers M6.7.**",
-        "**no independent human review of M6.7 has been performed**",
-        "**governance compliance: not met.**",
+        "**Status (2026-12-16): CLOSED within its accepted engineering scope.**",
+        "**`HOSTED EVIDENCE COMPLETE`**",
+        "**Independent human review: not performed**",
+        "**None covers M6.7, and this closure adds none:**",
+        "**no independent human review of any M6 revision has been performed.**",
+        "**governance compliance: not met**",
         "**No alert is a confirmed defect; none is resolved; none was dismissed.**",
-        "**Completing M6 completes its accepted scoped engineering milestone, not these "
-        "capabilities.**",
-        "**An entry decision M3.5 must make (not made here):**",
+        "**Closing M6 closes its accepted scoped engineering milestone, not these capabilities.**",
+        "**The entry decision M3.5 must make (open):**",
         "The milestone order stays M6 → M3.5 → M7 → M8 → M9.",
     ):
         assert words in closeout, words
     report = flat["M6_7_IMPLEMENTATION.md"]
     for words in (
+        "**State (2026-12-16): committed as `d7ed87a` and hosted-verified**",
         "changes **no production source**",
         "**One defect found, in the test harness.**",
         "**No production defect was found.**",
         "**No independent human review of M6.7 has been performed.**",
     ):
         assert words in report, words
-    assert (
-        "**No alert is confirmed as a defect, and none is resolved by this record.**"
-        in flat["M6_7_CODEQL_TRIAGE.md"]
-    )
-    assert "**Status (2026-12-13): prepared, not hosted.**" in flat["M6_7_ADVERSARIAL_EVIDENCE.md"]
+    triage = flat["M6_7_CODEQL_TRIAGE.md"]
+    assert "**No alert is confirmed as a defect, and none is resolved by this record.**" in triage
+    assert "**Follow-up (2026-12-16), read the same way: 89 open, 0 dismissed, 7 fixed.**" in triage
+    assert "**Status (2026-12-16): hosted-verified.**" in flat["M6_7_ADVERSARIAL_EVIDENCE.md"]
     plan = flat["M6_IMPLEMENTATION_PLAN.md"]
-    assert "**M6 is not closed**" in plan
-    assert "| M6.7 | built locally on `188ff75`, not committed;" in plan
-    assert "**M6 is not closed:** its closure waits for M6.7's hosted run" in flat["ROADMAP.md"]
-    assert "M3.5 has not started" in flat["ROADMAP.md"]
+    assert (
+        "**Current state (2026-12-16): M6 closed within its accepted engineering scope.**" in plan
+    )
+    assert (
+        "| M6.7 | complete: committed as `d7ed87a`, hosted-verified by CI #267 (33 of 33)" in plan
+    )
+    roadmap = flat["ROADMAP.md"]
+    assert "**M6 closed (2026-12-16):** within its accepted engineering scope" in roadmap
+    assert "Next: M3.5, the vertical slice; it has not started" in roadmap
 
 
 def test_the_triage_names_every_open_alert_once_with_a_closed_class() -> None:
     text = (DOCS / "M6_7_CODEQL_TRIAGE.md").read_text(encoding="utf-8")
     rows = [line for line in text.splitlines() if re.match(r"^\| \d+ \|", line)]
     numbers = [int(row.split("|")[1]) for row in rows]
-    assert len(numbers) == len(set(numbers)) == 86
+    # 86 triaged 2026-12-13; #94 to #96 opened by M6.7's own analysis, triaged 2026-12-16.
+    assert len(numbers) == len(set(numbers)) == 89
+    assert {94, 95, 96} <= set(numbers)
     classes = {
-        "non-sensitive: synthetic test data": 36,
+        "non-sensitive: synthetic test data": 39,
         "non-sensitive: public identifier": 37,
         "non-sensitive: tooling value": 9,
         "non-sensitive: operational value": 4,

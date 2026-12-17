@@ -10,6 +10,18 @@ suppressed or annotated away by this review, and no scanner rule was
 changed. CodeQL rates every alert at security severity *high*; that rating is
 the rule's, not an exploitability assessment, and this record makes its own.
 
+**Follow-up (2026-12-16), read the same way: 89 open, 0 dismissed, 7 fixed.**
+The 86 below are unchanged in rule and file; five task-runner sinks
+(#1, #6, #7, #8, #9) moved eight lines with M6.7's edits to `scripts/dw.py`,
+to the same statements, and every latest instance now sits at `6582a11`
+(CodeQL Push #75: Rust, 80 results, analysis 2417401178; Python, 9 results,
+analysis 2417341440). Three are new, opened by M6.7's own analysis at `d7ed87a`
+(analysis 2406958950) and triaged in the table below: #94, #95 and #96,
+`rust/cleartext-logging` in `crates/direwolf-cli/src/approve/render.rs`.
+With them the classes are 39 synthetic test data, 37 public identifier, 9
+tooling value and 4 operational value. No alert was dismissed or
+suppressed, and none is resolved.
+
 | rule | open |
 |---|---|
 | `rust/cleartext-logging` | 55 |
@@ -120,7 +132,9 @@ Eleven alerts follow a value whose name or neighbourhood says *secret*:
 Columns: the alert, its rule, its latest instance's location, its own
 source-to-sink path (first and last step of the SARIF code flow), what the
 data is, where it is written, which build reaches it, the assessment, the
-class, and the recommended disposition. State: **open**, for all 86.
+class, and the recommended disposition. State: **open**, for all 86 -- and,
+since the follow-up, for #94 to #96 at the end of the table (first reported
+at `d7ed87a`; their latest instance, like every other's, at `6582a11`).
 
 | # | rule | location (latest instance `188ff75`) | source → sink | data | destination | reachability | assessment | class | disposition |
 |---|---|---|---|---|---|---|---|---|---|
@@ -210,3 +224,6 @@ class, and the recommended disposition. State: **open**, for all 86.
 | 91 | cleartext-logging | `crates/dwkd-authority/src/state/budget_resource_tests.rs:952` | `mod.rs:553` → `budget_resource_tests.rs:952` | a run id (UUIDv7 the authority mints, `state/mod.rs:553`): a public identifier carried on DWKP and in the audit log by design, never a credential | a test's failure message or evidence line (stdout/stderr of the test run) | test builds only (test file) | no secret reaches the sink; nothing to exploit | non-sensitive: public identifier | keep open; no code change; candidate for a reviewed dismissal as a false positive, which this record does not make |
 | 92 | cleartext-logging | `crates/dwkd-authority/src/state/budget_resource_tests.rs:955` | `mod.rs:553` → `budget_resource_tests.rs:955` | a run id (UUIDv7 the authority mints, `state/mod.rs:553`): a public identifier carried on DWKP and in the audit log by design, never a credential | a test's failure message or evidence line (stdout/stderr of the test run) | test builds only (test file) | no secret reaches the sink; nothing to exploit | non-sensitive: public identifier | keep open; no code change; candidate for a reviewed dismissal as a false positive, which this record does not make |
 | 93 | cleartext-logging | `crates/dwkd-authority/tests/sandbox_lifecycle.rs:178` | `mod.rs:553` → `sandbox_lifecycle.rs:178` | a run id (UUIDv7 the authority mints, `state/mod.rs:553`): a public identifier carried on DWKP and in the audit log by design, never a credential | a test's failure message or evidence line (stdout/stderr of the test run) | test builds only (test file) | no secret reaches the sink; nothing to exploit | non-sensitive: public identifier | keep open; no code change; candidate for a reviewed dismissal as a false positive, which this record does not make |
+| 94 | cleartext-logging | `crates/direwolf-cli/src/approve/render.rs:565` | `render.rs:565` → `render.rs:565` | the kernel-record region of an approval prompt rendered by the test from `Facts::default()` and a fixed literal binding (`process.exec`, argv `git status`); the test's imitating prose is below it, not in it | the assertion's failure message (stdout/stderr of the test run), written only if it fails | test builds only (`#[cfg(test)] mod tests`, from `render.rs:376`) | no credential, secret or real identifier; a synthetic record the test constructs | non-sensitive: synthetic test data | keep open; no code change; candidate for a reviewed dismissal as a false positive, which this record does not make |
+| 95 | cleartext-logging | `crates/direwolf-cli/src/approve/render.rs:568` | `render.rs:568` → `render.rs:568` | the kernel-record region of an approval prompt rendered by the test from `Facts::default()` and a fixed literal binding (`process.exec`, argv `git status`); the test's imitating prose is below it, not in it | the assertion's failure message (stdout/stderr of the test run), written only if it fails | test builds only (`#[cfg(test)] mod tests`, from `render.rs:376`) | no credential, secret or real identifier; a synthetic record the test constructs | non-sensitive: synthetic test data | keep open; no code change; candidate for a reviewed dismissal as a false positive, which this record does not make |
+| 96 | cleartext-logging | `crates/direwolf-cli/src/approve/render.rs:572` | `render.rs:572` → `render.rs:572` | the kernel-record region of an approval prompt rendered by the test from `Facts::default()` and a fixed literal binding (`process.exec`, argv `git status`); the test's imitating prose is below it, not in it | the assertion's failure message (stdout/stderr of the test run), written only if it fails | test builds only (`#[cfg(test)] mod tests`, from `render.rs:376`) | no credential, secret or real identifier; a synthetic record the test constructs | non-sensitive: synthetic test data | keep open; no code change; candidate for a reviewed dismissal as a false positive, which this record does not make |

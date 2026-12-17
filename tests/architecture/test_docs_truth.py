@@ -663,9 +663,13 @@ def test_a_readme_milestone_that_disagrees_with_the_roadmap_is_found() -> None:
     readme, roadmap = _read("README.md"), _read("docs/ROADMAP.md")
     for old, new in (
         ("| ✅ **COMPLETE** | 2026-11-11 |", "| ✅ **COMPLETE** | 2026-11-12 |"),
-        ("milestone-M5%20complete", "milestone-M4%20complete"),
-        ("| M6 · Approvals and budgets | ⏳ next |", "| M6 · Approvals and budgets | ⏳ planned |"),
-        ("| ⏳ planned, after M6 |", "| ⏳ planned, after M7 |"),
+        ("milestone-M6%20complete", "milestone-M5%20complete"),
+        ("| M3.5 · Vertical slice | ⏳ next |", "| M3.5 · Vertical slice | ⏳ planned |"),
+        ("| M3.5 · Vertical slice | ⏳ next |", "| M3.5 · Vertical slice | ⏳ planned, after M7 |"),
+        (
+            "| M6 · Approvals and budgets | ✅ **COMPLETE** |",
+            "| M6 · Approvals and budgets | ⏳ next |",
+        ),
     ):
         assert milestone_disagreements(_broken(readme, old, new), roadmap), new
     reopened = _broken(
@@ -683,7 +687,7 @@ def test_a_usage_text_that_calls_a_complete_milestone_in_progress_is_found() -> 
         "dwkd-broker: M5d called in progress; it is COMPLETE"
     ]
     assert usage_claims({"direwolf": old_cli}, roadmap) == [
-        "direwolf: says it is at M1; latest COMPLETE M5"
+        "direwolf: says it is at M1; latest COMPLETE M6"
     ]
 
 

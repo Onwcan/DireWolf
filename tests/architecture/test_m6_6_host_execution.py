@@ -393,18 +393,19 @@ def test_the_report_has_its_thirty_three_sections_and_claims_only_the_evidence()
         assert words in follow, words
 
 
-def test_the_status_documents_say_m6_6_is_closed_and_m6_7_is_pending() -> None:
-    # Since M6.7 (2026-12-13): M6.6 stays closed; M6.7 is built locally and
-    # its hosted run pending (test_m6_7_adversarial.py pins its status).
+def test_the_status_documents_say_m6_6_is_closed_and_m6_7_is_complete() -> None:
+    # Since M6's closeout (2026-12-16): M6.6 stays closed; M6.7 is complete and
+    # hosted-verified (test_m6_7_adversarial.py pins its status).
     plan = _flat(_read(REPO_ROOT / "docs" / "M6_IMPLEMENTATION_PLAN.md"))
     for words in (
-        "**Current state (2026-12-13, M6.7).** M6.0 to M6.6 are complete.",
+        "*As of 2026-12-13 (M6.7):* M6.0 to M6.6 are complete.",
         "*As of 2026-12-13 (M6.6's closeout):* M6.0 to M6.6 are complete.",
         "| M6.6 | complete; closed by the sole maintainer's decision, its independent review "
         "not performed; ADR-0086 accepted; wired and shown to deny, host execution not "
         "enabled |",
-        "| M6.7 | built locally on `188ff75`, not committed; its hosted run, review status "
-        "and the owner's closure pending |",
+        "| M6.7 | complete: committed as `d7ed87a`, hosted-verified by CI #267 (33 of 33) "
+        "and CodeQL #73 (4 of 4); the M6 gate `HOSTED EVIDENCE COMPLETE`; its independent "
+        "review not performed |",
         "**M6.7 -- adversarial verification and closeout -- was next and had not started.**",
         "**M6.6 is closed** (2026-12-13)",
         STATEMENT[:60],

@@ -41,7 +41,7 @@ enum AssuranceLevel { None, ProcessIsolation, ContainerIsolation, VmIsolation }
 | Implementation | Assurance | Status |
 |---|---|---|
 | `oci` (Docker/Podman) | `ContainerIsolation` | **V1 default** — built and measured (M5, complete 2026-11-11) |
-| `local` | `None` | V1, opt-in, loud — deferred to M6 ([ADR-0052](adr/0052-m5d-sandboxed-process-exec.md) OD-7) |
+| `local` | `None` | V1, opt-in, loud — deferred to M6 ([ADR-0052](adr/0052-m5d-sandboxed-process-exec.md) OD-7); M6 (closed 2026-12-16) did not enable it: a host launch needs an A2 approval no build can verify ([ADR-0086](adr/0086-host-execution-under-approval-mandatory-a2-exact-identity-and-the-landlock-boundary.md)) |
 | `ssh` | — | **Removed from the trait's design set.** |
 | `microvm` (Firecracker / Kata / gVisor) | — | **Removed from the trait's design set.** |
 

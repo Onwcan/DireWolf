@@ -84,6 +84,8 @@
 >   fails at use whatever a grant says ([ADR-0046](adr/0046-m4e-secret-handles-backends-injection-and-redaction.md) §§2, 5, 20).
 >   Every shipped pack denies `secret.use` — SAFE by rule, BALANCED and POWER
 >   by default — until M6's approvals exist; the table in §6 is the target.
+>   *As built at M6 (closed 2026-12-16):* `secret.use` needs an A2 approval
+>   (ADR-0078), which no build can verify, so the denial stands after M6.
 > - **No policy preflight** (§4 step 7). `AdmitRun` carries no action for policy
 >   to decide, and inventing one would be deciding something nobody asked to
 >   do. Policy decides a *complete canonical action*, where both gates run

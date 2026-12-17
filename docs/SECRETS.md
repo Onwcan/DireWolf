@@ -188,7 +188,7 @@ an operator writes a `secret.use` rule for the `sandbox` environment.
 
 ### (D) `plaintext_to_model` — forbidden by default
 
-**Unreachable until M6**: the metadata parser refuses it (ADR-0046 §14). Requires `security.allow_secret_to_model = true` **and** a per-use approval **and** an audit record at `sensitivity=critical`. It exists only because there are legitimate cases (a user pasting a token and asking the agent to explain it) where refusing would be paternalistic rather than protective. It is off, it is loud, and it is never the default for any secret.
+**Unreachable until M6**, and still unreachable after it (M6 left `secret.use` an A2 act, which no build can verify): the metadata parser refuses it (ADR-0046 §14). Requires `security.allow_secret_to_model = true` **and** a per-use approval **and** an audit record at `sensitivity=critical`. It exists only because there are legitimate cases (a user pasting a token and asking the agent to explain it) where refusing would be paternalistic rather than protective. It is off, it is loud, and it is never the default for any secret.
 
 ## 4. Scoping and lifetime
 

@@ -15,13 +15,14 @@ usage text by `tests/architecture/test_docs_truth.py`.
 |---|---|---|
 | `dwkd-authority` | The authority (decides): DWKP on a Unix-domain socket, policy, capabilities, secret metadata, the audit record | `dwkd-authority serve`: **Linux only**, refuses to start on macOS and Windows. `dwkd-authority verify-audit <state-dir>`: read-only, wherever it builds |
 | `dwkd-broker` | The broker (does): exactly the effect the authority authorised, on the object the authority opened; the sandbox supervisor and the CONNECT proxy | `dwkd-broker serve`: **Linux only** |
-| `direwolf` | `direwolf --version`, `direwolf doctor` (build provenance and the platform tier) and `direwolf models` (the offline model library) | every platform CI builds: Linux, macOS, Windows |
+| `direwolf` | `direwolf --version`, `direwolf doctor` (build provenance and the platform tier), `direwolf models` (the offline model library), and the trusted approver client's `direwolf approve` and `direwolf grant` (§4) | every platform CI builds: Linux, macOS, Windows |
 
 **Not here yet.** There is no agent: no runtime loop, no chat and no
 command that runs a task (M9, M17). A DWKP client is whatever the operator points at
-the authority's socket; the evidence uses its own clients. There are no
-approvals or budgets (M6), so a decision that needs an approval is a denial;
-no model providers (M7); no host execution (M6); no installer, package or
+the authority's socket; the evidence uses its own clients. The one approval
+route is M6's -- a sandboxed `process.exec` under `exact_action`, at A1 -- so
+any other decision that needs an approval is a denial; no model providers (M7); no
+host execution (M6 wired its boundary and shows it denying); no installer, package or
 released binary (M18). [§11](#11-what-does-not-exist) lists the rest.
 
 ## 2. Build
@@ -447,8 +448,8 @@ OD-8); host execution itself (a presence factor first); a `model_download`
 operation and its streaming (ADR-0071 OF-3, ADR-0072 OM-2); per-entry egress
 quotas (OF-3); F-12's artifact capture (M8).
 
-**Planned.** M6, the approval registry and the rest of hierarchical budgets; M3.5, the
-vertical slice; M7, model providers and model egress; online model downloads,
+**Planned.** M3.5, the vertical slice (next, not started); *M6, approvals and budgets,
+closed 2026-12-16 within its accepted scope ([M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md))*; M7, model providers and model egress; online model downloads,
 after M7; M8, durable runtime state; M9, the agent loop; M10 to M17, tools,
 context, memory, skills, subagents, the task graph, MCP and the command line;
 M18, V1 hardening and releases.

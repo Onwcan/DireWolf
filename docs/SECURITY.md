@@ -42,10 +42,10 @@ Defaults are the security posture. A system whose safe configuration is opt-in w
 | Network | Denied. Allowlist required. | **M5b (complete, hosted acceptance passed):** a `PROXY_ONLY` environment's only peer is the broker's opaque CONNECT proxy, reaching exactly the run's exact `network.https` hosts through the IP guard, one pinned resolution, server-name agreement and byte budgets ([ADR-0048](adr/0048-m5b-proxy-only-topology-and-connect-proxy.md)); no workload uses it before M5d. **M5c (complete, hosted acceptance passed):** `net.http`, the kernel's own HTTPS request — every hop decided, resolved only for a granted host, guarded by both daemons, pinned per request ([ADR-0050](adr/0050-m5c-kernel-performed-net-http-ssrf-redirects-and-credential-egress.md)) |
 | Filesystem | Workspace only, read and write scoped separately. | IMPLEMENTED (M4a–M4c; Linux) |
 | Secrets | Never visible to the agent: an opaque handle, and no API returns a value (M4e). Egress injection's consumer is `net.http`: a credential only at its bound origin, never across one (M5c). | IMPLEMENTED (M4e; mode A's consumer M5c; modes B/C to a sandboxed launch M5d.3, complete) |
-| Approvals | Single-use, expiring, bound to a canonical action. | PLANNED (M6) |
+| Approvals | Single-use, expiring, bound to a canonical action. | IMPLEMENTED within M6's scope (closed 2026-12-16): a sandboxed `process.exec` under `exact_action`, approved at A1 through the trusted client `direwolf approve`; every A2 class denies ([APPROVALS.md](APPROVALS.md), [M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md)) |
 | Durable memory writes | Human-gated when provenance touches untrusted content. | PLANNED (M13) |
 | Learned skills | Untrusted until validated and approved. | PLANNED (M11a, M25) |
-| Unattended runs | Anything that would require approval is denied instead. | IMPLEMENTED in effect: no approval path exists, so every such decision is a denial; the full semantics are M6's |
+| Unattended runs | Anything that would require approval is denied instead. | IMPLEMENTED (M6): an unattended run's decision that needs an approval is `DENY`, and no shipped standing grant exists (invariant 8 of [M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md)) |
 | Plugins | Not shipped in V1 (so they cannot be a default risk). | — |
 | Audit | Always on. Not optional, not sampled. | IMPLEMENTED for every authority-changing operation (M3d) |
 

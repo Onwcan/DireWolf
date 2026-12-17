@@ -44,6 +44,15 @@ struct Decision {
 > `schema_version` bump, deliberately and as a coordinated release
 > ([ADR-0036](adr/0036-m3-authority-operations-and-the-capability-wire-form.md)
 > §9).
+>
+> *As built at M6 (closed 2026-12-16):* the wire did not change. `DecisionEffect`
+> stays `ALLOW | DENY`; a launch that needs an approval is denied
+> `APPROVAL_REQUIRED`, and the approval is asked for, shown and decided on the
+> approver endpoint, not on DWKP
+> ([ADR-0080](adr/0080-the-approval-registry-durable-requests-and-atomic-consumption.md),
+> [ADR-0081](adr/0081-the-approver-endpoints-operations-and-the-trusted-approver-client.md)).
+> ADR-0036 §9's expectation is recorded as overtaken in
+> [M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md) §4.
 
 
 `reason` is an enum rather than a string so denials are machine-classifiable in evals and metrics; human-readable text is rendered from it. `Effect` is a Rust enum matched exhaustively everywhere — adding a variant breaks compilation at every site rather than defaulting somewhere.
@@ -189,7 +198,8 @@ when.environment = "host"
 unless.config    = "security.allow_host_execution"
 # As built at M4d (ADR-0045 §2): the kernel enforces this floor itself, whatever
 # policy says -- and a host launch ALSO needs a per-invocation approval, which
-# no build has before M6. `workspace_exec_hygiene` cannot be enforced on the
+# no build has before M6, nor after it: M6 made it A2, which no build can verify
+# (ADR-0086). `workspace_exec_hygiene` cannot be enforced on the
 # host and denies (OBLIGATION_UNENFORCEABLE); `max_output_bytes` is the combined
 # stdout+stderr bound. In a sandbox (M5d.2) the obligation is kept by the
 # trusted launcher, and `max_output_bytes` bounds each stream at half.

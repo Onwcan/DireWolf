@@ -1,6 +1,12 @@
 # M6.7: adversarial verification of M6 -- implementation report
 
-**State (2026-12-13): built locally on `188ff75`, not committed; its hosted
+**State (2026-12-16): committed as `d7ed87a` and hosted-verified** -- CI #267
+([run 49603195776](https://github.com/Onwcan/DireWolf/actions/runs/49603195776), attempt 1) 33 of 33, CodeQL Push #73 4 of 4, and
+`make m6-gate-check` on CI #267's job logs `HOSTED EVIDENCE COMPLETE` (§8). M6
+was closed within its accepted engineering scope on 2026-12-16
+([M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md)).
+
+*As of 2026-12-13:* **built locally on `188ff75`, not committed; its hosted
 run pending.** M6.7 is the last engineering phase of M6
 ([M6_IMPLEMENTATION_PLAN.md](M6_IMPLEMENTATION_PLAN.md), "M6.7 --
 adversarial verification and closeout"; its entry
@@ -317,3 +323,31 @@ The implementer's review, AI-assisted. **No independent human review of
 M6.7 has been performed.** M6.7 changes no production source; its test,
 harness, CI and documentation changes are reviewable as one package
 ([M6_FORMAL_CLOSEOUT.md](M6_FORMAL_CLOSEOUT.md) §17).
+
+## 8. Hosted result (2026-12-16)
+
+- **Commit.** `d7ed87a4e21cb35a5b8926de0fdf396fb6ed0978`, its 22 files
+  byte-identical to the tree §5 validated.
+- **CI #267** (run 49603195776, attempt 1, push to `main`): 33 of 33 jobs,
+  Linux, Windows and macOS `make test` among them. **CodeQL Push #73** (run
+  49603192959): 4 of 4.
+- **The gate.** `make m6-gate-check` on the run's seven job logs, downloaded
+  unmodified through the API with
+  `DW_M6_GATE_REVISION=d7ed87a4e21cb35a5b8926de0fdf396fb6ed0978`: exit 0,
+  `HOSTED EVIDENCE COMPLETE` -- 37 of 37 requirements VERIFIED, 213
+  references, none missing; the nine M6.7 cases in `authority boundary`, each
+  once at its level (end-to-end fake broker 6, isolated positive 3), with
+  invariants 2, 3, 4, 5, 8, 9 and 10; the crash evidence's 56 cases with
+  `charges` and `launched`; `trusted client: 28 tests`. The same logs under
+  another revision: refused, exit 2. The logs, their digests and the gate's
+  report are kept outside the repository.
+- **Code scanning.** M6.7's analysis opened three alerts, #94 to #96
+  (`rust/cleartext-logging`, `crates/direwolf-cli/src/approve/render.rs`
+  565, 568, 572): the assertion messages of the prose-imitation test of
+  §2 print the synthetic rendered record. Triaged as synthetic test data
+  ([M6_7_CODEQL_TRIAGE.md](M6_7_CODEQL_TRIAGE.md), its follow-up); none dismissed.
+- **After it.** `c5944c5` and `6582a11` (Dependabot #43, #45) change Python
+  tooling only -- `ruff`, the `uv_build` floor, the CI `uv` pin -- and no
+  evidence this record rests on.
+- **Review.** Unchanged from §7: no independent human review of M6.7 has
+  been performed, and M6's closure does not waive it.
